@@ -16,7 +16,7 @@ param(
     [ValidateSet('connect', 'tool', 'attach', 'update', 'status', 'analyze', 'verify', 'logs', 'smoke', 'perf', 'sizes', 'trace', 'play', 'tools', 'gui',
                  'sm-install', 'sm-remove', 'canvas-install', 'canvas-remove', 'canvas-import', 'canvas-validate',
                  'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'native', 'convert',
-                 'ci-job', 'ci-trigger', 'ci-hook', 'ci-hooks', 'ci-status', 'ci-install', 'ci-start', 'ci-stop', 'ci-remove', 'ci-bundle')]
+                 'editor-task', 'ci-job', 'ci-trigger', 'ci-hook', 'ci-hooks', 'ci-status', 'ci-install', 'ci-start', 'ci-stop', 'ci-remove', 'ci-bundle')]
     [string]$Command,
     [Parameter(Mandatory = $true)]
     [string]$Project,
@@ -1113,7 +1113,10 @@ function Get-ToolStatus([string]$Id, $EngineVersion) {
             switch (Get-CanvasState) { 'managed' { $state = 'installed' } 'own' { $state = 'own' } }
         }
         'convert' {
-            if (Test-Path (Join-Path $ConvertDest 'DwoConvert.uplugin')) { $state = $(if (Test-Managed $ConvertDest) { 'installed' } else { 'own' }) }
+            if (Test-Path (Join-Path $ConvertDest 'DwoConvert.uplugin')) {
+                $state = $(if (Test-Managed $ConvertDest) { 'installed' } else { 'own' })
+                $detail = if (Test-ConvertMenu) { 'editor menu: on' } else { 'editor menu: off' }
+            }
         }
         'builder' {
             $ciFile = Join-Path $ForgeDir 'ci.json'
@@ -1134,6 +1137,8 @@ function Get-ToolStatus([string]$Id, $EngineVersion) {
         elseif ($version -and $version -ne (Get-SystemVersion)) { $state = 'update'; $reason = 'older-release' }
         elseif ($engine -and $EngineVersion -and $engine -ne $EngineVersion) { $state = 'update'; $reason = 'engine-changed' }
     }
+    # DwoConvert installed before its editor menu (binary-only copy): update installs the source plugin
+    if ($Id -eq 'convert' -and $state -in @('installed', 'update') -and -not (Test-Path (Join-Path $ConvertDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
     # DwoLens installed before it carried its live state (or the dwo-Lens 1.x copy): update installs it
     if ($Id -eq 'lens' -and $state -eq 'installed' -and -not (Find-OwnStateMonitor)) {
         $sm = Get-InstalledStateMonitor
@@ -1185,27 +1190,38 @@ function Install-Lens($Engine) {
     Say "DwoLens installed: Plugins\__DwoLensInspector (UE $($Engine.Version), editor-only, disabled by default)."
 }
 
-# DwoConvert (Blueprint -> C++ migration): its own editor plugin, installed like DwoLens's (prebuilt, disabled by
-# default, enabled only for its own commandlet runs). Removing it leaves the generated C++ and rebased Blueprints:
-# they are the project's code now.
+# DwoConvert (Blueprint -> C++ migration): its own editor plugin. Installed as a source plugin with prebuilt editor
+# binaries, like DwoStateMonitor: enabled, the editor loads it without compiling and shows its "dwookit" menu in the
+# Blueprint editors, and a C++ project's own build finds its source (a binary-only project plugin that is enabled
+# stops UnrealBuildTool: "Could not find definition for module"). Editor module only: packages never contain it.
+# --no-editor-menu leaves it disabled: it then loads only for dwookit's runs (-EnablePlugins=DwoConvert).
+# Removing it leaves the generated C++ and rebased Blueprints: they are the project's code now.
 function Install-Convert($Engine) {
     $build = Get-PluginBuild $Engine 'DwoConvert'
+    $menu = $Rest -notcontains '--no-editor-menu'
     if (Test-Path $ConvertDest) {
         if (-not (Test-Managed $ConvertDest)) { Fail "$ConvertDest exists but is not managed by dwookit. Leaving it untouched." }
+        # an update keeps the choice made at install
+        if ($Rest -notcontains '--editor-menu' -and $Rest -notcontains '--no-editor-menu' -and (Test-Path (Join-Path $ConvertDest 'Source'))) { $menu = Test-ConvertMenu }
         Remove-Folder $ConvertDest 'Plugins\__DwoConvert'
     }
     New-Item -ItemType Directory -Force $ConvertDest | Out-Null
-    Copy-Item (Join-Path $build.Dir 'DwoConvert.uplugin') $ConvertDest
-    # BuildPlugin drops "EnabledByDefault": false, and a project plugin without it is enabled: the project's own
-    # build would then look for its source. Disabled, it loads only for dwookit's runs (-EnablePlugins=DwoConvert).
+    Get-ChildItem $build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $ConvertDest }
     $upluginPath = Join-Path $ConvertDest 'DwoConvert.uplugin'
     $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
-    $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue $false -Force
+    $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue $menu -Force
+    $uplugin | Add-Member -NotePropertyName Installed -NotePropertyValue $false -Force
     [IO.File]::WriteAllText($upluginPath, ($uplugin | ConvertTo-Json -Depth 10), $Utf8)
-    Copy-Item -Recurse (Join-Path $build.Dir 'Binaries') $ConvertDest
     [IO.File]::WriteAllText((Join-Path $ConvertDest $Marker), "Managed by dwookit (DwoConvert). Removed by '__dwookit.bat tool remove convert' or uninstall.`n", $Utf8)
     Set-ToolInstalled 'convert' @{ engine = $Engine.Version }
-    Say "DwoConvert installed: Plugins\__DwoConvert (UE $($Engine.Version), editor-only, disabled by default)."
+    if ($menu) { Say "DwoConvert installed: Plugins\__DwoConvert (UE $($Engine.Version), editor-only). Blueprint editors show a 'dwookit' toolbar menu (--no-editor-menu turns it off)." }
+    else { Say "DwoConvert installed: Plugins\__DwoConvert (UE $($Engine.Version), editor-only, no editor menu: loaded only for dwookit's runs)." }
+}
+
+function Test-ConvertMenu {
+    $path = Join-Path $ConvertDest 'DwoConvert.uplugin'
+    if (-not (Test-Path $path)) { return $false }
+    return [bool](Get-Content -Raw -Encoding UTF8 $path | ConvertFrom-Json).EnabledByDefault
 }
 
 function Remove-Convert {
@@ -1337,7 +1353,7 @@ function Invoke-ToolList {
         $text = switch ($t.state) {
             'none'      { 'not installed' }
             'installed' { "up to date ($($t.installedVersion))" }
-            'update'    { "update available ($(if ($t.installedVersion) { $t.installedVersion } else { 'unknown' }) -> $($t.availableVersion)$(if ($t.reason -eq 'engine-changed') { ', engine changed' } elseif ($t.reason -eq 'live-state-missing') { ', live state plugin missing' }))" }
+            'update'    { "update available ($(if ($t.installedVersion) { $t.installedVersion } else { 'unknown' }) -> $($t.availableVersion)$(if ($t.reason -eq 'engine-changed') { ', engine changed' } elseif ($t.reason -eq 'live-state-missing') { ', live state plugin missing' } elseif ($t.reason -eq 'editor-menu-missing') { ', adds the editor menu' }))" }
             'own'       { 'part of the project itself (not managed)' }
             'legacy'    { 'dwo-Lens 1.x install (update migrates it)' }
         }
@@ -2197,6 +2213,35 @@ function Update-NativeExport($Target) {
     if (-not (Test-Path $Target.Export)) { Fail "The export of $($Target.Entry) is missing: $($Target.Export)" }
 }
 
+# convert verify --last: the options of the previous check of this Blueprint (its scenario.json), for the options not
+# given on this command line. Without a previous check the defaults apply.
+function Use-LastScenario($Target) {
+    $file = Join-Path $NativeDir "behaviour\$($Target.Name)\scenario.json"
+    if (-not (Test-Path $file)) { Say "convert verify --last: no earlier check of $($Target.Name); using the defaults."; return }
+    $s = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
+    $add = @()
+    $has = { param($k) $Rest -contains $k }
+    if (-not (& $has '--frames') -and $s.frames) { $add += @('--frames', "$($s.frames)") }
+    if (-not (& $has '--record-every') -and $s.recordEvery) { $add += @('--record-every', "$($s.recordEvery)") }
+    if (-not (& $has '--no-probe') -and $s.probe -eq 'none') { $add += '--no-probe' }
+    $o = @($s.probeOffset)
+    if (-not (& $has '--probe-offset') -and $o.Count -eq 3 -and ($o[0] -ne 0 -or $o[1] -ne 0 -or $o[2] -ne 0)) { $add += @('--probe-offset', "$($o[0]):$($o[1]):$($o[2])") }
+    if (-not (& $has '--pawn') -and $s.pawn) { $add += @('--pawn', "$($s.pawn)") }
+    if (-not (& $has '--blackboard') -and $s.blackboard) { $add += @('--blackboard', (@($s.blackboard) -join ',')) }
+    if (-not (& $has '--bt-node')) { foreach ($b in @($s.btNodes)) { if ($b) { $add += @('--bt-node', "$b") } } }
+    $net = $false
+    if (-not (& $has '--call')) {
+        foreach ($c in @($s.calls)) {
+            if (-not $c) { continue }
+            $side = if ($c.side) { $net = $true; "$($c.side):" } else { '' }
+            $add += @('--call', ((@("$side$($c.function)", "$($c.frame)") + @($c.args | Where-Object { $_ -ne $null })) -join '@'))
+        }
+    }
+    if ($net -and -not (& $has '--net')) { $add += '--net' }
+    $script:Rest = @($Rest) + $add
+    Say "convert verify --last: $(if ($add.Count) { $add -join ' ' } else { 'the defaults (as last time)' })"
+}
+
 function Invoke-NativeRebase($Target, $UProject) {
     if (-not (Test-Path $Target.Map)) { Fail "Generate first: __dwookit.bat convert generate $($Target.Entry)" }
     $engine = Resolve-Engine $UProject.Json.EngineAssociation
@@ -2210,8 +2255,8 @@ function Invoke-NativeRebase($Target, $UProject) {
     Remove-Item -Force (Join-Path $NativeDir "$($Target.Name).restored.json") -ErrorAction SilentlyContinue
     Remove-Item -Force $report -ErrorAction SilentlyContinue
     $flags = @()
-    if ($Rest -contains '--dry-run') { $flags += '-LensDryRun' }
-    if ($Rest -contains '--force') { $flags += '-LensForce' }
+    if ($Rest -contains '--dry-run') { $flags += '-ConvertDryRun' }
+    if ($Rest -contains '--force') { $flags += '-ConvertForce' }
     $logDir = Join-Path $DataDir 'logs'
     New-Item -ItemType Directory -Force $logDir | Out-Null
     $log = Join-Path $logDir "native-rebase-$($Target.Name).log"
@@ -2256,6 +2301,7 @@ function Invoke-NativeVerify($Target, $UProject) {
     if (-not (Test-Path $original)) { Fail "The pre-migration backup is missing: $original" }
     $engine = Resolve-Engine $UProject.Json.EngineAssociation
     Assert-ModulesBuilt $UProject
+    if ($Rest -contains '--last') { Use-LastScenario $Target }
     $frames = [int](Get-NativeArg '--frames' '90')
     $dir = Join-Path $NativeDir "behaviour\$($Target.Name)"
     New-Item -ItemType Directory -Force $dir | Out-Null
@@ -2317,6 +2363,59 @@ function Invoke-NativeVerify($Target, $UProject) {
     $code = $LASTEXITCODE
     Say "  report: $(Join-Path $NativeDir "$($Target.Name).behaviour.md")"
     if ($code -ne 0) { exit 1 }
+}
+
+# ---------------------------------------------------------------- editor-task
+# A dwookit tool's editor menu (DwoConvert's "C++로 전환") writes __dwookit\data\editor-task.json and starts
+# 'editor-task <file>' in its own console before it closes the editor: wait for that editor to exit, run the steps
+# (dwookit commands, stop at the first that fails), write editor-task.result.json (dwookit.editor-task-result/1,
+# shown by the editor on its next start) and open the editor again.
+function Invoke-EditorTask {
+    if (-not $Rest.Count -or -not (Test-Path $Rest[0])) { Fail 'Usage: __dwookit.bat editor-task <editor-task.json> (written by a dwookit editor menu)' }
+    $file = (Resolve-Path $Rest[0]).Path
+    $t = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
+    $resultFile = Join-Path (Split-Path -Parent $file) 'editor-task.result.json'
+    $logDir = Join-Path $DataDir 'logs'
+    New-Item -ItemType Directory -Force $logDir | Out-Null
+    $log = Join-Path $logDir "editor-task-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
+    $bat = Join-Path $Project '__dwookit.bat'
+    $steps = @()
+    $ok = $true
+    $failed = ''
+    Say "editor-task: $($t.title)"
+    if ($t.editorPid) {
+        $p = Get-Process -Id ([int]$t.editorPid) -ErrorAction SilentlyContinue
+        if ($p) {
+            Say 'editor-task: waiting for the Unreal Editor to close...'
+            if (-not $p.WaitForExit(15 * 60 * 1000)) { $ok = $false; $failed = 'the editor did not close within 15 minutes' }
+            Start-Sleep -Seconds 2   # let it release the files it had open
+        }
+    }
+    if ($ok) {
+        foreach ($step in @($t.steps)) {
+            $args_ = @($step | ForEach-Object { "$_" })
+            $line = $args_ -join ' '
+            Say "editor-task: > __dwookit.bat $line"
+            Add-Content -Path $log -Value "> __dwookit.bat $line" -Encoding utf8
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            # line by line: shown here and kept in the log (UTF-8; Tee-Object -Append would write UTF-16)
+            & $bat @args_ 2>&1 | ForEach-Object { $l = "$_"; Write-Host $l; Add-Content -Path $log -Value $l -Encoding utf8 }
+            $code = $LASTEXITCODE
+            $steps += [ordered]@{ command = $line; exitCode = $code; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
+            if ($code -ne 0) { $ok = $false; $failed = $line; break }
+        }
+    }
+    Write-Json $resultFile ([ordered]@{
+        schema = 'dwookit.editor-task-result/1'; title = "$($t.title)"; ok = $ok; failedStep = $failed
+        steps = $steps; log = $log; report = "$($t.report)"; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
+    })
+    Remove-Item -Force $file -ErrorAction SilentlyContinue
+    Say "editor-task: $(if ($ok) { 'done' } else { "failed: $failed" }) (log $log)"
+    if ($t.editor -and (Test-Path "$($t.editor)") -and $t.project -and $Rest -notcontains '--no-reopen') {
+        Say 'editor-task: opening the Unreal Editor again.'
+        Start-Process -FilePath "$($t.editor)" -ArgumentList "`"$($t.project)`""
+    }
+    if (-not $ok) { Start-Sleep -Seconds 5; exit 1 }
 }
 
 function Invoke-Native {
@@ -3064,6 +3163,7 @@ switch ($Command) {
     'ctx'     { Invoke-Ctx }
     'native'  { Invoke-Native }
     'convert' { Invoke-Native }
+    'editor-task' { Invoke-EditorTask }
     'agent'   { Invoke-Agent }
     'library' { Invoke-Library }
     'live'    { Invoke-Live }

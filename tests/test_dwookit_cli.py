@@ -540,6 +540,34 @@ class ForgeCliTests(unittest.TestCase):
         self.assertEqual(tools["canvas"]["state"], "update")
         self.assertEqual(tools["canvas"]["reason"], "older-release")
 
+    def test_editor_task_runs_the_steps_until_one_fails_and_leaves_a_result(self):
+        # what a tool's editor menu writes before it closes the editor; the steps are dwookit commands run through the
+        # project's __dwookit.bat (here a stand-in that fails on "fail")
+        write(self.project / "__dwookit.bat", '@echo step %*\r\n@if "%1"=="fail" exit /b 3\r\n@exit /b 0\r\n')
+        task = write(self.project / "__dwookit" / "data" / "editor-task.json", json.dumps({
+            "schema": "dwookit.editor-task/1", "title": "C++ migration", "editorPid": 999999, "editor": "", "project": "",
+            "report": "r.md", "steps": [["convert", "generate", "/Game/BP_A"], ["fail", "x"], ["never"]]}))
+        code, out = self.forge("editor-task", str(task))
+        self.assertEqual(code, 1, out)
+        result = json.loads((self.project / "__dwookit" / "data" / "editor-task.result.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(result["schema"], "dwookit.editor-task-result/1")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failedStep"], "fail x")
+        self.assertEqual([s["command"] for s in result["steps"]], ["convert generate /Game/BP_A", "fail x"])
+        self.assertEqual(result["steps"][1]["exitCode"], 3)
+        self.assertIn("step convert generate /Game/BP_A", Path(result["log"]).read_text(encoding="utf-8-sig"))
+        self.assertFalse(task.exists(), "the task runs once")
+
+    def test_convert_reports_its_editor_menu_and_an_old_copy_needs_an_update(self):
+        self.connect_fake(tools={"convert": {"version": "3.0.0", "hash": "x"}})
+        dest = self.project / "Plugins" / "__DwoConvert"
+        write(dest / "DwoConvert.uplugin", json.dumps({"EnabledByDefault": False}))
+        write(dest / ".dwookit-managed", "x")
+        _, tools = self.tools()
+        self.assertEqual(tools["convert"]["state"], "update")
+        self.assertEqual(tools["convert"]["reason"], "editor-menu-missing", "a binary-only copy from before the editor menu")
+        self.assertEqual(tools["convert"]["detail"], "editor menu: off")
+
     def test_projects_own_plugins_are_reported_and_left_alone(self):
         self.connect_fake()
         self.make_canvas(managed=False)

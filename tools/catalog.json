@@ -595,6 +595,26 @@
       "output": "per Blueprint: generated class, nodes moved, rebased or not"
     },
     {
+      "id": "convert-editor-menu",
+      "tool": "convert",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "(editor) dwookit > C++ 전환",
+      "invocation": "DwoConvert's section of the 'dwookit' toolbar menu in the Blueprint, Widget Blueprint and Animation Blueprint editors (on by default; tool install convert --no-editor-menu turns it off). Shows the Blueprint's state from the result files; C++로 전환, 동작 비교 and 되돌리기 close the editor, run editor-task and reopen it",
+      "output": "__dwookit/data/editor-task.json, editor-task.result.json (shown in the editor on its next start), logs/editor-task-*.log"
+    },
+    {
+      "id": "editor-task",
+      "tool": "forge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "editor-task",
+      "invocation": "started by a tool's editor menu: waits for the editor to exit, runs the dwookit commands in editor-task.json (stops at the first failure), reopens the editor",
+      "output": "__dwookit/data/editor-task.result.json (dwookit.editor-task-result/1), logs/editor-task-*.log"
+    },
+    {
       "id": "ubt-editor-compile",
       "tool": "builder",
       "station": "BUILD",

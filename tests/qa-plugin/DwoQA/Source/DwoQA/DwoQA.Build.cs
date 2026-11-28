@@ -14,7 +14,10 @@ public class DwoQA : ModuleRules
 			"BlueprintGraph",
 			"Kismet",
 			"AssetRegistry",
-			"Json"
+			"Json",
+			"ToolMenus",
+			"Slate",
+			"SlateCore"
 		});
 	}
 }

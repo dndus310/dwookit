@@ -6,7 +6,7 @@
 |---|---|---|
 | **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드, 기본 비활성), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
 | **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas` (숨김) |
-| **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드, 기본 비활성). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs` |
+| **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs` |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
 
 모든 도구는 선택 설치입니다. 프로젝트 연결은 도구와 별개로, `__dwookit` 폴더와 실행 파일을 만들고 git에서 숨기는 일만 합니다.
@@ -443,7 +443,21 @@ __dwookit.bat live off | status | rebuild
 
 ## DwoConvert: 블루프린트 → C++ 전환 (`convert`, 개발 중)
 
-설치: `__dwookit.bat tool install convert` (DwoLens도 필요: 블루프린트 export를 읽음). 명령은 `convert …`이고, 예전 이름 `native …`도 받습니다. 플러그인은 `Plugins/__DwoConvert`(에디터 전용, 기본 비활성, dwookit 실행 때만 켬)이고, 동작 비교의 네트워크 검사는 에디터 자동화 테스트 `DwoConvert.NetCheck`입니다.
+설치: `__dwookit.bat tool install convert` (DwoLens도 필요: 블루프린트 export를 읽음). 명령은 `convert …`이고, 예전 이름 `native …`도 받습니다. 플러그인은 `Plugins/__DwoConvert`(에디터 전용 모듈이라 패키지에 들어가지 않음)입니다. 미리 빌드한 바이너리와 소스를 함께 설치해, 에디터는 컴파일 없이 열리고 C++ 프로젝트의 빌드도 그대로 통과합니다. 동작 비교의 네트워크 검사는 에디터 자동화 테스트 `DwoConvert.NetCheck`입니다.
+
+### 에디터 메뉴
+
+블루프린트·위젯 블루프린트·애니메이션 블루프린트 편집기 툴바의 **dwookit** 메뉴에 **C++ 전환 (DwoConvert)** 항목이 생깁니다. 끄려면 `tool install convert --no-editor-menu`(다시 켜기 `--editor-menu`).
+
+| 항목 | 하는 일 |
+|---|---|
+| (상태 줄) | 결과 파일로 본 이 블루프린트의 상태: 분석 전, 옮길 노드 수, C++ 생성됨, 전환됨·동작 비교 결과 |
+| C++로 전환... | 에디터를 닫고 `convert generate` → `compile` → `convert rebase` → `convert verify --last`를 차례로 실행한 뒤 에디터를 다시 엽니다 |
+| 동작 비교... | 에디터를 닫고 `convert verify --last`(지난번과 같은 조건) 후 다시 엽니다 |
+| 전환 되돌리기... | 에디터를 닫고 `convert restore` 후 다시 엽니다 (생성한 C++는 남음) |
+| 결과 파일 | C++ 생성 보고서, 전환 결과(값 비교), 동작 비교 보고서, 마지막 작업 기록 |
+
+C++를 새로 만들면 빌드와 에디터 재시작이 필요하므로, 에디터를 닫아야 하는 단계는 메뉴가 작업 파일(`__dwookit/data/editor-task.json`)을 쓰고 별도 창에서 `__dwookit.bat editor-task`를 실행합니다. 이 명령은 에디터가 닫히기를 기다렸다가 단계를 실행하고(실패하면 그 단계에서 멈춤), 결과를 `editor-task.result.json`에 남긴 뒤 에디터를 다시 엽니다. 다시 열린 에디터는 결과를 알림으로 보여 주고 보고서를 열 수 있게 합니다. 시작하기 전에 저장하지 않은 변경을 저장할지 묻습니다.
 
 블루프린트(액터·컴포넌트, 위젯, 애니메이션 블루프린트)의 구성 요소, 값, 노드 로직을 C++ 부모 클래스로 옮기고, 원래 블루프린트를 그 클래스를 상속하도록 바꿉니다(rebase). 에셋, 참조, 레벨에 놓인 인스턴스, 옮기지 못한 로직은 블루프린트에 그대로 남아 계속 동작합니다.
 
@@ -456,6 +470,7 @@ __dwookit.bat convert rebase   /Game/Props/BP_JumpPad        :: 백업 후 상�
 __dwookit.bat convert verify   /Game/Props/BP_JumpPad        :: 동작 비교: 원본과 마이그레이션본을 같은 시나리오로 실행
 __dwookit.bat convert verify   /Game/Props/BP_Box --frames 220 --no-probe --call OnBoxDestroyed@10   :: 부모 C++가 부르는 이벤트를 10프레임에 실행
 __dwookit.bat convert verify   /Game/Props/BP_Door --probe-offset 0:200:100                         :: 프로브가 떨어질 위치(액터 기준)
+__dwookit.bat convert verify   /Game/Props/BP_Door --last    :: 지난번 비교와 같은 조건 (주지 않은 옵션만 채움)
 __dwookit.bat convert restore  /Game/Props/BP_JumpPad        :: 마지막 백업으로 되돌리기
 ```
 

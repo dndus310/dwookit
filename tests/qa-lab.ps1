@@ -1,11 +1,12 @@
 # dwookit's own QA: builds the test Blueprints in tests/fixtures/native/lab into the QA project
 # (.qa/selftest/project), through the QA-only DwoQA plugin (tests/qa-plugin/DwoQA). dwookit never installs DwoQA
 # into user projects.
-#   powershell -File tests\qa-lab.ps1 [-Project <dir>] [-Engine <UE root>] [-Spec <name.build.json> ...]
+#   powershell -File tests\qa-lab.ps1 [-Project <dir>] [-Engine <UE root>] [-Spec <name.build.json> ...] [-BuildOnly]
 param(
     [string]$Project = (Join-Path $PSScriptRoot '..\.qa\selftest\project'),
     [string]$Engine = 'C:\Program Files\Epic Games\UE_5.7',
-    [string[]]$Spec = @()
+    [string[]]$Spec = @(),
+    [switch]$BuildOnly   # only build and install DwoQA (tests/qa-editor-menu.ps1)
 )
 $ErrorActionPreference = 'Stop'
 $Project = (Resolve-Path $Project).Path
@@ -36,6 +37,7 @@ if (-not (Test-Path (Join-Path $dest ".built-$hash"))) {
     New-Item -ItemType File (Join-Path $dest ".built-$hash") | Out-Null
 }
 
+if ($BuildOnly) { exit 0 }
 $specs = if ($Spec.Count) { $Spec | ForEach-Object { if (Test-Path $_) { (Resolve-Path $_).Path } else { Join-Path $PSScriptRoot "fixtures\native\lab\$_" } } } else { Get-ChildItem (Join-Path $PSScriptRoot 'fixtures\native\lab') -Filter *.build.json | ForEach-Object FullName }
 $cmd = Join-Path $Engine 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
 $failed = 0

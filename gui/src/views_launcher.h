@@ -343,6 +343,7 @@ static std::string VersionText(const ToolView& v)
 	{
 		if (v.reason == "engine-changed") return "UE " + v.installedEngine + "용 → 다시 빌드";
 		if (v.reason == "live-state-missing") return "실행 중 관찰 플러그인 없음 → 설치";
+		if (v.reason == "editor-menu-missing") return "에디터 메뉴 추가 → 업데이트";
 		if (v.reason == "unknown-version") return "이전 버전 → " + v.availableVersion;
 		return v.installedVersion + " → " + v.availableVersion;
 	}
@@ -364,6 +365,8 @@ static std::string TagLine(App& app, const ToolMeta& m, const ToolView& v)
 	}
 	else if (id == "lens" && v.detail == "live state: runtime") t += "  ·  실행 중 관찰: 패키지 게임에도 포함";
 	else if (id == "lens" && v.detail == "live state: editor and PIE") t += "  ·  실행 중 관찰: 에디터·PIE 전용";
+	else if (id == "convert" && v.detail == "editor menu: on") t += "  ·  블루프린트 편집기에 dwookit 메뉴";
+	else if (id == "convert" && v.detail == "editor menu: off") t += "  ·  에디터 메뉴 끔";
 	else if (id == "canvas" && !app.canvasVersion.empty()) t += "  ·  플러그인 " + app.canvasVersion;
 	else if (id == "builder")
 	{
@@ -532,6 +535,8 @@ static void DrawToolItem(App& app, const ToolMeta& m, const ToolView& v, const j
 	{
 		if (ImGui::MenuItem("열기", nullptr, false, present || id == "builder")) app.requestActivity = m.open;
 		if (id == "lens" && ImGui::MenuItem("설치 (실행 중 관찰을 패키지 게임에도 포함)", nullptr, false, idle && v.state == "none")) RunToolCommand(app, "tool install lens --runtime");
+		if (id == "convert" && ImGui::MenuItem("에디터 메뉴 켜기", nullptr, false, idle && ToolPresent(v) && v.detail == "editor menu: off")) RunToolCommand(app, "tool install convert --editor-menu");
+		if (id == "convert" && ImGui::MenuItem("에디터 메뉴 끄기", nullptr, false, idle && ToolPresent(v) && v.detail == "editor menu: on")) RunToolCommand(app, "tool install convert --no-editor-menu");
 		if (ImGui::MenuItem("업데이트", nullptr, false, idle && managed)) app.Run("tool update " + id);
 		if (ImGui::MenuItem("제거...", nullptr, false, idle && managed)) u.confirmRemove = id;
 		ImGui::Separator();
