@@ -543,7 +543,9 @@ class ForgeCliTests(unittest.TestCase):
     def test_editor_task_runs_the_steps_until_one_fails_and_leaves_a_result(self):
         # what a tool's editor menu writes before it closes the editor; the steps are dwookit commands run through the
         # project's __dwookit.bat (here a stand-in that fails on "fail")
-        write(self.project / "__dwookit.bat", '@echo step %*\r\n@if "%1"=="fail" exit /b 3\r\n@exit /b 0\r\n')
+        # the failing step writes to stderr first, like a Python traceback: the task must still record it
+        write(self.project / "__dwookit.bat", '@echo step %*\r\n@if "%1"=="fail" echo Traceback: boom 1>&2\r\n'
+                                              '@if "%1"=="fail" exit /b 3\r\n@exit /b 0\r\n')
         task = write(self.project / "__dwookit" / "data" / "editor-task.json", json.dumps({
             "schema": "dwookit.editor-task/1", "title": "C++ migration", "editorPid": 999999, "editor": "", "project": "",
             "report": "r.md", "steps": [["convert", "generate", "/Game/BP_A"], ["fail", "x"], ["never"]]}))
@@ -555,7 +557,9 @@ class ForgeCliTests(unittest.TestCase):
         self.assertEqual(result["failedStep"], "fail x")
         self.assertEqual([s["command"] for s in result["steps"]], ["convert generate /Game/BP_A", "fail x"])
         self.assertEqual(result["steps"][1]["exitCode"], 3)
-        self.assertIn("step convert generate /Game/BP_A", Path(result["log"]).read_text(encoding="utf-8-sig"))
+        log = Path(result["log"]).read_text(encoding="utf-8-sig")
+        self.assertIn("step convert generate /Game/BP_A", log)
+        self.assertIn("Traceback: boom", log, "the step's error output is kept")
         self.assertFalse(task.exists(), "the task runs once")
 
     def test_convert_reports_its_editor_menu_and_an_old_copy_needs_an_update(self):

@@ -1002,6 +1002,43 @@ class NativeMigrationTests(TempDir):
         files = {f: (out / f).read_text(encoding="utf-8") for f in summary["files"]}
         return plan, summary, files
 
+    def test_every_sample_writes_with_the_literal_helpers(self):
+        # A Blueprint with functions that take parameters and an asset literal (a material, a class) failed in write():
+        # the parameter loop reused the name of the output folder. Every sample, with the shared helpers forced on.
+        import convert_native as lens_native
+        checked = 0
+        for js in sorted(self.FIX.glob("*.json")):
+            doc = json.loads(js.read_text(encoding="utf-8"))
+            if doc.get("schema") != "lens.bp/1":
+                continue
+            plan = lens_native.Plan(doc, module="Game").build()
+            plan.literals.uses_helpers = True
+            out = self.tmp / "lit" / js.stem
+            summary = lens_native.write(plan, out)
+            self.assertTrue((out.parent / "DwoNativeLiterals.h").exists(), js.name)
+            self.assertIn("DwoNativeLiterals.h", summary["files"], js.name)
+            checked += 1
+        self.assertGreater(checked, 10)
+
+    def test_write_never_rebinds_its_output_folder(self):
+        # write(plan, out) wrote the shared literal helpers to out.parent after a loop over function parameters had
+        # rebound 'out' to a bool (a Blueprint with a migrated function taking parameters and an asset literal,
+        # found on a user project; no sample has both). Nothing in write() itself may assign to 'out'.
+        import ast
+        tree = ast.parse((ROOT / "tools" / "convert_native.py").read_text(encoding="utf-8"))
+        write = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "write")
+        stores = []
+
+        def visit(node):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.Lambda, ast.ListComp, ast.GeneratorExp, ast.DictComp, ast.SetComp)):
+                    continue   # their names are their own
+                if isinstance(child, ast.Name) and child.id == "out" and isinstance(child.ctx, ast.Store):
+                    stores.append(child.lineno)
+                visit(child)
+        visit(write)
+        self.assertEqual(stores, [], "lines of convert_native.py that rebind 'out' inside write()")
+
     def test_actor_moves_whole_with_same_names_and_values(self):
         plan, s, files = self.generate("BP_JumpPad")
         h, cpp = files["JumpPadBase.h"], files["JumpPadBase.cpp"]

@@ -2453,9 +2453,18 @@ function Invoke-EditorTask {
             Say "editor-task: > __dwookit.bat $line"
             Add-Content -Path $log -Value "> __dwookit.bat $line" -Encoding utf8
             $sw = [Diagnostics.Stopwatch]::StartNew()
-            # line by line: shown here and kept in the log (UTF-8; Tee-Object -Append would write UTF-16)
-            & $bat @args_ 2>&1 | ForEach-Object { $l = "$_"; Write-Host $l; Add-Content -Path $log -Value $l -Encoding utf8 }
-            $code = $LASTEXITCODE
+            # cmd merges the step's error output into its output: in PowerShell a native command's stderr line is an
+            # error record, and with this script's 'Stop' preference the first one (a Python traceback) ended the
+            # whole task without a result or reopening the editor. Shown here and kept in the log line by line
+            # (UTF-8; Tee-Object -Append would write UTF-16).
+            $quoted = ($args_ | ForEach-Object { if ($_ -match '[\s&|<>^]') { '"' + $_ + '"' } else { $_ } }) -join ' '
+            try {
+                & cmd /c "`"$bat`" $quoted 2>&1" | ForEach-Object { $l = "$_"; Write-Host $l; Add-Content -Path $log -Value $l -Encoding utf8 }
+                $code = $LASTEXITCODE
+            } catch {
+                $code = -1
+                Add-Content -Path $log -Value "editor-task: $($_.Exception.Message)" -Encoding utf8
+            }
             $steps += [ordered]@{ command = $line; exitCode = $code; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
             if ($code -ne 0) { $ok = $false; $failed = $line; break }
         }

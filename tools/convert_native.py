@@ -3066,8 +3066,8 @@ def write(plan: Plan, out: Path) -> dict:
         pure = "Pure" in f.extra.get("flags", [])
         spec = ["BlueprintPure" if pure else "BlueprintCallable", 'Category = "Default"']
         args = []
-        for pin, cpp, out, ty in f.extra["params"]:
-            args.append(f"{ty}& {cpp}" if out else (f"{ty} {cpp}" if ty in ("bool", "int32", "int64", "double", "float", "uint8") or ty.endswith("*") else f"const {ty}& {cpp}"))
+        for pin, cpp, is_out, ty in f.extra["params"]:
+            args.append(f"{ty}& {cpp}" if is_out else (f"{ty} {cpp}" if ty in ("bool", "int32", "int64", "double", "float", "uint8") or ty.endswith("*") else f"const {ty}& {cpp}"))
         H.append(f"\tUFUNCTION({', '.join(spec)}{', meta = (DisplayName = \"' + f.bp + '\")' if f.cpp != f.bp else ''})")
         H.append(f"\t{f.extra.get('return') or 'void'} {f.cpp}({', '.join(args)}){' const' if 'Const' in f.extra.get('flags', []) else ''};")
         H.append("")
