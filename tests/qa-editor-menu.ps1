@@ -17,9 +17,9 @@ $work = Join-Path $env:TEMP 'dwookit-qa-plugin'
 $failed = 0
 foreach ($a in $Asset) {
     $log = Join-Path $work ("menu-" + ($a -replace '[/\\:]', '_') + '.log')
-    & cmd /c "`"$editor`" `"$uproject`" -EnablePlugins=DwoQA -DwoQaMenuAsset=$a -LogCmds=`"LogDwoConvertMenu Verbose`" -ExecCmds=`"Automation RunTests DwoQA.EditorMenu`" -TestExit=`"Automation Test Queue Empty`" -unattended -nullrhi -nosplash -NoSound -stdout -FullStdOutLogOutput > `"$log`" 2>&1"
+    & cmd /c "`"$editor`" `"$uproject`" -EnablePlugins=DwoQA -DwoQaMenuAsset=$a -LogCmds=`"LogDwoConvertMenu Verbose, LogDwoLensMenu Verbose`" -ExecCmds=`"Automation RunTests DwoQA.EditorMenu`" -TestExit=`"Automation Test Queue Empty`" -unattended -nullrhi -nosplash -NoSound -stdout -FullStdOutLogOutput > `"$log`" 2>&1"
     Write-Host "== $a"
-    Select-String -Path $log -Pattern 'LogDwoQaMenu: |LogDwoConvertMenu: ' | ForEach-Object { '  ' + ($_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '') }
+    Select-String -Path $log -Pattern 'LogDwoQaMenu: |LogDwoConvertMenu: |LogDwoLensMenu: ' | ForEach-Object { '  ' + ($_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '') }
     $ok = Select-String -Path $log -Pattern 'Test Completed\. Result=\{Success\} Name=\{EditorMenu\}' -Quiet
     if (-not $ok) { $failed++; Write-Host "  FAILED (log $log)"; Select-String -Path $log -Pattern 'Error:' | Select-Object -First 5 | ForEach-Object { '  ' + $_.Line } }
 }

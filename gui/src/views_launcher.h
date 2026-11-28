@@ -362,9 +362,10 @@ static std::string TagLine(App& app, const ToolMeta& m, const ToolView& v)
 		for (int i = 0; i < kLensLineCount; ++i)
 			if (const RunInfo* r = app.Latest(i)) { ++done; failed += r->verdict == "fail"; }
 		t += Fmt("  ·  검사 %d종 중 %d종 실행, 실패 %d", kLensLineCount, done, failed);
+		// detail: "live state: runtime|editor and PIE|...; editor menu: on|off"
+		if (v.detail.find("live state: runtime") != std::string::npos) t += "  ·  실행 중 관찰: 패키지 게임에도 포함";
+		if (v.detail.find("editor menu: off") != std::string::npos) t += "  ·  에디터 메뉴 끔";
 	}
-	else if (id == "lens" && v.detail == "live state: runtime") t += "  ·  실행 중 관찰: 패키지 게임에도 포함";
-	else if (id == "lens" && v.detail == "live state: editor and PIE") t += "  ·  실행 중 관찰: 에디터·PIE 전용";
 	else if (id == "convert" && v.detail == "editor menu: on") t += "  ·  블루프린트 편집기에 dwookit 메뉴";
 	else if (id == "convert" && v.detail == "editor menu: off") t += "  ·  에디터 메뉴 끔";
 	else if (id == "canvas" && !app.canvasVersion.empty()) t += "  ·  플러그인 " + app.canvasVersion;
@@ -535,8 +536,13 @@ static void DrawToolItem(App& app, const ToolMeta& m, const ToolView& v, const j
 	{
 		if (ImGui::MenuItem("열기", nullptr, false, present || id == "builder")) app.requestActivity = m.open;
 		if (id == "lens" && ImGui::MenuItem("설치 (실행 중 관찰을 패키지 게임에도 포함)", nullptr, false, idle && v.state == "none")) RunToolCommand(app, "tool install lens --runtime");
-		if (id == "convert" && ImGui::MenuItem("에디터 메뉴 켜기", nullptr, false, idle && ToolPresent(v) && v.detail == "editor menu: off")) RunToolCommand(app, "tool install convert --editor-menu");
-		if (id == "convert" && ImGui::MenuItem("에디터 메뉴 끄기", nullptr, false, idle && ToolPresent(v) && v.detail == "editor menu: on")) RunToolCommand(app, "tool install convert --no-editor-menu");
+		// the "dwookit" menu of the Blueprint editors (DwoLens, DwoConvert): detail says "editor menu: on|off"
+		if ((id == "convert" || id == "lens") && ToolPresent(v))
+		{
+			const bool menuOn = v.detail.find("editor menu: on") != std::string::npos;
+			if (ImGui::MenuItem("에디터 메뉴 켜기", nullptr, false, idle && !menuOn)) RunToolCommand(app, "tool install " + id + " --editor-menu");
+			if (ImGui::MenuItem("에디터 메뉴 끄기", nullptr, false, idle && menuOn)) RunToolCommand(app, "tool install " + id + " --no-editor-menu");
+		}
 		if (ImGui::MenuItem("업데이트", nullptr, false, idle && managed)) app.Run("tool update " + id);
 		if (ImGui::MenuItem("제거...", nullptr, false, idle && managed)) u.confirmRemove = id;
 		ImGui::Separator();

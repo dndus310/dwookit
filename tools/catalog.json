@@ -33,6 +33,26 @@
       "output": "__dwookit/blueprints/<path>/<Name>.md (pseudocode; overview + parts/ when long), <Name>.json (lens.bp/1), index.md"
     },
     {
+      "id": "blueprint-editor-menu",
+      "tool": "lens",
+      "station": "ST-1",
+      "kind": "build",
+      "status": "ready",
+      "command": "(editor) dwookit > 블루프린트 맥락",
+      "invocation": "DwoLens's section of the 'dwookit' toolbar menu in the Blueprint, Widget Blueprint and Animation Blueprint editors (on by default; tool install lens --no-editor-menu turns it off): export state of the open Blueprint, 지금 내보내기 (exports it in the editor, then bp refresh --from), AI 맥락 복사 (ctx bp), 의사 코드 열기, 블루프린트 목록 열기. Reads only.",
+      "output": "the Blueprint's export in __dwookit/blueprints (tracked if it was not), ctx bp text on the clipboard"
+    },
+    {
+      "id": "blueprint-refresh",
+      "tool": "lens",
+      "station": "ST-1",
+      "kind": "build",
+      "status": "ready",
+      "command": "bp refresh",
+      "invocation": "what bp export does after its commandlet (coverage when DwoConvert is installed, lens_bp.py md, AGENT.md), without one: safe while the editor is open. --from <dir> brings in an export made elsewhere (the editor menu)",
+      "output": "__dwookit/blueprints/index.md, <Name>.md, facts.json, refs.json; export.json and bp-track.txt updated"
+    },
+    {
       "id": "live-lens",
       "tool": "lens",
       "station": "ST-1",

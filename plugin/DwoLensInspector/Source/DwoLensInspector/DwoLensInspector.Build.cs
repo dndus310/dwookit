@@ -19,7 +19,11 @@ public class DwoLensInspector : ModuleRules
 			"Json",
 			"UMG",
 			"UMGEditor",
-			"EditorSubsystem"
+			"EditorSubsystem",
+			"ToolMenus",
+			"Slate",
+			"SlateCore",
+			"ApplicationCore"
 		});
 	}
 }

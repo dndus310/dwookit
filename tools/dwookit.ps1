@@ -372,20 +372,30 @@ function Test-Managed([string]$Dir) {
     return $false
 }
 
+# DwoLens's editor plugin: a source plugin with prebuilt editor binaries (like DwoConvert and DwoStateMonitor), so
+# the editor loads it without compiling and a C++ project's own build finds its source when it is enabled (an enabled
+# binary-only project plugin stops UnrealBuildTool). Editor module only: cooks and packages never contain it, and the
+# project needs no .uproject entry. Enabled when its editor menu is on (default; --no-editor-menu turns it off) or
+# Live Lens is on; otherwise it loads only for dwookit's commandlet runs (-EnablePlugins=DwoLensInspector).
+$LensNoMenuMarker = '.dwookit-no-editor-menu'
+
+function Test-LensMenu {
+    return (Test-Path (Join-Path $PluginDest 'DwoLensInspector.uplugin')) -and -not (Test-Path (Join-Path $PluginDest $LensNoMenuMarker))
+}
+
 function Install-Plugin($Build) {
+    # the menu choice survives an update unless this command changes it
+    $menu = if ($Rest -contains '--no-editor-menu') { $false } elseif ($Rest -contains '--editor-menu') { $true }
+            elseif (Test-Path (Join-Path $PluginDest 'DwoLensInspector.uplugin')) { -not (Test-Path (Join-Path $PluginDest $LensNoMenuMarker)) } else { $true }
     Remove-Plugin
     New-Item -ItemType Directory -Force $PluginDest | Out-Null
-    # Prebuilt binaries only: the project's own build never compiles this plugin.
-    Copy-Item (Join-Path $Build.Dir 'DwoLensInspector.uplugin') $PluginDest
-    # Disabled by default: the editor, cooks and packages never load or stage it. dwookit enables it only
-    # for its own commandlet runs (-EnablePlugins=DwoLensInspector), so the project needs no .uproject entry.
+    Get-ChildItem $Build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $PluginDest }
     $upluginPath = Join-Path $PluginDest 'DwoLensInspector.uplugin'
     $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
-    # Live Lens on: the editor loads it too (still no .uproject entry; this copy is git-excluded).
-    $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue (Test-LiveEnabled) -Force
+    $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue ($menu -or (Test-LiveEnabled)) -Force
+    $uplugin | Add-Member -NotePropertyName Installed -NotePropertyValue $false -Force
     [IO.File]::WriteAllText($upluginPath, ($uplugin | ConvertTo-Json -Depth 10), $Utf8)
-    Copy-Item -Recurse (Join-Path $Build.Dir 'Binaries') $PluginDest
-    if (Test-Path (Join-Path $Build.Dir 'Resources')) { Copy-Item -Recurse (Join-Path $Build.Dir 'Resources') $PluginDest }
+    if (-not $menu) { [IO.File]::WriteAllText((Join-Path $PluginDest $LensNoMenuMarker), "DwoLens's editor menu is off (tool install lens --editor-menu turns it on).`n", $Utf8) }
     [IO.File]::WriteAllText((Join-Path $PluginDest $Marker), "Managed by dwookit (DwoLens inspector). Removed by '__dwookit.bat uninstall'.`n", $Utf8)
 }
 
@@ -1102,6 +1112,7 @@ function Get-ToolStatus([string]$Id, $EngineVersion) {
             if (Test-Path (Join-Path $PluginDest 'DwoLensInspector.uplugin')) { $state = $(if (Test-Managed $PluginDest) { 'installed' } else { 'own' }) }
             $sm = Get-InstalledStateMonitor
             $detail = if (Find-OwnStateMonitor) { "live state: the project's own plugin" } elseif ($sm -and -not $sm.Legacy) { "live state: $(if (Test-RuntimeMode $sm.Uplugin) { 'runtime' } else { 'editor and PIE' })" } else { '' }
+            if ($state -ne 'none') { $detail = (@($detail, "editor menu: $(if (Test-LensMenu) { 'on' } else { 'off' })") | Where-Object { $_ }) -join '; ' }
         }
         'statemonitor' {
             $sm = Get-InstalledStateMonitor
@@ -1137,8 +1148,10 @@ function Get-ToolStatus([string]$Id, $EngineVersion) {
         elseif ($version -and $version -ne (Get-SystemVersion)) { $state = 'update'; $reason = 'older-release' }
         elseif ($engine -and $EngineVersion -and $engine -ne $EngineVersion) { $state = 'update'; $reason = 'engine-changed' }
     }
-    # DwoConvert installed before its editor menu (binary-only copy): update installs the source plugin
-    if ($Id -eq 'convert' -and $state -in @('installed', 'update') -and -not (Test-Path (Join-Path $ConvertDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
+    # DwoLens or DwoConvert installed before their editor menu (binary-only copy): update installs the source plugin
+    # (another reason to update, such as an older release, is reported first: the update adds the menu all the same)
+    if ($Id -eq 'lens' -and $state -eq 'installed' -and -not (Test-Path (Join-Path $PluginDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
+    if ($Id -eq 'convert' -and $state -eq 'installed' -and -not (Test-Path (Join-Path $ConvertDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
     # DwoLens installed before it carried its live state (or the dwo-Lens 1.x copy): update installs it
     if ($Id -eq 'lens' -and $state -eq 'installed' -and -not (Find-OwnStateMonitor)) {
         $sm = Get-InstalledStateMonitor
@@ -1187,7 +1200,8 @@ function Install-Lens($Engine) {
     $build = Get-PluginBuild $Engine
     Install-Plugin $build
     Set-ToolInstalled 'lens' @{ engine = $Engine.Version }
-    Say "DwoLens installed: Plugins\__DwoLensInspector (UE $($Engine.Version), editor-only, disabled by default)."
+    if (Test-LensMenu) { Say "DwoLens installed: Plugins\__DwoLensInspector (UE $($Engine.Version), editor-only). Blueprint editors show a 'dwookit' toolbar menu (--no-editor-menu turns it off)." }
+    else { Say "DwoLens installed: Plugins\__DwoLensInspector (UE $($Engine.Version), editor-only, no editor menu: loaded only for dwookit's runs$(if (Test-LiveEnabled) { ' and Live Lens' }))." }
 }
 
 # DwoConvert (Blueprint -> C++ migration): its own editor plugin. Installed as a source plugin with prebuilt editor
@@ -2098,6 +2112,45 @@ function Invoke-BpExport {
     if ($code -ne 0) { exit 2 }
 }
 
+# bp refresh [--from <dir>]: what bp export does after its commandlet, without one (safe while the editor is open).
+# --from: an export made elsewhere (DwoLens's editor menu exports the open Blueprint into Saved\dwookit\lens-export\out):
+# its Blueprint folders replace those in __dwookit\blueprints, its entries join export.json, and Blueprints that are not
+# tracked yet are added to the tracking list (a later bp export keeps them).
+function Invoke-BpRefresh {
+    if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
+    $i = [array]::IndexOf(@($Rest), '--from')
+    if ($i -ge 0) {
+        if ($i + 1 -ge @($Rest).Count -or -not (Test-Path (Join-Path $Rest[$i + 1] 'export.json'))) { Fail 'bp refresh --from <folder with export.json>' }
+        $from = (Resolve-Path $Rest[$i + 1]).Path
+        $new = Get-Content -Raw -Encoding UTF8 (Join-Path $from 'export.json') | ConvertFrom-Json
+        New-Item -ItemType Directory -Force $BpDir | Out-Null
+        $manifestPath = Join-Path $BpDir 'export.json'
+        $manifest = if (Test-Path $manifestPath) { Get-Content -Raw -Encoding UTF8 $manifestPath | ConvertFrom-Json } else { $new }
+        $exported = [Collections.ArrayList]@(@($manifest.exported) | Where-Object { $_ })
+        $tracked = @(Get-BpTracked)
+        foreach ($e in @($new.exported)) {
+            if (-not $e) { continue }
+            $dest = Join-Path $BpDir $e.dir
+            New-Item -ItemType Directory -Force $dest | Out-Null
+            Get-ChildItem (Join-Path $from $e.dir) -File | ForEach-Object { Copy-Item $_.FullName $dest -Force }
+            if (-not ($exported | Where-Object { $_.dir -eq $e.dir })) { [void]$exported.Add($e) }
+            $covered = $tracked | Where-Object { $_ -eq $e.package -or ($_.EndsWith('/') -and $e.package.StartsWith($_)) }
+            if (-not $covered) { $tracked += $e.package; Say "tracking: $($e.package)" }
+            Say "bp refresh: $($e.package)"
+        }
+        Set-BpTracked $tracked
+        $manifest | Add-Member -NotePropertyName exported -NotePropertyValue @($exported) -Force
+        Write-Json $manifestPath $manifest
+    }
+    if (-not (Test-Path (Join-Path $BpDir 'export.json'))) { Fail 'No Blueprint export yet. Run: __dwookit.bat bp export (editor closed), or export one from the dwookit menu of a Blueprint editor.' }
+    if (Test-Path (Join-Path $ConvertDest 'DwoConvert.uplugin')) {
+        & python (Join-Path $SystemDir 'tools\convert_native.py') coverage --root $BpDir --out (Join-Path $ForgeDir 'convert\coverage.json') | Out-Null
+    }
+    Invoke-BpMarkdown
+    Update-AgentContext
+    Say "bp refresh: done. Start here: $(Join-Path $BpDir 'index.md')"
+}
+
 function Invoke-Ctx {
     # ctx bp|refs|find|stale|stats: small answers from the Blueprint export for coding agents (tools/lens_ctx.py)
     if (-not (Test-Path (Join-Path $BpDir 'facts.json'))) { Fail 'No Blueprint export yet (or one from an older dwookit). Run: __dwookit.bat bp export' }
@@ -2144,6 +2197,7 @@ function Invoke-Bp {
             }
         }
         'export' { Invoke-BpExport }
+        'refresh' { Invoke-BpRefresh }
         default { Fail "Unknown bp action '$action'. Use: bp add | remove | list | export" }
     }
 }
@@ -2571,7 +2625,7 @@ function Set-LivePluginEnabled([bool]$On) {
     $path = Join-Path $PluginDest 'DwoLensInspector.uplugin'
     if (-not (Test-Path $path)) { return $false }
     $u = Get-Content -Raw -Encoding UTF8 $path | ConvertFrom-Json
-    $u | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue $On -Force
+    $u | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue ($On -or (Test-LensMenu)) -Force   # the editor menu needs it too
     [IO.File]::WriteAllText($path, ($u | ConvertTo-Json -Depth 10), $Utf8)
     return $true
 }

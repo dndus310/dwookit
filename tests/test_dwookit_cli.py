@@ -559,14 +559,43 @@ class ForgeCliTests(unittest.TestCase):
         self.assertFalse(task.exists(), "the task runs once")
 
     def test_convert_reports_its_editor_menu_and_an_old_copy_needs_an_update(self):
-        self.connect_fake(tools={"convert": {"version": "3.0.0", "hash": "x"}})
         dest = self.project / "Plugins" / "__DwoConvert"
         write(dest / "DwoConvert.uplugin", json.dumps({"EnabledByDefault": False}))
         write(dest / ".dwookit-managed", "x")
         _, tools = self.tools()
+        current = tools["convert"]["availableHash"]
+        version = tools["convert"]["availableVersion"]
+        self.connect_fake(tools={"convert": {"version": version, "hash": current}})   # up to date but for the menu
+        _, tools = self.tools()
         self.assertEqual(tools["convert"]["state"], "update")
         self.assertEqual(tools["convert"]["reason"], "editor-menu-missing", "a binary-only copy from before the editor menu")
         self.assertEqual(tools["convert"]["detail"], "editor menu: off")
+
+    def test_bp_refresh_brings_in_an_export_made_in_the_editor(self):
+        # DwoLens's editor menu exports the open Blueprint into a scratch folder; bp refresh --from takes it in
+        self.connect_fake()
+        src = ROOT / "tests" / "fixtures" / "bp_export"
+        scratch = self.tmp / "lens-export" / "out"
+        shutil.copytree(src, scratch)
+        manifest = json.loads((src / "export.json").read_text(encoding="utf-8"))
+        code, out = self.forge("bp", "refresh", "--from", str(scratch))
+        self.assertEqual(code, 0, out)
+        bp = self.project / "__dwookit" / "blueprints"
+        for e in manifest["exported"]:
+            self.assertTrue((bp / e["dir"] / f"{e['name']}.json").exists(), e)
+            self.assertTrue((bp / e["dir"] / f"{e['name']}.md").exists(), out)
+        self.assertTrue((bp / "index.md").exists())
+        self.assertTrue((bp / "facts.json").exists(), "ctx answers from it")
+        tracked = (self.project / "__dwookit" / "bp-track.txt").read_text(encoding="utf-8")
+        for e in manifest["exported"]:
+            self.assertIn(e["package"], tracked, "a later bp export keeps what was exported from the editor")
+        merged = json.loads((bp / "export.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(sorted(e["dir"] for e in merged["exported"]), sorted(e["dir"] for e in manifest["exported"]))
+        # again: nothing is listed twice
+        code, out = self.forge("bp", "refresh", "--from", str(scratch))
+        self.assertEqual(code, 0, out)
+        merged = json.loads((bp / "export.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(len(merged["exported"]), len(manifest["exported"]))
 
     def test_projects_own_plugins_are_reported_and_left_alone(self):
         self.connect_fake()

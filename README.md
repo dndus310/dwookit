@@ -4,7 +4,7 @@
 
 | 도구 | 하는 일 | 프로젝트에 들어가는 것 |
 |---|---|---|
-| **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드, 기본 비활성), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
+| **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
 | **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas` (숨김) |
 | **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs` |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
@@ -73,6 +73,7 @@ __dwookit.bat bp add <경로> [...]  :: 블루프린트 추적 시작 (Content\.
 __dwookit.bat bp remove <경로>     :: 추적 중지 (파일은 다음 export 때 지워짐)
 __dwookit.bat bp list              :: 추적 목록, export 뒤 바뀐 블루프린트
 __dwookit.bat bp export [--all]    :: 추적 중인 블루프린트 내보내기: 의사코드 .md + 전체 .json (에디터 닫고; 바뀐 것만, --all은 전부)
+__dwookit.bat bp refresh [--from <폴더>]   :: 내보낸 파일로 의사코드·facts·AI 안내만 다시 씀 (에디터 열려 있어도 됨; --from은 에디터 메뉴가 내보낸 것을 가져옴)
 __dwookit.bat ctx bp <이름>         :: 에이전트용 짧은 답: 파일·부분 파일, 오래됨 여부, C++ 전환 범위와 남는 이유
 __dwookit.bat ctx refs <심볼>       :: 변수·함수·이벤트·디스패처를 읽고·쓰고·부르고·구현하고·묶는 곳 (추적 블루프린트 전체)
 __dwookit.bat ctx find|stale|stats  :: 이름 검색, export 뒤 바뀐 것과 오래된 AI 설명, md로 줄인 크기
@@ -332,6 +333,17 @@ A/
 도구 자체는 프로젝트에 복사하지 않고 dwookit 설치 폴더에서 실행합니다. `.uproject`, `Build.cs`, 기존 파일은 건드리지 않습니다. 이전 버전처럼 `__dwookit/system` 복사본이 있으면 `update`나 연결 때 지웁니다.
 
 ## DwoLens 검사와 도구
+
+### 에디터 메뉴 (블루프린트 맥락)
+
+블루프린트·위젯 블루프린트·애니메이션 블루프린트 편집기 툴바의 **dwookit** 메뉴 맨 위에 **블루프린트 맥락 (DwoLens)** 항목이 생깁니다(DwoConvert가 있으면 그 아래 C++ 전환). 블루프린트는 바꾸지 않습니다. 끄려면 `tool install lens --no-editor-menu`(다시 켜기 `--editor-menu`).
+
+| 항목 | 하는 일 |
+|---|---|
+| (상태 줄) | 이 블루프린트를 언제 내보냈는지, 그 뒤 바뀌었는지, 저장 안 한 변경이 있는지 |
+| 지금 내보내기 | 에디터 안에서 이 블루프린트(저장된 상태)를 내보내고 `bp refresh --from`으로 의사 코드·facts·참조·AI 안내를 다시 씁니다. 추적 목록에 없으면 더합니다. 에디터를 닫을 필요가 없습니다 |
+| AI 맥락 복사 | `ctx bp <이름>`의 결과(파일, 이벤트·함수별 부분 파일, 바뀌었는지, C++ 전환 범위)를 클립보드에 복사합니다. AI에게 붙여 넣으면 원본 대신 필요한 부분만 읽습니다 |
+| 의사 코드 열기 / 블루프린트 목록 열기 | `<이름>.md`, `index.md` |
 
 | 검사 | 단계 | 도구 |
 |---|---|---|
