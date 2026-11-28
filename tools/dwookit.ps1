@@ -2437,6 +2437,7 @@ function Invoke-EditorTask {
     $ok = $true
     $failed = ''
     Say "editor-task: $($t.title)"
+    Say 'editor-task: started from the Unreal Editor menu. Leave this window open: it runs the steps once the editor has closed, then opens the editor again.'
     if ($t.editorPid) {
         $p = Get-Process -Id ([int]$t.editorPid) -ErrorAction SilentlyContinue
         if ($p) {

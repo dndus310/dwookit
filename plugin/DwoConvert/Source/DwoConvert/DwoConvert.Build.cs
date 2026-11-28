@@ -22,7 +22,8 @@ public class DwoConvert : ModuleRules
 			"SlateCore",
 			"AIModule",
 			"GameplayTasks",
-			"ToolMenus"
+			"ToolMenus",
+			"MainFrame"
 		});
 	}
 }

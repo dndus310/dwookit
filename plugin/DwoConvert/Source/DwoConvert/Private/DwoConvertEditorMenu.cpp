@@ -6,7 +6,10 @@
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
+#include "Editor.h"
 #include "Engine/Engine.h"
+#include "Interfaces/IMainFrameModule.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "FileHelpers.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "HAL/FileManager.h"
@@ -217,7 +220,19 @@ namespace
 			return;
 		}
 		FPlatformProcess::CloseProc(Proc);
-		GEngine->DeferredCommands.Add(TEXT("QUIT_EDITOR"));
+		// Close the editor the way its main window's close button does, on the next tick (this runs inside a menu of
+		// an asset editor): asset editors first, then the editor. QUIT_EDITOR skipped the first part, and a Blueprint
+		// editor in a window of its own was then destroyed after its preview world (assert in
+		// FBlueprintEditor::DestroyPreview, seen in UE 5.6).
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float)
+		{
+			if (GEditor)
+			{
+				GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->CloseAllAssetEditors();
+			}
+			FModuleManager::LoadModuleChecked<IMainFrameModule>(TEXT("MainFrame")).RequestCloseEditor();
+			return false;
+		}));
 	}
 
 	void Migrate(FState S)
