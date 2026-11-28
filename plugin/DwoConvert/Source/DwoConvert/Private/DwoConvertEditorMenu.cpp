@@ -388,7 +388,7 @@ namespace
 			if (!Section.FindEntry(ComboEntry))
 			{
 				FToolMenuEntry Combo = FToolMenuEntry::InitComboButton(ComboEntry, FUIAction(),
-					FNewToolMenuDelegate::CreateLambda([](UToolMenu*) {}),   // filled by each tool's extension
+					FNewToolMenuChoice(),   // no generator: the toolbar opens the registered menu "<toolbar>.Dwookit" (a generator would replace it)
 					LOCTEXT("Combo", "dwookit"),
 					LOCTEXT("ComboTip", "설치된 dwookit 도구의 기능을 이 블루프린트에 실행합니다."),
 					FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Toolbar.Settings")));

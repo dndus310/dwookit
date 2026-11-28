@@ -48,6 +48,20 @@ bool FDwoQaEditorMenuTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	UE_LOG(LogDwoQaMenu, Display, TEXT("combo Dwookit found"));
+	// What a click opens (UToolMenus::PopulateToolBarBuilderWithEntry): a content generator on the combo, if any, makes
+	// a menu of its own and the tools' sections in "<toolbar>.Dwookit" are never shown. Only without one does the
+	// toolbar open the registered menu, which is what GenerateSubMenu below builds.
+	const FToolMenuEntry* Combo = Toolbar->FindSection(TEXT("Dwookit"))->FindEntry(TEXT("Dwookit"));
+	const bool bOwnGenerator = Combo->ToolBarData.ComboButtonContextMenuGenerator.NewToolMenu.IsBound()
+		|| Combo->ToolBarData.ComboButtonContextMenuGenerator.NewToolMenuWidget.IsBound()
+		|| Combo->ToolBarData.ComboButtonContextMenuGenerator.NewMenuLegacy.IsBound()
+		|| Combo->SubMenuData.ConstructMenu.NewToolMenuWidget.IsBound()
+		|| Combo->SubMenuData.ConstructMenu.NewMenuLegacy.IsBound();
+	UE_LOG(LogDwoQaMenu, Display, TEXT("combo opens %s"), bOwnGenerator ? TEXT("its own generator (the tools' sections are not shown)") : TEXT("the registered menu"));
+	if (!TestFalse(TEXT("a click opens the registered dwookit menu"), bOwnGenerator))
+	{
+		return false;
+	}
 
 	UToolMenu* Menu = UToolMenus::Get()->GenerateSubMenu(Toolbar, TEXT("Dwookit"));
 	if (!TestNotNull(TEXT("dwookit menu"), Menu))
