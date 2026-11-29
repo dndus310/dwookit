@@ -385,6 +385,12 @@ def report(work: Path, out: Path | None) -> int:
 NAMES = {"none": "일반 추론", "md": "최적화된 추론"}
 
 
+def pretty(model_id: str) -> str:
+    """'claude-haiku-5-5' -> 'Haiku 5.5'."""
+    parts = model_id.replace("claude-", "").split("-")
+    return parts[0].capitalize() + (" " + ".".join(parts[1:3]) if len(parts) > 2 else "")
+
+
 def subject(work: Path, rows: list[dict]) -> dict:
     """What the numbers were measured on, for the table titles."""
     doc = json.loads((HERE / "bp_accuracy.json").read_text(encoding="utf-8"))
@@ -418,15 +424,14 @@ def summary(work: Path, out: Path | None) -> int:
     models = sorted({r["model"] for r in rows}, key=lambda m: (order.index(m) if m in order else len(order), m))
     total = lambda r: r["input"] + r["cacheWrite"] + r["cacheRead"] + r["output"]
     sub = subject(work, [r for r in rows if r["condition"] in NAMES])
-    what = (f"{sub['project']} (UE {sub['engine']}) 블루프린트 {len(sub['blueprints'])}개에 대한 분석 질문 {sub['questions']}문항")
-    lines = [f"### 표 1. {what}: 모델별 일반 추론과 최적화된 추론의 정확도, 시간, 소모 토큰", "",
-             f"- 측정 대상: {sub['project']} 프로젝트의 블루프린트 {sub['tracked']}개 중 {', '.join(sub['blueprints'])}",
-             f"- 측정 방법: 질문 {sub['questions']}문항(정답 항목 {sub['keyItems']}개)을 모델과 추론 방식마다 {sub['reps']}회씩, 총 {sub['runs']}회 실행",
-             f"- 측정 환경: Claude Code 명령줄 실행, dwookit {sub['dwookit']}, {sub['when']}", "",
-             "| 모델 | 추론 방식 | 실행 수 | 정확도 (회차 평균 ± 편차) | 평균 시간 | 평균 도구 호출 | 평균 소모 토큰 | 고정 비용 제외 | 평균 비용 |",
-             "|---|---|---|---|---|---|---|---|---|"]
-    change = [f"### 표 2. {what}: 일반 추론 대비 최적화된 추론의 변화 (모델별)", "",
-              "| 모델 | 정확도 | 시간 | 소모 토큰 | 고정 비용 제외 토큰 | 비용 |", "|---|---|---|---|---|---|"]
+    what = f"블루프린트 분석 질문 {sub['questions']}문항"
+    lines = [f"### 표 1. {what}의 모델별 정확도, 평균 시간, 소모 토큰 (일반 추론과 최적화된 추론)", "",
+             f"- 측정 대상: 블루프린트 {len(sub['blueprints'])}개 ({', '.join(sub['blueprints'])})",
+             f"- 측정 방법: 질문 {sub['questions']}문항(정답 항목 {sub['keyItems']}개)을 모델과 추론 방식마다 {sub['reps']}회 반복",
+             f"- 측정 일자: {sub['when'][:10]}", "",
+             "| 모델 | 추론 방식 | 정확도 | 평균 시간 | 평균 소모 토큰 |", "|---|---|---|---|---|"]
+    change = [f"### 표 2. {what}의 모델별 개선 폭 (일반 추론 대비 최적화된 추론)", "",
+              "| 모델 | 정확도 | 평균 시간 | 평균 소모 토큰 |", "|---|---|---|---|"]
     for m in models:
         stat = {}
         for c in ("none", "md"):
@@ -439,18 +444,17 @@ def summary(work: Path, out: Path | None) -> int:
                 one = [r for r in sel if r["rep"] == rep_ and r["cell"] in items]
                 if one:
                     acc.append(100 * sum(sum(items[r["cell"]]) for r in one) / sum(len(qs[r["question"]]["key"]) for r in one))
-            name = next((i for r in sel for i in r.get("models") or []), m)
+            name = pretty(next((i for r in sel for i in r.get("models") or []), m))
             st = stat[c] = {"acc": mean(acc) if acc else None, "sec": mean(r["wallMs"] for r in sel) / 1000,
                             "tok": mean(total(r) for r in sel), "net": mean(total(r) for r in sel) - idle,
                             "usd": mean(r["costUsd"] for r in sel)}
             acc_text = "채점 전" if st["acc"] is None else f"{st['acc']:.1f}%" + (f" ± {statistics.pstdev(acc):.1f}" if len(acc) > 1 else "")
-            lines.append(f"| {name} | {NAMES[c]} | {len(sel)} | {acc_text} | {st['sec']:.1f}초 | "
-                         f"{mean(r['toolCalls'] for r in sel):.1f}회 | {st['tok']:,.0f} | {st['net']:,.0f} | ${st['usd']:.3f} |")
+            lines.append(f"| {name} | {NAMES[c]} | {acc_text} | {st['sec']:.1f}초 | {st['tok']:,.0f} |")
         if len(stat) == 2:
             a, b = stat["none"], stat["md"]
             pct = lambda k: f"{100 * (b[k] / a[k] - 1):+.0f}%" if a[k] else "-"
             gain = "채점 전" if a["acc"] is None or b["acc"] is None else f"{b['acc'] - a['acc']:+.1f}%p"
-            change.append(f"| {name} | {gain} | {pct('sec')} | {pct('tok')} | {pct('net')} | {pct('usd')} |")
+            change.append(f"| {name} | {gain} | {pct('sec')} | {pct('tok')} |")
     text = "\n".join(lines) + "\n\n" + "\n".join(change)
     if agreement["items"]:
         text += (f"\n\n채점자 일치: 정답 항목 {agreement['items']}개 중 {agreement['agree']}개 "
