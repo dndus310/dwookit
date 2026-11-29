@@ -1020,6 +1020,52 @@ class NativeMigrationTests(TempDir):
             checked += 1
         self.assertGreater(checked, 10)
 
+    def test_includes_of_a_module_without_public_folder_resolve_from_the_generated_folder(self):
+        # UHT's IncludePath is relative to the module folder when the module has no Public folder ("System/X.h"),
+        # and the module folder is not on the include path: the generated header failed with C1083 (ProjectT).
+        import convert_native as lens_native
+        root = self.tmp / "proj"
+        (root / "Game.uproject").parent.mkdir(parents=True)
+        (root / "Game.uproject").write_text("{}", encoding="utf-8")
+        write(root / "Source/Game/System/Core/Base.h", "#pragma once")
+        write(root / "Source/Other/Public/Thing.h", "#pragma once")
+        write(root / "Source/Other/Thing2.h", "#pragma once")
+        out = root / "Source/Game/DwoNative/BP_A"
+        out.mkdir(parents=True)
+        mods = lens_native._project_modules(out)
+        self.assertEqual(lens_native.resolve_include("System/Core/Base.h", out, mods), "../../System/Core/Base.h")
+        self.assertEqual(lens_native.resolve_include("Thing.h", out, mods), "Thing.h", "Public roots are on the path")
+        self.assertEqual(lens_native.resolve_include("Components/BoxComponent.h", out, mods), "Components/BoxComponent.h")
+        self.assertTrue((out / lens_native.resolve_include("Thing2.h", out, mods)).resolve().is_file())
+
+    def test_promotable_operator_calls_the_function_of_its_pins(self):
+        # "vector / float": the node still names Divide_VectorVector after B became a float (ProjectT BP_RoomCeil, C2664)
+        import convert_native as lens_native
+        vec = {"category": "struct", "object": "/Script/CoreUObject.Vector"}
+
+        def node(member, b):
+            n = {"class": "K2Node_PromotableOperator", "member": member,
+                 "pins": [{"name": "A", "dir": "in", "type": vec}, {"name": "B", "dir": "in", "type": b}]}
+            n["_pins"] = {p["name"]: p for p in n["pins"]}
+            lens_native.promoted_member(n)
+            return n["member"]
+        self.assertEqual(node("Divide_VectorVector", {"category": "real", "subCategory": "float"}), "Divide_VectorFloat")
+        self.assertEqual(node("Multiply_VectorVector", {"category": "int"}), "Multiply_VectorInt")
+        self.assertEqual(node("Divide_VectorVector", vec), "Divide_VectorVector")
+        self.assertEqual(node("Add_DoubleDouble", {"category": "real"}), "Add_DoubleDouble")
+        # the export has only the named function's signature: the promoted one is derived, B as the engine's double
+        from types import SimpleNamespace
+        lib = "/Script/Engine.KismetMathLibrary"
+        ex = SimpleNamespace(functions={f"{lib}:Divide_VectorVector": {"name": "Divide_VectorVector", "native": True, "params": [
+            {"name": "A", "cpp": "FVector"}, {"name": "B", "cpp": "FVector", "cppDefault": "1,1,1"},
+            {"name": "ReturnValue", "cpp": "FVector", "return": True}]}})
+        n = {"class": "K2Node_PromotableOperator", "member": "Divide_VectorVector", "memberOwner": lib,
+             "pins": [{"name": "A", "dir": "in", "type": vec}, {"name": "B", "dir": "in", "type": {"category": "real"}}]}
+        n["_pins"] = {p["name"]: p for p in n["pins"]}
+        lens_native.Export.promote(ex, n)
+        b = next(q for q in ex.functions[f"{lib}:Divide_VectorFloat"]["params"] if q["name"] == "B")
+        self.assertEqual(b, {"name": "B", "cpp": "double"})
+
     def test_write_never_rebinds_its_output_folder(self):
         # write(plan, out) wrote the shared literal helpers to out.parent after a loop over function parameters had
         # rebound 'out' to a bool (a Blueprint with a migrated function taking parameters and an asset literal,

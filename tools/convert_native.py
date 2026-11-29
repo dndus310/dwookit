@@ -87,6 +87,28 @@ CORE_STRUCTS = {"Vector", "Vector2D", "Vector4", "Rotator", "Quat", "Transform",
                 "IntVector", "Box", "Box2D", "Plane", "Matrix", "Guid", "DateTime", "Timespan", "Vector3f", "Rotator3f"}
 
 
+
+_PROMOTED_STRUCTS = {"Vector", "Vector2D", "Vector4", "Rotator", "LinearColor", "IntPoint", "IntVector"}
+
+
+def promoted_member(node: dict) -> None:
+    """The function a promotable operator ("vector / float") calls, from its pins.
+
+    The node keeps the function it was placed with ('Divide_VectorVector') after its B pin is changed to a float;
+    the Blueprint compiler picks the function from the pins, so Divide_VectorVector(V, 100.0f) did not compile
+    (ProjectT BP_RoomCeil). Only the "struct op scalar" form is rewritten: <Op>_<Struct>Float / <Op>_<Struct>Int."""
+    member = node.get("member", "")
+    m = re.match(r"^([A-Za-z]+)_(" + "|".join(sorted(_PROMOTED_STRUCTS, key=len, reverse=True)) + r")([A-Za-z0-9]+)$", member)
+    a, b = node["_pins"].get("A"), node["_pins"].get("B")
+    if not m or not a or not b:
+        return
+    ta, tb = a.get("type", {}), b.get("type", {})
+    struct = short(ta.get("object", "")) if ta.get("category") == "struct" else ""
+    scalar = {"real": "Float", "float": "Float", "double": "Float", "int": "Int"}.get(tb.get("category", ""))
+    if struct == m.group(2) and scalar and m.group(3) != scalar:
+        node["member"] = f"{m.group(1)}_{struct}{scalar}"
+
+
 class Unsupported(Exception):
     def __init__(self, reason: str, node: dict | None = None):
         super().__init__(reason)
@@ -216,6 +238,24 @@ class Export:
                 self.nodes[n["id"]] = n
                 self.node_graph[n["id"]] = g
                 n["_pins"] = {p["name"]: p for p in n.get("pins", [])}
+                if n.get("class") == "K2Node_PromotableOperator":
+                    self.promote(n)
+
+    def promote(self, n: dict) -> None:
+        """promoted_member(), and the signature of the function it picks: the export has only the one the node named,
+        so <Op>_<Struct>Float/Int is that one with B as the scalar (double/int32, the engine's types)."""
+        before = n.get("member", "")
+        promoted_member(n)
+        owner = strip_skel(n.get("memberOwner", ""))
+        old, new = self.functions.get(f"{owner}:{before}"), f"{owner}:{n.get('member')}"
+        if n.get("member") == before or new in self.functions or not old:
+            return
+        scalar = "int32" if n["member"].endswith("Int") else "double"
+        params = [dict(q, cpp=scalar) if q.get("name") == "B" else dict(q) for q in old.get("params", [])]
+        for q in params:
+            if q.get("name") == "B":
+                q.pop("cppDefault", None)
+        self.functions[new] = dict(old, name=n["member"], params=params)
 
     def is_self_class(self, path: str) -> bool:
         p = strip_skel(path)
@@ -2937,13 +2977,50 @@ namespace DwoNative
 """
 
 
+def _project_modules(out: Path) -> list[Path]:
+    """The C++ module folders of the project that 'out' is in (Source/<Module>, Plugins/**/Source/<Module>)."""
+    root = next((d for d in [out, *out.parents] if any(d.glob("*.uproject"))), None)
+    if root is None:
+        return []
+    mods = [m for m in (root / "Source").glob("*/") if m.is_dir()]
+    for src in (root / "Plugins").glob("**/Source"):
+        if "Intermediate" not in src.parts:
+            mods += [m for m in src.glob("*/") if m.is_dir()]
+    return mods
+
+
+def resolve_include(inc: str, out: Path, modules: list[Path] | None = None) -> str:
+    """An include the compiler finds from the generated files.
+
+    The exported include is UHT's IncludePath: relative to the module's Public/Classes/Private folder, or to the module
+    folder itself when the module has none. A module folder is not on the include path (a project's own code says
+    "ProjectT/System/X.h" or "X.h" from beside it), so "System/X.h" for a module without a Public folder failed with
+    C1083 (ProjectT). When the header is found only under a module folder, the include becomes the path from the
+    generated folder to it; anything else (engine headers, Public/Classes roots) stays as exported."""
+    if not inc or inc.startswith(("/", "\\")) or ":" in inc:
+        return inc
+    modules = _project_modules(out) if modules is None else modules
+    for m in modules:
+        if any((m / r / inc).is_file() for r in ("Public", "Classes")):
+            return inc
+    for m in modules:
+        f = m / inc
+        if f.is_file():
+            import os
+            return os.path.relpath(f, out).replace("\\", "/")
+    return inc
+
+
 def write(plan: Plan, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     s = plan.summary()
     cls, parent = plan.cpp, plan.parent_cpp
     t = plan.types
     header_name = cls[1:]
-    pi = plan.parent.get("include", "")
+    modules = _project_modules(out)
+    pi = resolve_include(plan.parent.get("include", ""), out, modules)
+    t.header_includes = {resolve_include(i, out, modules) for i in t.header_includes}
+    t.includes = {resolve_include(i, out, modules) for i in t.includes}
     h_inc = sorted(t.header_includes - {pi})
     vars_ = [v for v in plan.vars.values() if v.migrated]
     comps = [c for c in plan.components.values() if c.migrated]
