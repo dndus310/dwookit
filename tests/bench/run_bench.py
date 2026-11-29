@@ -27,6 +27,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -149,23 +150,44 @@ def claude(prompt: str, model: str, cwd: Path, tools: str, timeout: int, budget:
            "--no-session-persistence", "--max-budget-usd", str(budget), "--tools", tools]
     if tools:
         cmd += ["--allowedTools", tools]
-    proc = subprocess.Popen(cmd, cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, encoding="utf-8", errors="replace")
-    why = ""
-    try:
-        out, err = proc.communicate(prompt, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True) if os.name == "nt" else proc.kill()
-        out, err = proc.communicate()
-        why = f"timeout after {timeout}s"
-    events = []
-    for line in (out or "").splitlines():
+    events: list[dict] = []
+    got_result = threading.Event()
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        proc = subprocess.Popen(cmd, cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
+                                text=True, encoding="utf-8", errors="replace")
+
+        def read():
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                events.append(event)
+                if event.get("type") == "result":
+                    got_result.set()
+            got_result.set()
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+        in_time = got_result.wait(timeout)
+        # The client can stay alive long after its result (a tool's child process holds it): the result is what
+        # counts, so whatever is left is stopped a moment later.
         try:
-            events.append(json.loads(line))
-        except ValueError:
-            pass
-    if not why and not any(e.get("type") == "result" for e in events):
-        why = f"no result (exit {proc.returncode}): {(err or '').strip()[-300:]}"
+            proc.wait(timeout=15 if in_time else 0.1)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                proc.kill()
+        reader.join(10)
+        err.seek(0)
+        err_text = err.read()
+    has_result = any(e.get("type") == "result" for e in events)
+    why = ""
+    if not has_result:
+        why = f"timeout after {timeout}s" if not in_time else f"no result (exit {proc.returncode}): {err_text.strip()[-300:]}"
     return events, why
 
 
@@ -311,15 +333,35 @@ def final_items(work: Path) -> tuple[dict[str, list[bool]], dict]:
     return out, {"items": items, "agree": agree, "disputed": disputed, "adjudicated": len(fixed)}
 
 
+def finished_rows(work: Path) -> list[dict]:
+    """The latest row of every run. A run stopped by the time limit has no report from the client: its time is
+    the limit and its tokens are added up from the messages in its event stream (cost stays unknown)."""
+    rows = list({r["cell"]: r for r in read_lines(work / "runs" / "results.jsonl") if not r.get("failed")}.values())
+    for r in rows:
+        if r.get("wallMs") is not None:
+            r.pop("stopped", None)       # the client had reported its result and only failed to exit in time
+            continue
+        r["wallMs"] = r["apiMs"] = r["seconds"] * 1000
+        last: dict[str, dict] = {}
+        raw = work / "runs" / "raw" / f"{r['cell']}.jsonl"
+        for e in read_lines(raw) if raw.exists() else []:
+            message = e.get("message") or {}
+            if e.get("type") == "assistant" and message.get("usage"):
+                last[message.get("id") or str(len(last))] = message["usage"]
+        for field, key in (("input", "input_tokens"), ("cacheWrite", "cache_creation_input_tokens"),
+                           ("cacheRead", "cache_read_input_tokens"), ("output", "output_tokens")):
+            r[field] = sum(u.get(key) or 0 for u in last.values())
+        r["costUsd"] = None
+    return rows
+
+
 def mean(values) -> float:
     values = [v for v in values if v is not None]
     return statistics.mean(values) if values else 0.0
 
 
 def report(work: Path, out: Path | None) -> int:
-    rows = [r for r in read_lines(work / "runs" / "results.jsonl") if not r.get("failed")]
-    latest = {r["cell"]: r for r in rows}
-    rows = list(latest.values())
+    rows = finished_rows(work)
     items, agreement = final_items(work)
     qs = {q["id"]: q for q in questions()}
     large = {q["id"] for q in json.loads((HERE / "bp_accuracy.json").read_text(encoding="utf-8"))["large"]["questions"]}
@@ -417,7 +459,7 @@ def summary(work: Path, out: Path | None) -> int:
     """The table for the report: per model, plain analysis ('none') against the dwookit process ('md': pseudocode
     first, the JSON beside it for one exact detail, ctx queries, AGENT.md). The JSON-only runs are an ablation and
     stay in 'report'."""
-    rows = list({r["cell"]: r for r in read_lines(work / "runs" / "results.jsonl") if not r.get("failed")}.values())
+    rows = finished_rows(work)
     items, agreement = final_items(work)
     qs = {q["id"]: q for q in questions()}
     order = ["haiku", "sonnet", "opus"]
@@ -432,6 +474,7 @@ def summary(work: Path, out: Path | None) -> int:
              "| 모델 | 추론 방식 | 정확도 | 평균 시간 | 평균 소모 토큰 |", "|---|---|---|---|---|"]
     change = [f"### 표 2. {what}의 모델별 개선 폭 (일반 추론 대비 최적화된 추론)", "",
               "| 모델 | 정확도 | 평균 시간 | 평균 소모 토큰 |", "|---|---|---|---|"]
+    cut = 0
     for m in models:
         stat = {}
         for c in ("none", "md"):
@@ -450,6 +493,7 @@ def summary(work: Path, out: Path | None) -> int:
                             "usd": mean(r["costUsd"] for r in sel)}
             acc_text = "채점 전" if st["acc"] is None else f"{st['acc']:.1f}%" + (f" ± {statistics.pstdev(acc):.1f}" if len(acc) > 1 else "")
             lines.append(f"| {name} | {NAMES[c]} | {acc_text} | {st['sec']:.1f}초 | {st['tok']:,.0f} |")
+            cut += sum(1 for r in sel if r.get("stopped"))
         if len(stat) == 2:
             a, b = stat["none"], stat["md"]
             pct = lambda k: f"{100 * (b[k] / a[k] - 1):+.0f}%" if a[k] else "-"
