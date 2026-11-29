@@ -8,7 +8,7 @@ report. Questions and answer key: bp_accuracy.json (the key was derived from the
            CLAUDE.local.md, __dwookit.bat (ctx queries)
 
     python run_bench.py prepare --project <connected project> [--work <dir>]
-    python run_bench.py run     [--models haiku,sonnet,opus] [--conditions none,json,md] [--reps 3] [--jobs 3]
+    python run_bench.py run     [--models haiku,sonnet,opus=<model id>] [--conditions none,json,md] [--reps 3] [--jobs 3]
     python run_bench.py grade   [--graders sonnet,opus]
     python run_bench.py report  [--out <file.md>]
 
@@ -45,7 +45,18 @@ ABOUT = {
 }
 REPLY = "Reply with the answer only: at most 8 lines, facts only, no preamble."
 NOOP = "Reply with the single word OK. Do not use any tool."
+# What the short names mean here. The client's own aliases follow its version, so the exact ids are fixed.
+MODEL_IDS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
 LOCK = threading.Lock()
+
+
+def model_specs(text: str) -> list[tuple[str, str]]:
+    """'haiku,opus=claude-opus-4-8' -> [(label, model id)]: a label alone takes its id from MODEL_IDS."""
+    out = []
+    for part in [p for p in text.split(",") if p]:
+        label, _, mid = part.partition("=")
+        out.append((label, mid or MODEL_IDS.get(label, label)))
+    return out
 
 
 def default_work() -> Path:
@@ -178,7 +189,7 @@ def summarize(events: list[dict]) -> dict:
     }
 
 
-def run(work: Path, models: list[str], conditions: list[str], reps: int, jobs: int, only: list[str],
+def run(work: Path, models: list[tuple[str, str]], conditions: list[str], reps: int, jobs: int, only: list[str],
         timeout: int, budget: float, seed: int) -> int:
     runs = work / "runs"
     (runs / "raw").mkdir(parents=True, exist_ok=True)
@@ -186,7 +197,8 @@ def run(work: Path, models: list[str], conditions: list[str], reps: int, jobs: i
     done = {r["cell"] for r in read_lines(results) if not r.get("failed")}
     qs = {q["id"]: q for q in questions()}
     ids = [i for i in ["noop", *qs] if not only or i in only]
-    cells = [(m, c, i, r) for m in models for c in conditions for i in ids for r in range(1, reps + 1)]
+    model_id = dict(models)
+    cells = [(m, c, i, r) for m, _ in models for c in conditions for i in ids for r in range(1, reps + 1)]
     cells = [x for x in cells if "-".join(map(str, x)) not in done]
     random.Random(seed).shuffle(cells)       # conditions and models interleaved: no order or time-of-day effect
     print(f"{len(cells)} run(s) to do, {len(done)} done, {jobs} at a time", flush=True)
@@ -196,7 +208,7 @@ def run(work: Path, models: list[str], conditions: list[str], reps: int, jobs: i
         name = "-".join(map(str, cell))
         prompt = NOOP if qid == "noop" else f"{RULES} {ABOUT[cond]}\n\nQuestion: {qs[qid]['question']}\n\n{REPLY}"
         started = time.time()
-        events, why = claude(prompt, model, work / cond, TOOLS, timeout, budget)
+        events, why = claude(prompt, model_id[model], work / cond, TOOLS, timeout, budget)
         (runs / "raw" / f"{name}.jsonl").write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events), encoding="utf-8")
         row = {"cell": name, "model": model, "condition": cond, "question": qid, "rep": rep,
                "seconds": round(time.time() - started, 1), **summarize(events)}
@@ -237,14 +249,15 @@ An item that names several things (two components, two events, a condition with 
 Reply with one JSON array of {n} booleans, in key order, and nothing else."""
 
 
-def grade(work: Path, graders: list[str]) -> int:
+def grade(work: Path, graders: list[tuple[str, str]]) -> int:
     runs = work / "runs"
     grades = runs / "grades.jsonl"
     done = {(g["cell"], g["grader"]) for g in read_lines(grades)}
     qs = {q["id"]: q for q in questions()}
     empty = work / "grader"
     empty.mkdir(exist_ok=True)
-    todo = [(r, g) for r in read_lines(runs / "results.jsonl") for g in graders
+    grader_id = dict(graders)
+    todo = [(r, g) for r in read_lines(runs / "results.jsonl") for g, _ in graders
             if r["question"] in qs and not r.get("failed") and (r["cell"], g) not in done]
     print(f"{len(todo)} grading(s) to do", flush=True)
 
@@ -257,7 +270,7 @@ def grade(work: Path, graders: list[str]) -> int:
         prompt = GRADE.format(question=qs[row["question"]]["question"], n=len(key), answer=row["answer"],
                               items="\n".join(f"{i + 1}. {k}" for i, k in enumerate(key)))
         for _ in range(2):
-            events, why = claude(prompt, grader, empty, "", 300, 1.0)
+            events, why = claude(prompt, grader_id[grader], empty, "", 300, 1.0)
             text = summarize(events)["answer"]
             try:
                 items = json.loads(text[text.index("["):text.rindex("]") + 1])
@@ -309,7 +322,8 @@ def report(work: Path, out: Path | None) -> int:
     items, agreement = final_items(work)
     qs = {q["id"]: q for q in questions()}
     large = {q["id"] for q in json.loads((HERE / "bp_accuracy.json").read_text(encoding="utf-8"))["large"]["questions"]}
-    models = sorted({r["model"] for r in rows}, key=["haiku", "sonnet", "opus"].index)
+    order = ["haiku", "sonnet", "opus"]
+    models = sorted({r["model"] for r in rows}, key=lambda m: (order.index(m) if m in order else len(order), m))
     conds = [c for c in ("none", "json", "md") if any(r["condition"] == c for r in rows)]
     noop = {(m, c): mean(r["input"] + r["cacheWrite"] + r["cacheRead"] + r["output"] for r in rows
                          if r["model"] == m and r["condition"] == c and r["question"] == "noop") for m in models for c in conds}
@@ -354,6 +368,8 @@ def report(work: Path, out: Path | None) -> int:
                  + (f" ({100 * agreement['agree'] / agreement['items']:.1f}%)" if agreement["items"] else "")
                  + f"; {len(agreement['disputed'])} disputed (counted as not met unless adjudicated; "
                  f"{agreement['adjudicated']} run(s) adjudicated).")
+    ids = sorted({i for r in rows for i in r.get("models") or []})
+    lines.append("Models that answered: " + ", ".join(ids))
     lines.append("Idle run (the client answering 'OK' with no tool call), total tokens: "
                  + ", ".join(f"{m}/{c} {v:,.0f}" for (m, c), v in noop.items() if v))
     text = "\n".join(lines)
@@ -386,10 +402,10 @@ def main(argv=None) -> int:
             ap.error("prepare needs --project")
         return prepare(a.project.resolve(), a.work)
     if a.command == "run":
-        return run(a.work, a.models.split(","), a.conditions.split(","), a.reps, a.jobs,
+        return run(a.work, model_specs(a.models), a.conditions.split(","), a.reps, a.jobs,
                    [x for x in a.only.split(",") if x], a.timeout, a.budget, a.seed)
     if a.command == "grade":
-        return grade(a.work, a.graders.split(","))
+        return grade(a.work, model_specs(a.graders))
     return report(a.work, a.out)
 
 
