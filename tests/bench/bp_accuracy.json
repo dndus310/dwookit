@@ -1,0 +1,50 @@
+{
+  "about": "Accuracy benchmark for the Blueprint export: the same question answered from the raw JSON only and from the pseudocode workflow (AGENT.md, ctx, <Name>.md). The key was derived from the raw JSON with a script before any run. Report: docs/BP-ACCURACY-BENCH.md",
+  "project": ".qa/selftest/project (UE 5.7.4), export of 2026-11-29",
+  "conditions": {
+    "json": "a folder holding only <Name>.json (69 files, 6.5 MB); no md, no ctx",
+    "md": "the project as dwookit leaves it: read __dwookit/context/AGENT.md first, then ctx / index.md / <Name>.md / parts (JSON only for one exact detail)"
+  },
+  "questions": [
+    {
+      "id": "Q1", "blueprint": "BP_DoorFrame", "kind": "control flow",
+      "question": "In BP_DoorFrame's UserConstructionScript: when AddDoor is true and SplitDoor is true, how many components are added and which variables receive them? What happens instead when AddDoor is false?",
+      "key": ["2 static mesh components are added", "they are stored in Door and Door2", "AddDoor false: Box.SetCollisionEnabled(NoCollision)"]
+    },
+    {
+      "id": "Q2", "blueprint": "BP_DoorFrame", "kind": "counting",
+      "question": "In BP_DoorFrame: how many times does UserConstructionScript call the Blueprint's own function 'Set Mesh', under which condition are those calls made, and inside 'Set Mesh' when is SetMaterial called?",
+      "key": ["5 calls", "only when DoorFrame is true", "SetMaterial only when the Material input is valid"]
+    },
+    {
+      "id": "Q3", "blueprint": "BP_CombatCharacter", "kind": "flow that joins",
+      "question": "In BP_CombatCharacter: which events trigger the camera side toggle, what does the toggle alternate between, and what does the timeline's Update set (component, and the expressions for Y and Z)?",
+      "key": ["BP_ToggleCamera and Touch Toggle Camera (both enter the same FlipFlop)", "alternates Timeline Play and Timeline Reverse", "CameraBoom.SetRelativeLocation with Y = Side * Shoulder Offset and Z = Camera Height"]
+    },
+    {
+      "id": "Q4", "blueprint": "BP_CombatCharacter", "kind": "lookup",
+      "question": "In BP_CombatCharacter: what happens on ReceivedDamage and on DealtDamage? Name the functions called, the assets or classes they use, and the camera shake outer radius.",
+      "key": ["ReceivedDamage: SpawnSystemAtLocation with NS_Damage at ImpactPoint", "ReceivedDamage then PlayWorldCameraShake with BP_CameraShake_Hit_Player, outer radius 500", "DealtDamage: PlayWorldCameraShake with BP_CameraShake_Hit_Enemy, outer radius 500"]
+    },
+    {
+      "id": "Q5", "blueprint": "ABP_Manny_Combat", "kind": "expression (pseudocode has a glitch here)",
+      "question": "In ABP_Manny_Combat's EventGraph: what is the exact condition under which Should Move becomes true, and how is Ground Speed computed (which function, on which value)?",
+      "key": ["Ground Speed > 3", "AND MovementComponent.GetCurrentAcceleration() is not the zero vector", "Ground Speed = VSizeXY (vector length XY) of Velocity"]
+    },
+    {
+      "id": "Q6", "blueprint": "UI_Thumbstick", "kind": "trap: pseudocode is wrong here",
+      "question": "In UI_Thumbstick's function 'Touch Input Check': what value is stored in Initial Touch Location, and what condition must hold for Touch Target to be set to FingerIndex?",
+      "key": ["both components: (LocationX, LocationY) of GetInputTouchState(FingerIndex)", "the condition is the value just written to TrackInput: touch is currently pressed AND Distance2D(touch location, Position) <= max(Thumbstick Size.X, Thumbstick Size.Y)"]
+    },
+    {
+      "id": "Q7", "blueprint": "BP_PlatformingCharacter", "kind": "trap: pseudocode is wrong here",
+      "question": "In BP_PlatformingCharacter: which components does SetJumpTrailState activate or deactivate, and on BeginPlay which components get a color set, with which parameter name and which value?",
+      "key": ["SetJumpTrailState acts on both Trail_L and Trail_R", "BeginPlay sets the color on both Trail_L and Trail_R", "parameter name \"Color\", value the Trail Color variable"]
+    },
+    {
+      "id": "Q8", "blueprint": "(all)", "kind": "cross-Blueprint search",
+      "question": "List every Blueprint that implements the event 'Primary Thumbstick' (the Blueprints that handle it, not the interfaces that declare it), and say what each one calls in response.",
+      "key": ["exactly these four: BP_ThirdPersonCharacter, BP_CombatCharacter, BP_PlatformingCharacter, BP_SideScrollingCharacter", "the first three call DoMove", "BP_SideScrollingCharacter calls Primary Thumbstick Native instead"]
+    }
+  ]
+}
