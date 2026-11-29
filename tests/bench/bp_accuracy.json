@@ -46,5 +46,40 @@
       "question": "List every Blueprint that implements the event 'Primary Thumbstick' (the Blueprints that handle it, not the interfaces that declare it), and say what each one calls in response.",
       "key": ["exactly these four: BP_ThirdPersonCharacter, BP_CombatCharacter, BP_PlatformingCharacter, BP_SideScrollingCharacter", "the first three call DoMove", "BP_SideScrollingCharacter calls Primary Thumbstick Native instead"]
     }
-  ]
+  ],
+  "large": {
+    "about": "Second run on a Blueprint that is split into parts: BP_StrategyPlayerController from the engine's TP_TopDown Strategy variant (434 nodes, JSON 757 KB, 333 pseudocode lines in 18 part files). Copy Templates/TemplateResources/Standard/Variant_Strategy/Content/{Blueprints,Input,UI,Anims,M_*.uasset} to Content/Variant_Strategy and Templates/TP_TopDown/Content/TopDown/Cursor to Content/TopDown/Cursor, then bp export.",
+    "questions": [
+      {
+        "id": "S1", "kind": "trace across two parts",
+        "question": "In BP_StrategyPlayerController, with the input mode set to Mouse: the player completes IA_Strategy_InteractClick while at least one unit is selected, the cursor trace hits, and DoubleTapActive is false. Trace what follows: which variable is written first and with what value, which of the Blueprint's own events runs next, what CurrentMoveGoal is set to, and what AcceptanceRadius expression is passed to GroupNPCMovement.",
+        "key": ["Cached Interaction = GetLocationUnderCursor().Location", "Do Move Units Command runs", "CurrentMoveGoal = Cached Interaction (Mouse case)", "AcceptanceRadius = InteractionRadius * 0.66"]
+      },
+      {
+        "id": "S2", "kind": "trace into a shared flow (pseudocode has a glitch here)",
+        "question": "In BP_StrategyPlayerController: the event 'Do Selection Command - Touch' is called with a location in its CachedSelection parameter. What values do the variables Cached Interaction and CachedSelection hold right after the event's first two nodes, and where does execution continue from there?",
+        "key": ["Cached Interaction = the event's CachedSelection parameter", "the variable CachedSelection = that same value", "execution joins the flow of 'Do Selection Command - Mouse' at the vertical sphere trace (SphereTraceSingleForObjects from CachedSelection, radius InteractionRadius)"]
+      },
+      {
+        "id": "S3", "kind": "search across parts",
+        "question": "In BP_StrategyPlayerController: list every place that calls the Blueprint's own function 'Do Deselect All Command' (which event or function), and the condition under which each call runs.",
+        "key": ["selection command flow: input mode Mouse and SelectionModifier false", "IA_Strategy_Touch_PrimaryHold Completed: tapped, double tapped, SelectionModifier false and DoubleTapActive true", "DragSelectResult: SelectedActors is not empty", "DragSelectResult: SelectedActors is empty and Controlled Units is not empty"]
+      },
+      {
+        "id": "S4", "kind": "function logic with defaults",
+        "question": "In BP_StrategyPlayerController's function 'Check Touch Tap': when is Tapped true, when is Double Tapped true, and what happens to Tap Count in each case? Give the default values of the time thresholds involved.",
+        "key": ["Tapped: time since Last Tap Press Time < Touch Tap Max Allowed Time (0.15)", "Tap Count is incremented only when tapped and time since Last Tap Release Time < Touch Double Tap Max Allowed Time (0.4); otherwise it is reset to 0", "Double Tapped: Tap Count >= 1"]
+      },
+      {
+        "id": "S5", "kind": "latent flow and a reset in another part",
+        "question": "In BP_StrategyPlayerController's 'Do Move Units Command': after a unit's move finishes, what conditions must hold for Interact to be called, on which actor and with which argument is it called, and what limits it to one call and what re-arms it?",
+        "key": ["the unit is valid and the 2D distance between its location and Cached Interaction is < InteractionRadius", "a sphere trace at Cached Interaction has a blocking hit; Interact is called on the hit actor with Interactor = the unit", "a DoOnce gate; it is reset by the event Reset Interaction (called when IA_Strategy_InteractClick starts)"]
+      },
+      {
+        "id": "S6", "kind": "macro",
+        "question": "In BP_StrategyPlayerController's macro 'GroupNPCMovement': how does it move the closest unit and how does it move the others? Give the goal location and the AcceptPartialPath setting for each.",
+        "key": ["closest: MoveToLocationOrActor to GoalLocation with AcceptPartialPath Enable", "others: goal is a random navigable location within AcceptanceRadius of GoalLocation, AcceptPartialPath Disable"]
+      }
+    ]
+  }
 }
