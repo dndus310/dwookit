@@ -105,10 +105,11 @@
   },
 
   "build": {
-    "_comment": "compile: UnrealBuildTool for the editor target (C++ projects). package: RunUAT BuildCookRun into the run folder (kept by retention.packages).",
+    "_comment": "compile: UnrealBuildTool for the editor target (C++ projects); when Unreal Build Accelerator starts no compile for memoryStallSeconds because memory is low, it builds again without UBA (0 turns this off). package: RunUAT BuildCookRun into the run folder (kept by retention.packages).",
     "platform": "Win64",
     "configuration": "Development",
     "compileTimeoutMinutes": 60,
+    "memoryStallSeconds": 180,
     "packageTimeoutMinutes": 180,
     "extraPackageArgs": ""
   },

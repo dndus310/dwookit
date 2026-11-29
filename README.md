@@ -586,7 +586,7 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 
 | 명령 | 단계 | 내용 |
 |---|---|---|
-| `compile` | B1 컴파일 | `Engine/Build/BatchFiles/Build.bat <프로젝트>Editor Win64 Development`. 오류·경고를 파일·줄 단위로 집계. Blueprint 전용 프로젝트는 건너뜀(통과). fail: 종료 코드 ≠ 0 또는 오류 |
+| `compile` | B1 컴파일 | `Engine/Build/BatchFiles/Build.bat <프로젝트>Editor Win64 Development`. 오류·경고를 파일·줄 단위로 집계. Blueprint 전용 프로젝트는 건너뜀(통과). 메모리가 모자라 Unreal Build Accelerator가 `build.memoryStallSeconds`(기본 180초) 동안 컴파일을 하나도 시작하지 못하면 그 빌드를 멈추고 UBA 없이(`-NoUBA -MaxParallelActions=<남은 메모리 1.5GB당 1개, 1~4>`) 다시 빌드. 첫 로그는 `raw/compile-uba-stalled.log`로 남음(0이면 끔). fail: 종료 코드 ≠ 0 또는 오류 |
 | `package` | P1 패키지 | `RunUAT BuildCookRun -cook -stage -pak -archive` (C++ 프로젝트는 `-build`). 결과물은 실행 폴더의 `build/`. fail: `BUILD SUCCESSFUL` 없음, warn: 쿡 오류가 있지만 결과물 생성 |
 
 **자동 빌드**: 

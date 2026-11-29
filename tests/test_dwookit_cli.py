@@ -540,6 +540,42 @@ class ForgeCliTests(unittest.TestCase):
         self.assertEqual(tools["canvas"]["state"], "update")
         self.assertEqual(tools["canvas"]["reason"], "older-release")
 
+    def run_logged(self, bat_text, stall):
+        """Invoke-Logged from dwookit.ps1 on its own (its functions, not the command switch) with a fake build."""
+        bat = write(self.project / "fake-build.bat", bat_text)
+        log = self.project / "build.log"
+        script = write(self.project / "run-logged.ps1", (
+            "$ErrorActionPreference = 'Stop'\n"
+            "$ast = [Management.Automation.Language.Parser]::ParseFile('" + str(FORGE) + "', [ref]$null, [ref]$null)\n"
+            "foreach ($f in $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {\n"
+            "    if ($f.Name -in 'Invoke-Logged', 'Read-SharedText', 'Say') { . ([scriptblock]::Create($f.Extent.Text)) }\n"
+            "}\n"
+            "$sw = [Diagnostics.Stopwatch]::StartNew()\n"
+            "$code = Invoke-Logged '" + str(bat) + "' 'a b' '" + str(log) + "' 1 " + str(stall) + "\n"
+            "Write-Output \"code=$code seconds=$([int]$sw.Elapsed.TotalSeconds)\"\n"))
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        return r.stdout + r.stderr, log
+
+    def test_compile_stops_a_build_that_waits_for_memory_without_compiling(self):
+        # UBA printed "Delaying ... due to memory pressure" for 15+ minutes without one compile (ProjectT)
+        out, log = self.run_logged(
+            "@echo off\r\necho [Upgrade] something\r\n"
+            ":loop\r\necho UbaSessionServer - Delaying 1 processes from spawning due to memory pressure (Available: 4gb)\r\n"
+            "ping -n 2 127.0.0.1 >nul\r\ngoto loop\r\n", 5)
+        self.assertIn("code=-2", out)
+        seconds = int(out.split("seconds=")[1].split()[0])
+        self.assertLess(seconds, 30, "stopped soon after the stall, not at the timeout")
+        self.assertIn("memory pressure", log.read_text(encoding="utf-8", errors="replace"))
+
+    def test_compile_keeps_a_build_that_compiles_while_uba_waits(self):
+        # memory waits while actions still finish are not a stall
+        out, _ = self.run_logged(
+            "@echo off\r\nfor /l %%i in (1,1,6) do (\r\n"
+            "  echo UbaSessionServer - Delaying 1 processes from spawning due to memory pressure\r\n"
+            "  echo [%%i/6] Compile [x64] F%%i.cpp\r\n  ping -n 2 127.0.0.1 >nul\r\n)\r\nexit /b 0\r\n", 3)
+        self.assertIn("code=0", out)
+
     def test_editor_task_runs_the_steps_until_one_fails_and_leaves_a_result(self):
         # what a tool's editor menu writes before it closes the editor; the steps are dwookit commands run through the
         # project's __dwookit.bat (here a stand-in that fails on "fail")

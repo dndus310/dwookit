@@ -1555,16 +1555,40 @@ function Get-EditorTarget($UProject) {
     return "$($UProject.Name)Editor"
 }
 
-function Invoke-Logged([string]$Exe, [string]$Arguments, [string]$Log, [int]$TimeoutMinutes) {
-    # Console tools (Build.bat, RunUAT.bat) with stdout+stderr in one log. Returns the exit code, -1 on timeout.
+function Invoke-Logged([string]$Exe, [string]$Arguments, [string]$Log, [int]$TimeoutMinutes, [int]$StallSeconds = 0) {
+    # Console tools (Build.bat, RunUAT.bat) with stdout+stderr in one log. Returns the exit code, -1 on timeout,
+    # -2 when the build stalled for memory: with StallSeconds > 0, Unreal Build Accelerator still printing "Delaying N
+    # processes from spawning due to memory pressure" while no action ("[n/m] ...") has finished for that long. UBA
+    # holds every compile until enough memory is free and can sit like that for the whole timeout (ProjectT: 15+ min
+    # without one compile while an IDE held 8 GB).
     $p = Start-Process -FilePath 'cmd.exe' -ArgumentList "/d /s /c `"`"$Exe`" $Arguments > `"$Log`" 2>&1`"" -NoNewWindow -PassThru
     $null = $p.Handle
-    if (-not $p.WaitForExit($TimeoutMinutes * 60000)) {
-        & taskkill /PID $p.Id /T /F 2>$null | Out-Null
-        Say "timed out after $TimeoutMinutes min"
-        return -1
+    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    $done = -1; $doneAt = Get-Date; $waits = 0; $waitAt = [datetime]::MinValue
+    while (-not $p.WaitForExit(2000)) {
+        if ((Get-Date) -gt $deadline) {
+            & taskkill /PID $p.Id /T /F 2>$null | Out-Null
+            Say "timed out after $TimeoutMinutes min"
+            return -1
+        }
+        if ($StallSeconds -le 0 -or -not (Test-Path $Log)) { continue }
+        $text = try { Read-SharedText $Log } catch { '' }
+        $n = ([regex]::Matches($text, '(?m)^\[\d+/\d+\]')).Count
+        if ($n -ne $done) { $done = $n; $doneAt = Get-Date }
+        $w = ([regex]::Matches($text, 'due to memory pressure')).Count
+        if ($w -ne $waits) { $waits = $w; $waitAt = Get-Date }
+        if ($waits -gt 0 -and ((Get-Date) - $waitAt).TotalSeconds -lt 30 -and ((Get-Date) - $doneAt).TotalSeconds -ge $StallSeconds) {
+            & taskkill /PID $p.Id /T /F 2>$null | Out-Null
+            return -2
+        }
     }
     return $p.ExitCode
+}
+
+function Get-BuildJobs {
+    # Compiles at a time without UBA: about 1.5 GB each (what UnrealBuildTool asks per action), 1 to 4.
+    $free = try { [double](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB } catch { 0 }
+    return [int][math]::Max(1, [math]::Min(4, [math]::Floor($free / 1.5)))
 }
 
 function Invoke-Compile {
@@ -1587,11 +1611,23 @@ function Invoke-Compile {
     $timeout = [int](Get-ConfigValue $cfg.build 'compileTimeoutMinutes' 60)
     $buildBat = Join-Path $engine.Root 'Engine\Build\BatchFiles\Build.bat'
     Say "[$($run.Id)] B1 compile: $target Win64 Development (UnrealBuildTool)"
+    $stall = [int](Get-ConfigValue $cfg.build 'memoryStallSeconds' 180)
+    $ubtArgs = "$target Win64 Development -Project=`"$($uproject.Path)`" -WaitMutex -NoHotReloadFromIDE"
+    $log = Join-Path $raw 'compile.log'
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $code = Invoke-Logged $buildBat "$target Win64 Development -Project=`"$($uproject.Path)`" -WaitMutex -NoHotReloadFromIDE" (Join-Path $raw 'compile.log') $timeout
+    $code = Invoke-Logged $buildBat $ubtArgs $log $timeout $stall
+    $meta = [ordered]@{ target = $target; platform = 'Win64'; configuration = 'Development' }
+    if ($code -eq -2) {
+        # stalled waiting for memory: the same build without UBA, as many compiles at a time as free memory allows
+        Move-Item -Force $log (Join-Path $raw 'compile-uba-stalled.log')
+        $jobs = Get-BuildJobs
+        Say "[$($run.Id)] B1 compile: no compile started for $stall s (Unreal Build Accelerator waiting for free memory). Building again without it, $jobs at a time."
+        $code = Invoke-Logged $buildBat "$ubtArgs -NoUBA -MaxParallelActions=$jobs" $log $timeout
+        $meta['memoryStall'] = [ordered]@{ seconds = $stall; retry = "-NoUBA -MaxParallelActions=$jobs"; firstLog = 'compile-uba-stalled.log' }
+    }
     $sw.Stop()
-    Write-Json (Join-Path $raw 'compile-meta.json') ([ordered]@{ target = $target; platform = 'Win64'; configuration = 'Development'
-                                                                 exitCode = $code; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) })
+    $meta['exitCode'] = $code; $meta['seconds'] = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+    Write-Json (Join-Path $raw 'compile-meta.json') $meta
     & python $py compile --run $run.Dir
     $result = Read-LineResult (Join-Path $run.Dir 'out\compile.json')
     Complete-Line $run 'compile' @([ordered]@{ id = 'B1'; name = $target; exitCode = $code; ms = $sw.ElapsedMilliseconds; verdict = $result.verdict; log = 'raw\compile.log' }) $result $engine
