@@ -3,7 +3,8 @@
   "project": ".qa/selftest/project (UE 5.7.4), export of 2026-11-29",
   "conditions": {
     "json": "a folder holding only <Name>.json (69 files, 6.5 MB); no md, no ctx",
-    "md": "the project as dwookit leaves it: read __dwookit/context/AGENT.md first, then ctx / index.md / <Name>.md / parts (JSON only for one exact detail)"
+    "md": "the project as dwookit leaves it: read __dwookit/context/AGENT.md first, then ctx / index.md / <Name>.md / parts (JSON only for one exact detail)",
+    "none": "no process at all: a copy of the project with only Content (.uasset), Source, Config and the .uproject; no __dwookit, no plugins, no guide files, no Source/.../DwoNative (DwoConvert output); launching the engine is not allowed"
   },
   "questions": [
     {
