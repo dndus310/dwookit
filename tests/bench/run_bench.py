@@ -10,7 +10,8 @@ report. Questions and answer key: bp_accuracy.json (the key was derived from the
     python run_bench.py prepare --project <connected project> [--work <dir>]
     python run_bench.py run     [--models haiku,sonnet,opus=<model id>] [--conditions none,json,md] [--reps 3] [--jobs 3]
     python run_bench.py grade   [--graders sonnet,opus]
-    python run_bench.py report  [--out <file.md>]
+    python run_bench.py report  [--out <file.md>]      every condition, every token column
+    python run_bench.py summary [--out <file.md>]      the table for the report: 'none' against 'md', per model
 
 The work folder (default %LOCALAPPDATA%\\dwookit\\bench) must be outside any repository: Claude Code reads CLAUDE.md
 files of parent folders. Every run keeps its full event stream in <work>/runs/raw. 'run' and 'grade' skip what is
@@ -381,9 +382,60 @@ def report(work: Path, out: Path | None) -> int:
     return 0
 
 
+NAMES = {"none": "일반 추론", "md": "최적화된 추론"}
+
+
+def summary(work: Path, out: Path | None) -> int:
+    """The table for the report: per model, plain analysis ('none') against the dwookit process ('md': pseudocode
+    first, the JSON beside it for one exact detail, ctx queries, AGENT.md). The JSON-only runs are an ablation and
+    stay in 'report'."""
+    rows = list({r["cell"]: r for r in read_lines(work / "runs" / "results.jsonl") if not r.get("failed")}.values())
+    items, agreement = final_items(work)
+    qs = {q["id"]: q for q in questions()}
+    order = ["haiku", "sonnet", "opus"]
+    models = sorted({r["model"] for r in rows}, key=lambda m: (order.index(m) if m in order else len(order), m))
+    total = lambda r: r["input"] + r["cacheWrite"] + r["cacheRead"] + r["output"]
+    lines = ["| 모델 | 추론 방식 | 실행 수 | 정확도 (회차 평균 ± 편차) | 평균 시간 | 평균 도구 호출 | 평균 소모 토큰 | 고정 비용 제외 | 평균 비용 |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    change = ["| 모델 | 정확도 | 시간 | 소모 토큰 | 고정 비용 제외 토큰 | 비용 |", "|---|---|---|---|---|---|"]
+    for m in models:
+        stat = {}
+        for c in ("none", "md"):
+            sel = [r for r in rows if r["model"] == m and r["condition"] == c and r["question"] in qs]
+            if not sel:
+                continue
+            idle = mean(total(r) for r in rows if r["model"] == m and r["condition"] == c and r["question"] == "noop")
+            acc = []
+            for rep_ in sorted({r["rep"] for r in sel}):
+                one = [r for r in sel if r["rep"] == rep_ and r["cell"] in items]
+                if one:
+                    acc.append(100 * sum(sum(items[r["cell"]]) for r in one) / sum(len(qs[r["question"]]["key"]) for r in one))
+            name = next((i for r in sel for i in r.get("models") or []), m)
+            st = stat[c] = {"acc": mean(acc) if acc else None, "sec": mean(r["wallMs"] for r in sel) / 1000,
+                            "tok": mean(total(r) for r in sel), "net": mean(total(r) for r in sel) - idle,
+                            "usd": mean(r["costUsd"] for r in sel)}
+            acc_text = "채점 전" if st["acc"] is None else f"{st['acc']:.1f}%" + (f" ± {statistics.pstdev(acc):.1f}" if len(acc) > 1 else "")
+            lines.append(f"| {name} | {NAMES[c]} | {len(sel)} | {acc_text} | {st['sec']:.1f}초 | "
+                         f"{mean(r['toolCalls'] for r in sel):.1f}회 | {st['tok']:,.0f} | {st['net']:,.0f} | ${st['usd']:.3f} |")
+        if len(stat) == 2:
+            a, b = stat["none"], stat["md"]
+            pct = lambda k: f"{100 * (b[k] / a[k] - 1):+.0f}%" if a[k] else "-"
+            gain = "채점 전" if a["acc"] is None or b["acc"] is None else f"{b['acc'] - a['acc']:+.1f}%p"
+            change.append(f"| {m} | {gain} | {pct('sec')} | {pct('tok')} | {pct('net')} | {pct('usd')} |")
+    text = "\n".join(lines) + "\n\n일반 추론 대비 최적화된 추론:\n\n" + "\n".join(change)
+    if agreement["items"]:
+        text += (f"\n\n채점자 일치: 정답 항목 {agreement['items']}개 중 {agreement['agree']}개 "
+                 f"({100 * agreement['agree'] / agreement['items']:.1f}%), 엇갈림 {len(agreement['disputed'])}개.")
+    if out:
+        out.write_text(text + "\n", encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(text)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["prepare", "run", "grade", "report"])
+    ap.add_argument("command", choices=["prepare", "run", "grade", "report", "summary"])
     ap.add_argument("--work", type=Path, default=default_work())
     ap.add_argument("--project", type=Path)
     ap.add_argument("--models", default="haiku,sonnet,opus")
@@ -406,6 +458,8 @@ def main(argv=None) -> int:
                    [x for x in a.only.split(",") if x], a.timeout, a.budget, a.seed)
     if a.command == "grade":
         return grade(a.work, model_specs(a.graders))
+    if a.command == "summary":
+        return summary(a.work, a.out)
     return report(a.work, a.out)
 
 
