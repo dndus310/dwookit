@@ -385,6 +385,28 @@ def report(work: Path, out: Path | None) -> int:
 NAMES = {"none": "일반 추론", "md": "최적화된 추론"}
 
 
+def subject(work: Path, rows: list[dict]) -> dict:
+    """What the numbers were measured on, for the table titles."""
+    doc = json.loads((HERE / "bp_accuracy.json").read_text(encoding="utf-8"))
+    info = json.loads((work / "prepared.json").read_text(encoding="utf-8")) if (work / "prepared.json").exists() else {}
+    names = []
+    for q in doc["questions"] + doc["large"]["questions"]:
+        name = q.get("blueprint") or "BP_StrategyPlayerController"
+        if name.startswith("BP_") or name.startswith("ABP_") or name.startswith("UI_"):
+            if name not in names:
+                names.append(name)
+    asked = [r for r in rows if r["question"] != "noop"]
+    stamps = sorted(f.stat().st_mtime for f in (work / "runs" / "raw").glob("*.jsonl"))
+    day = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+    return {
+        "project": Path(info.get("project", "")).name and next(iter(Path(info["project"]).glob("*.uproject")), Path("project")).stem,
+        "engine": (info.get("engine") or "").split("-")[0], "tracked": info.get("blueprints"), "dwookit": info.get("dwookit"),
+        "blueprints": names, "questions": len({r["question"] for r in asked}), "keyItems": sum(len(q["key"]) for q in doc["questions"] + doc["large"]["questions"]),
+        "reps": max((r["rep"] for r in asked), default=0), "runs": len(asked),
+        "when": f"{day(stamps[0])} ~ {day(stamps[-1])}" if stamps else "",
+    }
+
+
 def summary(work: Path, out: Path | None) -> int:
     """The table for the report: per model, plain analysis ('none') against the dwookit process ('md': pseudocode
     first, the JSON beside it for one exact detail, ctx queries, AGENT.md). The JSON-only runs are an ablation and
@@ -395,9 +417,16 @@ def summary(work: Path, out: Path | None) -> int:
     order = ["haiku", "sonnet", "opus"]
     models = sorted({r["model"] for r in rows}, key=lambda m: (order.index(m) if m in order else len(order), m))
     total = lambda r: r["input"] + r["cacheWrite"] + r["cacheRead"] + r["output"]
-    lines = ["| 모델 | 추론 방식 | 실행 수 | 정확도 (회차 평균 ± 편차) | 평균 시간 | 평균 도구 호출 | 평균 소모 토큰 | 고정 비용 제외 | 평균 비용 |",
+    sub = subject(work, [r for r in rows if r["condition"] in NAMES])
+    what = (f"{sub['project']} (UE {sub['engine']}) 블루프린트 {len(sub['blueprints'])}개에 대한 분석 질문 {sub['questions']}문항")
+    lines = [f"### 표 1. {what}: 모델별 일반 추론과 최적화된 추론의 정확도, 시간, 소모 토큰", "",
+             f"- 측정 대상: {sub['project']} 프로젝트의 블루프린트 {sub['tracked']}개 중 {', '.join(sub['blueprints'])}",
+             f"- 측정 방법: 질문 {sub['questions']}문항(정답 항목 {sub['keyItems']}개)을 모델과 추론 방식마다 {sub['reps']}회씩, 총 {sub['runs']}회 실행",
+             f"- 측정 환경: Claude Code 명령줄 실행, dwookit {sub['dwookit']}, {sub['when']}", "",
+             "| 모델 | 추론 방식 | 실행 수 | 정확도 (회차 평균 ± 편차) | 평균 시간 | 평균 도구 호출 | 평균 소모 토큰 | 고정 비용 제외 | 평균 비용 |",
              "|---|---|---|---|---|---|---|---|---|"]
-    change = ["| 모델 | 정확도 | 시간 | 소모 토큰 | 고정 비용 제외 토큰 | 비용 |", "|---|---|---|---|---|---|"]
+    change = [f"### 표 2. {what}: 일반 추론 대비 최적화된 추론의 변화 (모델별)", "",
+              "| 모델 | 정확도 | 시간 | 소모 토큰 | 고정 비용 제외 토큰 | 비용 |", "|---|---|---|---|---|---|"]
     for m in models:
         stat = {}
         for c in ("none", "md"):
@@ -421,8 +450,8 @@ def summary(work: Path, out: Path | None) -> int:
             a, b = stat["none"], stat["md"]
             pct = lambda k: f"{100 * (b[k] / a[k] - 1):+.0f}%" if a[k] else "-"
             gain = "채점 전" if a["acc"] is None or b["acc"] is None else f"{b['acc'] - a['acc']:+.1f}%p"
-            change.append(f"| {m} | {gain} | {pct('sec')} | {pct('tok')} | {pct('net')} | {pct('usd')} |")
-    text = "\n".join(lines) + "\n\n일반 추론 대비 최적화된 추론:\n\n" + "\n".join(change)
+            change.append(f"| {name} | {gain} | {pct('sec')} | {pct('tok')} | {pct('net')} | {pct('usd')} |")
+    text = "\n".join(lines) + "\n\n" + "\n".join(change)
     if agreement["items"]:
         text += (f"\n\n채점자 일치: 정답 항목 {agreement['items']}개 중 {agreement['agree']}개 "
                  f"({100 * agreement['agree'] / agreement['items']:.1f}%), 엇갈림 {len(agreement['disputed'])}개.")
