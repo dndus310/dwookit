@@ -911,6 +911,47 @@ class BlueprintPseudocodeTests(TempDir):
         self.assertIn("  for arrayElement in Items:\n    arrayElement.DestroyActor()", text)
         self.assertIn("  L1:\n  await Delay()\n  goto L1", text)
 
+    def test_several_targets_split_set_set_output_and_operator_defaults(self):
+        # Found by the accuracy benchmark (docs/BP-ACCURACY-BENCH.md): each of these lost or garbled information.
+        N = self.node
+        graph = {"name": "EventGraph", "kind": "event", "nodes": [
+            N("E", "event", [("then", "out", "exec", [("A", "execute")])], title="Event Tick", member="ReceiveTick"),
+            N("L", "get", [("Trail_L", "out", "object", [("A", "self")])], member="Trail_L", pure=True),
+            N("R", "get", [("Trail_R", "out", "object", [("A", "self")])], member="Trail_R", pure=True),
+            # one call node, two targets
+            N("A", "call", [("execute", "in", "exec", [("E", "then")]), ("self", "in", "object", [("L", "Trail_L"), ("R", "Trail_R")]),
+                            ("then", "out", "exec", [("S", "execute")])], member="Activate"),
+            N("T", "call", [("LocationX", "out", "real", [("S", "Loc_X")]), ("LocationY", "out", "real", [("S", "Loc_Y")])],
+              member="GetTouch", pure=True),
+            # a struct variable set through its split pins
+            N("S", "set", [("execute", "in", "exec", [("A", "then")]), ("then", "out", "exec", [("F", "execute")]),
+                           ("Loc", "in", "struct", []), ("Loc_X", "in", "real", [("T", "LocationX")]),
+                           ("Loc_Y", "in", "real", [("T", "LocationY")]), ("Output_Get", "out", "struct", [])], member="Loc"),
+            N("V", "get", [("Vel", "out", "struct", [("C", "A")])], member="Vel", pure=True),
+            # vector != with an unlinked right side and the tolerance pin
+            N("C", "call", [("A", "in", "struct", [("V", "Vel")]), ("B", "in", "struct", []), ("ErrorTolerance", "in", "real", []),
+                            ("ReturnValue", "out", "bool", [("F", "Flag")])], member="NotEqual_VectorVector", pure=True),
+            # the branch reads the Set node's value output
+            N("F", "set", [("execute", "in", "exec", [("S", "then")]), ("then", "out", "exec", [("B", "execute")]),
+                           ("Flag", "in", "bool", [("C", "ReturnValue")]), ("Output_Get", "out", "bool", [("B", "Condition")])],
+              member="Flag"),
+            N("B", "branch", [("execute", "in", "exec", [("F", "then")]), ("Condition", "in", "bool", [("F", "Output_Get")]),
+                              ("then", "out", "exec", [("P", "execute")]), ("else", "out", "exec", [])]),
+            N("P", "call", [("execute", "in", "exec", [("B", "then")]), ("then", "out", "exec", [])], member="StopMovement"),
+        ]}
+        pins = {p["name"]: p for p in graph["nodes"][5]["pins"]}
+        pins["Loc"].update(hidden=True, split=True)
+        pins["Loc_X"]["splitFrom"] = pins["Loc_Y"]["splitFrom"] = "Loc"
+        pins_c = {p["name"]: p for p in graph["nodes"][7]["pins"]}
+        pins_c["A"]["type"]["text"] = pins_c["B"]["type"]["text"] = "Vector"
+        w = lens_bp.Writer(lens_bp.Graph(graph), {})
+        text = "\n".join(w.write_event_graph())
+        self.assertIn("  [Trail_L, Trail_R].Activate()", text)
+        self.assertIn("  Loc = (X=GetTouch().LocationX, Y=GetTouch().LocationY)", text)
+        self.assertIn("  Flag = (Vel != 0,0,0)", text)
+        self.assertIn("  if Flag:\n    StopMovement()", text)
+        self.assertNotIn("output_Get", text)
+
 
 class BlueprintPartsTests(TempDir):
     """Large Blueprints split into an overview and parts/<event|fn>.md that each read on their own."""

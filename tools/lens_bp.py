@@ -33,7 +33,7 @@ SPLIT_LINES = 150        # a Blueprint whose pseudocode is longer is split: over
 LEGEND = (
     "Legend: `on X(...)` event, `fn` function, `await` latent call (Delay ...), `goto Ln` jumps to the line marked "
     "`Ln:` (exec wires that join), `# text` author comment, `(disabled)` node is off. Calls without a target run on "
-    "self. Only values the author changed are shown as arguments. Full detail (every pin, id, position): the .json "
+    "self; `[A, B].F()` runs F on each target. Only values the author changed are shown as arguments. Full detail (every pin, id, position): the .json "
     "beside the .md."
 )
 
@@ -116,6 +116,10 @@ def format_value(value: str, pin: dict | None = None) -> str:
         return "false"
     if value == "" and cat in ("object", "class", "softobject", "softclass", "interface"):
         return "None"
+    if value == "" and cat == "struct":
+        # No stored default: the struct's zero value ('Acceleration != 0,0,0').
+        name = ptype(pin or {})
+        return "0,0,0" if name in ("Vector", "Rotator") else f"{name or 'struct'}()"
     if cat in ("string", "name"):
         return json.dumps(value, ensure_ascii=False)
     if value in ("true", "True"):
@@ -306,6 +310,9 @@ class Writer:
             if out["name"] == "OutputDelegate":
                 return "@" + self.event_name(node)
             return self.name_for(node, out)
+        if kind == "set":
+            # The value output of a Set node ('Output_Get') is the variable it just wrote.
+            return self.target_prefix(node, depth) + node.get("member", "")
         if has_exec and kind not in ("get",):
             # Output of a node that runs in the exec chain: a named result.
             return self.name_for(node, out)
@@ -334,9 +341,38 @@ class Writer:
 
     def target_prefix(self, node: dict, depth: int) -> str:
         self_pin = self.g.pin(node, "self", "in")
-        if self_pin and self.g.source(self_pin):
-            return self.expr(self_pin, depth) + "."
-        return ""
+        sources = self.g.targets(self_pin) if self_pin else []
+        if not sources:
+            return ""
+        if len(sources) == 1:
+            return self.value_of(sources[0][0], sources[0][1], depth) + "."
+        # One call node wired to several targets runs once on each: [Trail_L, Trail_R].Activate()
+        return "[" + ", ".join(self.value_of(n, p, depth) for n, p in sources) + "]."
+
+    def operands(self, node: dict) -> list[dict]:
+        """Input pins of an operator node; the tolerance of a vector comparison is not an operand."""
+        return [p for p in self.g.pins(node, "in", exec_=False)
+                if not p.get("hidden") and p["name"] not in ("self", "ErrorTolerance")]
+
+    def set_value(self, node: dict) -> str:
+        """What a Set node writes. A struct set through split pins lists every field, not only the first."""
+        pins = [p for p in self.g.pins(node, "in", exec_=False)
+                if p["name"] != "self" and not p.get("hidden") and not p.get("split")]
+        if not pins:
+            return "?"
+        if not pins[0].get("splitFrom"):
+            return self.expr(pins[0], 0)
+        root = pins[0]["splitFrom"]
+        while True:
+            parent = self.g.pin(node, root, "in")
+            if not parent or not parent.get("splitFrom"):
+                break
+            root = parent["splitFrom"]
+        fields = []
+        for p in pins:
+            name = p["name"][len(root) + 1:] if p["name"].startswith(root + "_") else p["name"]
+            fields.append(f"{name}={self.expr(p, 0)}")
+        return "(" + ", ".join(fields) + ")"
 
     def call_text(self, node: dict, depth: int, out_pin: dict | None = None) -> str:
         member = clean_func(node.get("member") or "")
@@ -344,12 +380,12 @@ class Writer:
             member = node_name(node)
         for prefix, op in BINARY_OPS:
             if member.startswith(prefix):
-                ins = [p for p in self.g.pins(node, "in", exec_=False) if not p.get("hidden") and p["name"] != "self"]
+                ins = self.operands(node)
                 if len(ins) >= 2:
                     return "(" + f" {op} ".join(self.expr(p, depth) for p in ins) + ")"
         for prefix, op in UNARY_OPS:
             if member.startswith(prefix):
-                ins = [p for p in self.g.pins(node, "in", exec_=False) if not p.get("hidden") and p["name"] != "self"]
+                ins = self.operands(node)
                 if len(ins) == 1:
                     return op + self.expr(ins[0], depth)
         if member.startswith("Break") and out_pin is not None:
@@ -517,9 +553,7 @@ class Writer:
             return
 
         if kind == "set":
-            value_pin = next((p for p in self.g.pins(node, "in", exec_=False) if p["name"] != "self" and not p.get("hidden")), None)
-            value = self.expr(value_pin, 0) if value_pin else "?"
-            self.emit(f"{off}{self.target_prefix(node, 0)}{member} = {value}{tail}", indent)
+            self.emit(f"{off}{self.target_prefix(node, 0)}{member} = {self.set_value(node)}{tail}", indent)
             self._continue(node, indent)
             return
 
