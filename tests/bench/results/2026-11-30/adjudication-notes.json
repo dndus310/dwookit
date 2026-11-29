@@ -1,0 +1,54 @@
+{
+ "haiku-md-S5-2#3": {
+  "met": true,
+  "why": "DoOnce and Reset Interaction are both stated; who calls Reset Interaction is the bracketed extra of the key"
+ },
+ "haiku-md-S5-3#3": {
+  "met": true,
+  "why": "same as S5-2#3"
+ },
+ "sonnet-none-Q1-3#3": {
+  "met": true,
+  "why": "names SetCollisionEnabled with NoCollision on Box, by elimination"
+ },
+ "sonnet-none-S6-3#2": {
+  "met": true,
+  "why": "random navigable location around the goal, AcceptPartialPath Disable; the radius input is not named"
+ },
+ "haiku-md-S3-2#2": {
+  "met": true,
+  "why": "double tap implies tapped; SelectionModifier false and DoubleTapActive true stated"
+ },
+ "haiku-md-S3-3#2": {
+  "met": true,
+  "why": "same as S3-2#2"
+ },
+ "sonnet-none-Q4-2#1": {
+  "met": true,
+  "why": "SpawnSystemAtLocation with NS_Damage on ReceivedDamage; the location argument is not stated"
+ },
+ "haiku-md-Q1-2#1": {
+  "met": true,
+  "why": "two components added by AddComponent"
+ },
+ "haiku-md-S2-1#3": {
+  "met": true,
+  "why": "continues at the sphere trace from CachedSelection with InteractionRadius (label L1 of the shared flow)"
+ },
+ "sonnet-none-S2-3#3": {
+  "met": true,
+  "why": "continues at SphereTraceSingleForObjects with Start CachedSelection and Radius InteractionRadius"
+ },
+ "haiku-none-Q3-1#1": {
+  "met": false,
+  "why": "the answer says it could not confirm the wiring and lists the events only as candidates"
+ },
+ "haiku-none-Q3-1#3": {
+  "met": false,
+  "why": "target and both expressions given as unverified guesses"
+ },
+ "sonnet-none-Q7-2#3": {
+  "met": false,
+  "why": "parameter name given as User.Color; it is Color"
+ }
+}

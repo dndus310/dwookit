@@ -1,0 +1,339 @@
+{"cell": "haiku-md-Q3-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q3-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S5-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q8-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q8-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q2-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q2-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q1-2", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-md-S5-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q1-2", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-none-S2-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-md-Q2-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q2-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-S1-2", "grader": "sonnet", "items": [false, false, false, false]}
+{"cell": "haiku-none-S1-2", "grader": "opus48", "items": [false, false, false, false]}
+{"cell": "sonnet-md-S5-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-S2-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-json-S3-2", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "haiku-none-Q8-2", "grader": "sonnet", "items": [true, false, false]}
+{"cell": "sonnet-md-S5-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q8-2", "grader": "opus48", "items": [true, false, false]}
+{"cell": "sonnet-json-S3-2", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-json-S4-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-json-Q7-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-json-Q7-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q5-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q5-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S3-1", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "haiku-json-S4-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S3-1", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-md-S5-2", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-json-Q4-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S6-2", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-json-Q4-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S6-2", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-md-Q3-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q7-2", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-md-Q3-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q6-1", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-md-Q6-1", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-md-S3-2", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "haiku-md-S2-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-S3-2", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-md-Q3-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S4-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q7-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S4-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q7-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S6-1", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-md-Q3-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S2-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S1-1", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S1-1", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S6-1", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-none-Q6-1", "grader": "sonnet", "items": [false, false]}
+{"cell": "haiku-none-Q6-1", "grader": "opus48", "items": [false, false]}
+{"cell": "haiku-none-Q2-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-Q2-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-none-S4-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-none-S4-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-none-Q5-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-S6-3", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-md-S6-3", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-none-Q5-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q1-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q1-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q8-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q7-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q8-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q7-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S2-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-S6-1", "grader": "sonnet", "items": [false, false]}
+{"cell": "sonnet-md-S2-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q5-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-S6-1", "grader": "opus48", "items": [false, false]}
+{"cell": "sonnet-none-Q5-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S2-2", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-none-Q2-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-Q2-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-md-Q4-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q4-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q1-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-md-Q4-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q1-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-md-Q4-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q1-3", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "sonnet-none-S5-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-S4-2", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-none-S5-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q3-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-S4-2", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-none-Q3-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-S2-2", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-S2-2", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-none-Q8-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q8-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q8-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q1-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q8-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S3-2", "grader": "sonnet", "items": [true, false, true, true]}
+{"cell": "haiku-none-S5-2", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-none-S5-2", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-none-Q8-3", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-none-S3-1", "grader": "sonnet", "items": [false, false, false, false]}
+{"cell": "sonnet-none-Q8-3", "grader": "opus48", "items": [true, true, false]}
+{"cell": "haiku-none-S3-1", "grader": "opus48", "items": [false, false, false, false]}
+{"cell": "haiku-md-Q4-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q4-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S5-3", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-none-S1-3", "grader": "sonnet", "items": [false, false, false, false]}
+{"cell": "haiku-none-S1-3", "grader": "opus48", "items": [false, false, false, false]}
+{"cell": "sonnet-md-S1-2", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "haiku-md-S5-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S1-2", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-md-S1-3", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S3-2", "grader": "opus48", "items": [true, false, true, true]}
+{"cell": "haiku-md-S1-3", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S3-3", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S3-3", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "sonnet-md-Q1-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q1-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-Q1-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-md-Q1-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q6-2", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-none-Q6-2", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-none-Q2-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S1-1", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-Q2-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S1-1", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "sonnet-none-Q6-1", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-none-S2-1", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "sonnet-none-Q6-1", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-none-S3-2", "grader": "sonnet", "items": [false, false, false, false]}
+{"cell": "sonnet-md-S3-3", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "haiku-none-S3-2", "grader": "opus48", "items": [false, false, false, false]}
+{"cell": "haiku-md-Q1-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-S3-3", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "sonnet-md-Q4-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q1-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q4-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S6-2", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-md-Q2-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q2-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S5-1", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "sonnet-none-S6-3", "grader": "sonnet", "items": [true, false]}
+{"cell": "sonnet-md-S5-1", "grader": "opus48", "items": [true, true, false]}
+{"cell": "sonnet-none-S5-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-S6-3", "grader": "sonnet", "items": [false, false]}
+{"cell": "sonnet-none-S6-3", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-none-S5-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S4-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q7-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q7-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S4-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-S6-3", "grader": "opus48", "items": [false, false]}
+{"cell": "sonnet-md-Q4-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q4-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q4-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q4-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-S5-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q8-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q8-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S5-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S4-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-S4-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q1-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-S4-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q3-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q1-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S4-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q3-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q1-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S3-2", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-Q5-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q5-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q1-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q2-2", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-Q2-2", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-md-S3-2", "grader": "opus48", "items": [true, false, true, true]}
+{"cell": "sonnet-none-Q3-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q8-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q8-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q3-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q7-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-none-S4-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q2-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q7-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-none-S4-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q2-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q5-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q5-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q7-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-md-Q5-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q5-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q7-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-md-S1-2", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-md-S2-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S1-2", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-md-S6-1", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-md-S2-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S6-1", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-md-Q3-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q3-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q6-1", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-none-Q4-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q6-1", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-md-Q1-2", "grader": "sonnet", "items": [false, true, true]}
+{"cell": "haiku-md-S2-1", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-none-Q4-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-md-Q1-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q4-2", "grader": "opus48", "items": [false, true, true]}
+{"cell": "sonnet-md-S4-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q7-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S2-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q7-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q7-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q4-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-md-Q7-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q3-2", "grader": "sonnet", "items": [false, true, true]}
+{"cell": "sonnet-md-Q6-2", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-md-S6-2", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-md-S6-2", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-md-Q6-2", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-md-Q1-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q7-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q7-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q3-2", "grader": "opus48", "items": [false, true, true]}
+{"cell": "sonnet-md-Q1-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q7-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q7-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S2-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-S2-2", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "sonnet-md-S2-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S3-1", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "haiku-md-Q8-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q8-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S3-1", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-none-S2-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-S2-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-none-Q3-1", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-md-S3-3", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-Q2-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q2-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q3-2", "grader": "sonnet", "items": [false, true, false]}
+{"cell": "haiku-md-S3-3", "grader": "opus48", "items": [true, false, true, true]}
+{"cell": "haiku-md-S3-1", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-md-Q5-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q5-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q2-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q2-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S4-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q3-1", "grader": "opus48", "items": [false, true, true]}
+{"cell": "sonnet-md-S4-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S3-1", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "sonnet-none-Q4-1", "grader": "sonnet", "items": [false, true, true]}
+{"cell": "haiku-md-S4-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q3-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q4-1", "grader": "opus48", "items": [false, true, true]}
+{"cell": "sonnet-md-Q3-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q2-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q2-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q5-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-Q5-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-md-S6-3", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-md-S6-3", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-none-S3-3", "grader": "opus48", "items": [false, false, false, false]}
+{"cell": "haiku-none-S3-3", "grader": "sonnet", "items": [false, false, false, false]}
+{"cell": "haiku-none-S5-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-S5-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-md-S1-1", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-md-S1-1", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-md-S4-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-S5-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-md-S4-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q6-2", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-none-S5-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-md-Q6-2", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-none-Q4-2", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-md-S5-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q7-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q4-2", "grader": "opus48", "items": [false, false, false]}
+{"cell": "sonnet-md-Q7-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S6-1", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-md-S6-1", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-md-Q6-3", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-md-Q6-3", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-none-S4-1", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-S4-1", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-none-Q5-3", "grader": "sonnet", "items": [false, true, true]}
+{"cell": "sonnet-md-S5-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-Q6-3", "grader": "sonnet", "items": [true, true]}
+{"cell": "haiku-none-Q8-3", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-none-Q5-3", "grader": "opus48", "items": [false, true, true]}
+{"cell": "sonnet-md-Q6-3", "grader": "opus48", "items": [true, true]}
+{"cell": "haiku-md-Q8-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-md-Q8-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q8-3", "grader": "opus48", "items": [true, true, false]}
+{"cell": "haiku-none-Q6-2", "grader": "sonnet", "items": [false, false]}
+{"cell": "haiku-none-Q6-2", "grader": "opus48", "items": [false, false]}
+{"cell": "sonnet-none-S1-3", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S1-3", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S2-3", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-none-Q8-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q8-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S1-2", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-none-S1-2", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-none-Q3-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "sonnet-md-Q2-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-md-Q2-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-Q5-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-S2-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-Q3-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-md-Q5-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-md-S1-3", "grader": "sonnet", "items": [true, true, true, true]}
+{"cell": "sonnet-md-S1-3", "grader": "opus48", "items": [true, true, true, true]}
+{"cell": "haiku-none-Q5-2", "grader": "sonnet", "items": [false, true, true]}
+{"cell": "haiku-none-S1-1", "grader": "sonnet", "items": [false, false, false, false]}
+{"cell": "haiku-none-Q5-2", "grader": "opus48", "items": [false, true, true]}
+{"cell": "sonnet-md-Q5-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-none-S1-1", "grader": "opus48", "items": [false, false, false, false]}
+{"cell": "sonnet-md-Q5-2", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q4-3", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "haiku-none-Q6-3", "grader": "sonnet", "items": [false, false]}
+{"cell": "haiku-none-Q6-3", "grader": "opus48", "items": [false, false]}
+{"cell": "sonnet-none-Q4-3", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q7-2", "grader": "sonnet", "items": [true, true, false]}
+{"cell": "haiku-none-Q4-3", "grader": "sonnet", "items": [false, false, false]}
+{"cell": "haiku-none-S6-2", "grader": "sonnet", "items": [false, false]}
+{"cell": "haiku-none-Q4-3", "grader": "opus48", "items": [false, false, false]}
+{"cell": "haiku-none-S6-2", "grader": "opus48", "items": [false, false]}
+{"cell": "sonnet-none-Q1-1", "grader": "sonnet", "items": [true, true, true]}
+{"cell": "sonnet-none-Q6-3", "grader": "sonnet", "items": [true, true]}
+{"cell": "sonnet-none-Q6-3", "grader": "opus48", "items": [true, true]}
+{"cell": "sonnet-none-Q7-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-Q1-1", "grader": "opus48", "items": [true, true, true]}
+{"cell": "haiku-md-S5-2", "grader": "opus48", "items": [true, true, true]}
+{"cell": "sonnet-none-S2-2", "grader": "opus48", "items": [true, true, false]}
+{"cell": "haiku-none-Q3-2", "grader": "opus48", "items": [false, true, false]}
+{"cell": "haiku-md-S2-2", "grader": "opus48", "items": [true, true, false]}

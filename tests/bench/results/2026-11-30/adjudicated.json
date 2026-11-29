@@ -1,0 +1,63 @@
+{
+ "haiku-md-S5-2": [
+  true,
+  true,
+  true
+ ],
+ "haiku-md-S5-3": [
+  true,
+  true,
+  true
+ ],
+ "sonnet-none-Q1-3": [
+  true,
+  true,
+  true
+ ],
+ "sonnet-none-S6-3": [
+  true,
+  true
+ ],
+ "haiku-md-S3-2": [
+  true,
+  true,
+  true,
+  true
+ ],
+ "haiku-md-S3-3": [
+  true,
+  true,
+  true,
+  true
+ ],
+ "sonnet-none-Q4-2": [
+  true,
+  true,
+  true
+ ],
+ "haiku-md-Q1-2": [
+  true,
+  true,
+  true
+ ],
+ "haiku-md-S2-1": [
+  true,
+  true,
+  true
+ ],
+ "sonnet-none-S2-3": [
+  true,
+  true,
+  true
+ ],
+ "haiku-none-Q3-1": [
+  false,
+  true,
+  false
+ ],
+ "sonnet-none-Q7-2": [
+  true,
+  true,
+  false
+ ]
+}
