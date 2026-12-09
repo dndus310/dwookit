@@ -52,6 +52,7 @@ DwoLens와 DwoStateMonitor는 프로젝트를 읽기만 하며, 언제 떼어 �
 ```bat
 dwookit.bat connect "C:\Projects\MyGame"  :: 프로젝트 연결 (도구는 설치하지 않음)
 __dwookit.bat                     :: 창 열기 (연결 전이면 연결)
+__dwookit.bat help                :: 모든 명령을 도구별로 한 줄 설명과 함께 (-h, --help도 됨)
 
 :: 도구 (lens, canvas, convert, builder = DwoLens, DwoCanvas, DwoConvert, DwoBuilder. 전체 이름도 됨. statemonitor는 lens와 같음). 플러그인 도구는 엔진 버전별 첫 설치 때만 빌드로 몇 분 걸림
 __dwookit.bat tools [--json]      :: 도구별 상태: 설치 안 됨 / 최신 / 업데이트 있음 / 프로젝트 자체 포함 / 이전 형식, PC 구성요소
@@ -68,8 +69,9 @@ __dwookit.bat smoke               :: 맵마다 -game -nullrhi로 띄워 Fatal·�
 __dwookit.bat perf [맵]           :: CSV 프로파일러로 프레임 캡처, p95·히치를 예산과 비교
 __dwookit.bat sizes               :: Content 용량, 하드 참조로 함께 로드되는 용량 (엔진 불필요)
 __dwookit.bat trace [맵]          :: Unreal Insights 트레이스(.utrace) 기록
-__dwookit.bat play [맵]           :: 게임 창 실행 (DwoStateMonitor 연결용)
-__dwookit.bat bp add <경로> [...]  :: 블루프린트 추적 시작 (Content\...\BP_X.uasset, /Game/.../BP_X, 폴더)
+__dwookit.bat play [맵] [-- 게임 인자]   :: 게임 창 실행 (DwoStateMonitor 연결용). -- 뒤는 입력한 그대로 게임에 넘김
+__dwookit.bat sm-record [--port N] [--out 파일] [--seconds S]   :: 창 없이 실행 중인 게임의 상태를 JSON Lines로 녹화 (명령줄 전용)
+__dwookit.bat bp add <경로> [...]  :: 블루프린트 추적 시작 (Content\...\BP_X.uasset, /Game/.../BP_X, 폴더: /Game/UI 또는 /Game/UI/)
 __dwookit.bat bp remove <경로>     :: 추적 중지 (파일은 다음 export 때 지워짐)
 __dwookit.bat bp list              :: 추적 목록, export 뒤 바뀐 블루프린트
 __dwookit.bat bp export [--all]    :: 추적 중인 블루프린트 내보내기: 의사코드 .md + 전체 .json (에디터 닫고; 바뀐 것만, --all은 전부)
@@ -102,6 +104,10 @@ __dwookit.bat update              :: 연결 새로 고침(실행 파일, git 숨
 __dwookit.bat tools --catalog     :: 도구 카탈로그
 __dwookit.bat uninstall           :: 한 번에 완전 제거. 기록·생성 위젯 처리를 물음 (--keep-data/--delete-data, --keep-generated/--delete-generated, --force)
 ```
+
+- **인자 전달**: `__dwookit.bat`은 입력한 명령줄을 그대로 dwookit에 넘깁니다. `=`, `,`가 든 인자(`-StateMonitorPort=47740`)도 잘리지 않습니다. 공백이 있는 값은 따옴표로 감쌉니다(`"-Title=My Game"`). 받은 폴더의 `dwookit.bat <명령> <프로젝트>`는 아직 예전 방식이라 `play ... -- ...`와 `sm-record --out`은 프로젝트의 `__dwookit.bat`으로 실행합니다.
+- **Git Bash**는 `/Game/...` 인자를 `C:/Program Files/Git/Game/...`으로 바꿔 넘깁니다. dwookit이 이런 경로를 알아보고 알려 줍니다. PowerShell이나 cmd에서 실행하거나, Git Bash에서는 `MSYS_NO_PATHCONV=1 ./__dwookit.bat bp add /Game/...`처럼 실행합니다.
+- 예전 dwookit이 만든 `__dwookit.bat`은 스스로 새 버전으로 바뀌지 못하고 프로젝트 폴더에 `compile`, `verify` 같은 이름의 복사본을 남겼습니다. 이번 버전은 명령을 한 번 실행하면 `__dwookit.bat`을 바꾸고 그 복사본을 지웁니다.
 
 창에서 실행한 명령의 출력은 하단 **실행 로그** 패널에 표시되고, `%LOCALAPPDATA%\dwookit\logs`에 파일로도 저장됩니다(최근 50개). 실패 알림의 **로그 파일 열기**로 바로 열 수 있습니다.
 
@@ -200,7 +206,13 @@ __dwookit.bat tool install lens            :: 실행 중 관찰은 에디터·PI
 __dwookit.bat tool install lens --runtime  :: 패키지 게임에도 포함. .uproject(BP 전용) 또는 Build.cs(C++)에 DwoStateMonitor 등록 필요
 __dwookit.bat tool remove lens             :: 함께 제거. 프로젝트 코드가 DwoStateMonitor를 참조 중이면 거부 (--force로 강제)
 __dwookit.bat play [맵]              :: 게임 창을 띄움 (DwoStateMonitor가 자동 연결)
+__dwookit.bat play /Game/Maps/L_X -- -StateMonitorPort=47740 -ResX=1920 -ResY=1080   :: -- 뒤 인자는 그대로 게임에
+__dwookit.bat sm-record --port 47740 --seconds 30   :: 창 없이 녹화 (명령줄 전용)
 ```
+
+- `play`는 창 크기 인자(`-ResX`, `-ResY`, `-fullscreen`)가 없으면 1280×720으로 띄웁니다. 시작하기 전에 상태 모니터 포트(기본 47731, `-StateMonitorPort=N`)를 어느 프로세스가 듣고 있는지 알려 줍니다. dwookit 창이 열려 있으면 창이 47731을 잡고 있어서 나중에 시작한 게임의 상태도 창으로 갑니다.
+- **`sm-record`(명령줄 전용)**: 창 없이 실행 중인 게임의 상태를 JSON Lines로 저장합니다(창의 녹화와 같은 형식, 창의 '녹화 열기'로 다시 봄). `--seconds`는 게임이 연결된 뒤 녹화할 시간(기본 30, 0이면 게임을 닫을 때까지), `--wait`는 연결을 기다리는 시간(기본 120)입니다. 결과는 `__dwookit/data/statemonitor/state-<시각>.jsonl`(또는 `--out`). 포트를 다른 프로세스가 잡고 있으면 이름과 pid, 다른 포트를 쓰는 방법을 알려 주고 종료 코드 3, 게임이 연결되지 않으면 2로 끝납니다.
+- **보내는 값**: 맵(TMap)의 키는 경로에 읽을 수 있는 그대로 들어갑니다(`$/Counters/key:Gold/Value`, `/`는 `~1`, `~`는 `~0`). 64자를 넘거나 제어 문자가 든 키만 해시(`key:#...`)로 바꿉니다. 위젯이 가진 자기 자식 위젯 참조(BindWidget 멤버)는 보내지 않습니다(위젯 트리 전체가 상태에 섞이던 문제).
 
 ### 사용 순서
 
@@ -246,7 +258,7 @@ __dwookit.bat canvas-remove                           :: 제거 (Content의 .uas
 - 생성된 위젯은 런타임 모듈 `DwoCanvasRuntime`(`UDwoCanvasShape`, `UDwoCanvasFrame`)을 씁니다. `canvas-remove`는 그런 에셋이 남아 있으면 멈추고 목록을 보여 줍니다(`--force`로 강제). `uninstall`은 멈추지 않고 위젯을 지울지 남길지 묻습니다. 그 위젯을 여는 다른 PC에도 DwoCanvas를 설치해야 합니다.
 - 2.0.0이 `Plugins/DwoCanvas`에 설치한 것은 다음 명령 때 `Plugins/__DwoCanvas`로 옮겨집니다.
 - Blueprint 전용 프로젝트도 미리 빌드한 에디터 바이너리가 들어가서 에디터가 컴파일 없이 열립니다.
-- `canvas-import`는 `UnrealEditor-Cmd <uproject> -run=DwoCanvasImport -File=<json> [-ResetOverrides] [-Doc=<이름>]`를 실행합니다. 오류가 없으면 종료 코드 0이고, 리포트는 `<프로젝트>/Saved/DwoCanvas/Reports/*.txt`에 저장됩니다. 에디터를 닫고 실행하세요.
+- `canvas-import`는 `UnrealEditor-Cmd <uproject> -run=DwoCanvasImport -File=<json> [-ResetOverrides] [-Doc=<이름>]`를 실행합니다. 오류가 없으면 종료 코드 0이고, 리포트는 `<프로젝트>/Saved/DwoCanvas/Reports/*.txt`에 저장됩니다. 에디터를 닫고 실행하세요. 리포트에 오류가 없는데 종료 코드가 0이 아니면 Unreal이 리포트 밖에서 남긴 오류(예: 컴파일되지 않는 다른 Widget Blueprint)이므로, 엔진 로그의 `Error:` 줄을 최대 10개와 로그 경로를 보여 줍니다.
 - `canvas-validate`는 `python -m dwocanvas validate <파일> [--json]`(`PYTHONPATH=canvas/python`)를 실행합니다.
 - 창에서는 **DwoCanvas** 화면(Ctrl+0)에서 같은 일을 합니다. 디자인 파일을 창에 끌어다 놓으면 바로 그 화면으로 열리고, 명령 출력은 하단 실행 로그에, 최신 리포트의 상태·개수·쓴 에셋·오류와 경고는 본문에 요약됩니다.
 - 사용법과 매핑 규칙: [plugin/DwoCanvas/README.md](plugin/DwoCanvas/README.md) · 설계(스키마 우선 구조): [canvas/docs/SchemaFirstArchitecture.md](canvas/docs/SchemaFirstArchitecture.md)
@@ -275,6 +287,7 @@ __dwookit.bat canvas-remove                           :: 제거 (Content의 .uas
 
 ```bat
 tests\selftest.bat "C:\Projects\MyGame"                :: 단위·정적·GUI·전체 명령 왕복 (격리 복사본에서, DwoCanvas 포함)
+tests\selftest.bat "C:\Projects\MyGame" -SkipPluginBuild  :: 플러그인 소스 빌드(RunUAT BuildPlugin, 플러그인마다 2분 안팎)를 건너뜀
 python -m unittest discover -s tests                   :: 엔진 없이 도는 테스트 (Python 도구, 이전·DwoCanvas 명령 규칙)
 python tests\stress.py                                    :: 대형 분석·100만 줄 로그·깊은 그래프
 powershell -File tests\package_check.ps1 -Source <폴더> -Name pkg -Config Shipping [-InstallStateMonitor]
@@ -422,18 +435,43 @@ __dwookit.bat live off | status | rebuild
 
 | 연결 | 근거 |
 |---|---|
-| 맵 → 게임 모드 | 맵의 World Settings(맵이 참조하는 GameMode), 없으면 프로젝트 기본값(`GlobalDefaultGameMode`) |
+| 맵 → 게임 모드 | 엔진과 같은 순서: 맵의 World Settings → `DefaultEngine.ini`의 `GameModeMapPrefixes`(맵 이름 접두사, `GameModeClassAliases` 포함) → 프로젝트 기본값(`GlobalDefaultGameMode`). `TransitionMap`도 기록 |
 | 맵 → 배치된 객체 | 맵이 참조하는 블루프린트 |
 | 게임 모드 → 플레이어 폰·컨트롤러·HUD·게임 상태·플레이어 상태 | 클래스 기본값(`DefaultPawnClass` ...). C++ 생성자(`DefaultPawnClass = ...`, `ConstructorHelpers::FClassFinder`)도 읽고, 블루프린트 자식에게 이어 줍니다 |
 | 컨트롤러 → 폰 (조종), 컨트롤러 → HUD | 같은 게임 모드가 정한 짝 |
 | 생성 · 만들기 · 가짐 | SpawnActor·CreateWidget·ConstructObject·AddComponent 노드에서 고른 클래스, 컴포넌트, C++의 `SpawnActor<>`·`CreateWidget<>`·`NewObject<>`·`CreateDefaultSubobject<>` |
 | 사용 | 클래스를 값으로 가진 기본값(`EnemyClass=BP_CombatEnemy`, `AIControllerClass` ...) |
 | 호출 · 형변환 · 참조 (켜야 보임) | 함수 호출, Cast To, 변수·에셋 참조 |
+| 맵 → 맵 (소스 추정) | 그 맵의 게임 모드와 그 게임 모드가 쓰는 클래스의 C++ `OpenLevel`·`ServerTravel`·`ClientTravel` 호출. 인자가 `/Game/...` 문자열이나 설정 멤버(ini 값 우선)일 때, 지역 변수는 한 단계까지 |
+| 클래스 → 에셋 (소스 추정) | `Source/`(Plugins·ThirdParty 제외)와 `Config/*.ini`의 `/Game/...` 문자열, 그 값을 가진 설정 멤버(`FSoftClassPath` 기본값 등) |
 
 - 왼쪽에서 시작점(레벨, 게임 모드, 게임 인스턴스)과 깊이를 고릅니다. 노드는 객체의 역할(캐릭터, 플레이어 컨트롤러, UI 위젯 ...)과 하는 일(점프, 공격 ...)을 보여 줍니다. 더블클릭하면 그 객체에서 다시 시작합니다.
 - 오른쪽에서 그 객체가 무엇을 만들고 쓰는지, 누가 그 객체를 만들고 쓰는지(근거 포함)를 보고, `기능 보기`(아키텍처 › 기능)나 `파일 분석`(추적 중이 아니면 `추적하고 파일 분석`)으로 들어갑니다.
 - C++ 부모가 하는 일은 블루프린트 자식에게 이어 그립니다. 어떤 시작점에서도 이어지지 않는 클래스는 `흐름에서 안 보이는 클래스`에 역할별로 모읍니다(데이터·리플렉션으로 쓰이거나, 서브시스템처럼 자동으로 생기거나, 쓰이지 않는 것).
 - Lyra처럼 경험(Experience) 데이터로 폰·어빌리티를 정하는 프로젝트는 데이터 에셋 안의 연결까지는 아직 따라가지 않습니다.
+- 소스에서 추정한 연결은 라벨에 "(소스 추정)"이 붙고 근거로 `파일:줄`을 보여 줍니다(flow.json의 `"inferred": "source"`). 실행 중에 만드는 경로, 두 단계 넘게 거치는 변수, 매크로는 따라가지 않으므로 에셋 참조보다 약한 근거로 봅니다.
+
+### 검사 범위: 프로젝트 자체 콘텐츠만 (`scope`)
+
+기본값으로 DwoLens는 프로젝트가 직접 관리하는 콘텐츠(`/Game`과 `Plugins/` 아래 프로젝트 자체 플러그인)만 검사합니다. 다음은 이름 규칙·리다이렉터·미사용 에셋·Tick·복제·복잡도·순환 검사와 게임 흐름 시작점에서 뺍니다.
+
+- dwookit 도구 플러그인(`Plugins/__*`)
+- 프로젝트의 `.gitignore`가 제외하는 플러그인(릴리스에서 받아 넣는 Cesium for Unreal 같은 외부 플러그인, `git check-ignore`로 판정)
+- 프로젝트 밖 플러그인의 마운트(엔진, Fab)
+
+뺀 항목 수와 마운트는 리포트의 품질 게이트·문제 화면과 콘솔에 한 줄로 나옵니다. 미사용 에셋의 도달 계산에는 뺀 콘텐츠도 그대로 쓰고, C++·ini의 `/Game` 경로 문자열과 `DefaultGame.ini`의 `DirectoriesToAlwaysCook`·`MapsToCook`도 시작점으로 씁니다. 그래서 C++에서 경로로 불러오는 위젯은 삭제 후보에 나오지 않습니다. `__dwookit/config.json`에서 바꿉니다.
+
+```json
+{ "scope": { "ownContentOnly": true, "ownMounts": ["/MyVendorFork"], "otherMounts": ["/LegacyContent"] } }
+```
+
+`ownContentOnly`를 `false`로 하면 모든 마운트를 검사합니다. CI용 `results.sarif`는 미사용 에셋처럼 대상이 여러 개인 문제를 대상마다 한 결과로 내고, 지문(`dwookit/v2`)은 규칙과 대상만으로 만듭니다. 개수가 바뀌어도 기존 항목이 "새 문제"가 되지 않습니다. 이전 기준선(`dwookit/v1`)과 처음 비교할 때만 하드 참조 체인과 Tick 항목이 한 번 새 문제로 나옵니다.
+
+### 자동화 테스트 (`verify`)
+
+- `verify`는 설정의 필터(`verify.automationFilters`, 기본 `Project.`) 말고도 프로젝트 C++ 테스트(`IMPLEMENT_SIMPLE/COMPLEX/CUSTOM_SIMPLE_AUTOMATION_TEST`, `BEGIN_DEFINE_SPEC`, `DEFINE_SPEC`)를 `Source/`와 프로젝트 자체 플러그인에서 찾아, 테스트 이름의 첫 부분(`GeoSync50.Mgrs.Utm` → `GeoSync50.`)을 필터에 더하고 무엇을 어디서 찾았는지 출력합니다. dwookit 도구, Marketplace·Fab 플러그인, git이 무시하는 플러그인은 제외합니다.
+- 끄려면 `__dwookit/config.json`에 `"verify": { "autoProjectTests": false }`를 씁니다. 꺼져 있으면 어느 필터에도 맞지 않아 실행되지 않는 테스트 이름을 경고로 보여 줍니다.
+- 실행한 필터와 찾은 테스트 수는 `verify.json`(`automationFilters`, `discoveredTests`)과 실행 폴더의 `automation-filters.json`에 남습니다.
 
 ### 파일 분석 (사람이 읽는 설명)
 
@@ -586,7 +624,7 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 
 | 명령 | 단계 | 내용 |
 |---|---|---|
-| `compile` | B1 컴파일 | `Engine/Build/BatchFiles/Build.bat <프로젝트>Editor Win64 Development`. 오류·경고를 파일·줄 단위로 집계. Blueprint 전용 프로젝트는 건너뜀(통과). 메모리가 모자라 Unreal Build Accelerator가 `build.memoryStallSeconds`(기본 180초) 동안 컴파일을 하나도 시작하지 못하면 그 빌드를 멈추고 UBA 없이(`-NoUBA -MaxParallelActions=<남은 메모리 1.5GB당 1개, 1~4>`) 다시 빌드. 첫 로그는 `raw/compile-uba-stalled.log`로 남음(0이면 끔). fail: 종료 코드 ≠ 0 또는 오류 |
+| `compile` | B1 컴파일 | `Engine/Build/BatchFiles/Build.bat <프로젝트>Editor Win64 Development`. 오류·경고를 파일·줄 단위로 집계(`compile.json`의 `warningList`, 여러 파일이 포함한 헤더의 같은 경고는 한 번만, `results.sarif`에도 경고마다 하나, 보고서의 '컴파일러 경고' 표). Blueprint 전용 프로젝트는 건너뜀(통과). 메모리가 모자라 Unreal Build Accelerator가 `build.memoryStallSeconds`(기본 180초) 동안 컴파일을 하나도 시작하지 못하면 그 빌드를 멈추고 UBA 없이(`-NoUBA -MaxParallelActions=<남은 메모리 1.5GB당 1개, 1~4>`) 다시 빌드. 첫 로그는 `raw/compile-uba-stalled.log`로 남음(0이면 끔). fail: 종료 코드 ≠ 0 또는 오류 |
 | `package` | P1 패키지 | `RunUAT BuildCookRun -cook -stage -pak -archive` (C++ 프로젝트는 `-build`). 결과물은 실행 폴더의 `build/`. fail: `BUILD SUCCESSFUL` 없음, warn: 쿡 오류가 있지만 결과물 생성 |
 
 **자동 빌드**: 

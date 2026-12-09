@@ -6,6 +6,10 @@
 param(
     [string]$Project = '',
     [switch]$SkipIntegration,
+    # Builds every plugin under plugin\ from source (RunUAT BuildPlugin, unity build as in a C++ project).
+    # The integration cycle installs prebuilt binaries, so this is the only step that compiles the plugin sources.
+    [switch]$SkipPluginBuild,
+    [string]$Engine = 'C:\Program Files\Epic Games\UE_5.7',
     # Copies for the no-git and parent-repository cycles must sit outside every git repository.
     [string]$Scratch = (Join-Path $env:SystemDrive 'dwookit-selftest')
 )
@@ -53,6 +57,27 @@ $sw.Restart()
 $guiExe = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'dwookit\gui-cache') -Recurse -Filter dwookit-gui.exe -ErrorAction SilentlyContinue |
           Sort-Object LastWriteTime -Descending | Select-Object -First 1
 Check 'gui' 'build' ($LASTEXITCODE -eq 0 -and $guiExe -ne $null) "$($guiExe.FullName)" $sw.Elapsed.TotalSeconds
+
+# ---------------------------------------------------------------- 3b. plugin sources build (unity, like a C++ project)
+if (-not $SkipPluginBuild) {
+    $uat = Join-Path $Engine 'Engine\Build\BatchFiles\RunUAT.bat'
+    if (-not (Test-Path $uat)) {
+        Check 'plugins' 'source build' $false "RunUAT not found: $uat (pass -Engine or -SkipPluginBuild)"
+    } else {
+        foreach ($uplugin in Get-ChildItem (Join-Path $repo 'plugin') -Recurse -Depth 1 -Filter *.uplugin) {
+            if (-not (Test-Path (Join-Path $uplugin.DirectoryName 'Source'))) { continue }
+            $sw.Restart()
+            $out = Join-Path $qa "plugin-build\$($uplugin.BaseName)"
+            $log = Join-Path $qa "plugin-build-$($uplugin.BaseName).log"
+            & cmd /c "`"$uat`" BuildPlugin -Plugin=`"$($uplugin.FullName)`" -Package=`"$out`" -TargetPlatforms=Win64 -unattended > `"$log`" 2>&1"
+            $code = $LASTEXITCODE
+            $errors = @(Select-String -Path $log -Pattern ': error [A-Z]+\d+' -ErrorAction SilentlyContinue)
+            $first = if ($errors.Count) { $errors[0].Line.Trim() } else { '' }
+            $detail = if ($code -eq 0) { "$($errors.Count) compile errors" } else { "exit $code, $($errors.Count) compile errors $first (log $log)" }
+            Check 'plugins' "build $($uplugin.BaseName)" ($code -eq 0 -and $errors.Count -eq 0) $detail $sw.Elapsed.TotalSeconds
+        }
+    }
+}
 
 # ---------------------------------------------------------------- 4. integration cycle on an isolated copy
 if (-not $SkipIntegration -and $Project) {
@@ -268,7 +293,8 @@ if (-not $SkipIntegration -and $Project) {
 }
 
 $failed = @($checks | Where-Object { -not $_.ok })
-$summary = [ordered]@{ ok = ($failed.Count -eq 0); total = $checks.Count; failed = $failed.Count; system = (& git -C $repo rev-parse --short HEAD); checks = $checks }
+$summary = [ordered]@{ ok = ($failed.Count -eq 0); total = $checks.Count; failed = $failed.Count; system = (& git -C $repo rev-parse --short HEAD)
+             ranAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz'); checks = $checks }
 Write-Output ($summary | ConvertTo-Json -Depth 5) | Set-Content -Encoding UTF8 (Join-Path $qa 'selftest-result.json')
 Write-Host "[selftest] $($checks.Count - $failed.Count)/$($checks.Count) passed"
 if ($failed.Count -gt 0) { exit 1 }

@@ -40,7 +40,7 @@ RULE_INFO = {
                "fix": "규칙대로 이름을 바꿉니다. 규칙은 config의 naming 항목에서 바꿀 수 있습니다."},
     "redirector": {"name": "남은 리디렉터", "why": "이동·이름 변경 뒤 남은 리디렉터는 로드를 느리게 하고 머지 충돌을 만듭니다.",
                    "fix": "콘텐츠 브라우저에서 폴더를 우클릭해 Fix Up Redirectors를 실행합니다."},
-    "unused-asset": {"name": "미사용 에셋", "why": "맵·설정에서 도달할 수 없는 에셋은 저장소와 쿠킹 시간을 늘립니다.",
+    "unused-asset": {"name": "미사용 에셋", "why": "맵·설정·코드에서 도달할 수 없는 에셋은 저장소와 쿠킹 시간을 늘립니다.",
                      "fix": "코드나 데이터에서 경로 문자열로 불러오는지 확인한 뒤 삭제합니다."},
     "bp-complexity": {"name": "블루프린트 복잡도", "why": "노드가 많은 그래프는 읽기 어렵고 수정할 때 실수가 잦습니다.",
                       "fix": "함수·매크로·컴포넌트로 나누거나, 반복 계산은 C++로 옮깁니다."},
@@ -203,7 +203,7 @@ def build_data(out: Path, project: Path | None) -> dict:
         "ruleNames": RULE_NAMES, "rules": RULE_INFO, "compare": compare, "categories": features.get("categories", []),
         "flow": {"roots": flow.get("roots", []), "nodes": flow_nodes, "edges": flow.get("edges", []), "unreached": flow.get("unreached", [])},
         "classes": classes, "problems": problems, "complexity": complexity, "unused": unused, "naming": naming,
-        "modules": modules, "files": files, "changes": changes,
+        "modules": modules, "files": files, "changes": changes, "scope": quality.get("scope") or "",
         "totals": {"unused": len(unused_all), "naming": len(naming_all), "graphs": len(graphs),
                    "graphsOver": sum(1 for g in graphs if g.get("over"))},
     }
@@ -430,6 +430,7 @@ function home(){
    ${kpi("미사용 에셋", DATA.totals.unused + "개", `전체 에셋 ${c.assets}개`, "#quality/unused")}
   </div>
   <h2>먼저 확인할 문제</h2>
+  ${DATA.scope ? `<p class="muted">${esc(DATA.scope)}</p>` : ""}
   ${first.length ? dataTable(first.map((p, i) => ({...p, idx: DATA.problems.indexOf(p), n: p.items.length + p.more, name: ruleInfo(p.rule).name})),
      [{key: "severity", label: "심각도", fmt: r => sevChip(r.severity)}, {key: "name", label: "규칙", link: r => link("problem", String(r.idx))},
       {key: "message", label: "내용"}, {key: "n", label: "대상", num: true, fmt: r => r.n + "개"}, {key: "fix", label: "조치", fmt: r => esc(ruleInfo(r.rule).fix)}], {}) : `<p class="muted">문제 0건.</p>`}
@@ -463,6 +464,7 @@ function problemsView(params){
   <div class="filters">${select("sev", "심각도", [["fail", "실패"], ["warn", "경고"], ["info", "정보"]], params.sev)}${select("rule", "규칙", rules, params.rule)}
    ${DATA.compare ? select("change", "변화", [["새 문제", "새 문제"], ["이전부터", "이전부터"]], params.change) : ""}${textFilter("q", "내용·대상", params.q)}
    <span class="muted">${rows.length}건</span></div>
+  ${DATA.scope ? `<p class="muted">${esc(DATA.scope)}</p>` : ""}
   ${dataTable(rows, [{key: "severity", label: "심각도", fmt: r => sevChip(r.severity)}, {key: "name", label: "규칙"},
      {key: "message", label: "내용", link: r => link("problem", String(r.idx))}, {key: "n", label: "대상", num: true, fmt: r => r.n + "개"},
      ...(DATA.compare ? [{key: "change", label: "변화"}] : [])], params, "조건에 맞는 문제 없음.")}

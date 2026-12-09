@@ -44,27 +44,27 @@ def read_lines(path: Path) -> list[str]:
 
 
 def parse_compile(lines: list[str]) -> dict:
-    errors, warnings, seen = [], 0, set()
+    """Compiler and linker diagnostics. A header compiled into several files repeats its diagnostics once per file:
+    each (file, line, code, message) is listed once. warnings is the count of warningList."""
+    errors, warning_list, seen = [], [], set()
     for raw in lines:
         line = raw.strip()
         m = DIAG.match(line) or LINKER.match(line)
         if m:
-            kind = m.group("kind")
-            if kind == "warning":
-                warnings += 1
-                continue
-            key = (m.group("file"), m.groupdict().get("line"), m.group("msg"))
+            kind = "warning" if m.group("kind") == "warning" else "error"
+            key = (kind, m.group("file"), m.groupdict().get("line"), m.group("code"), m.group("msg"))
             if key in seen:
                 continue
             seen.add(key)
-            errors.append({"file": m.group("file").strip(), "line": int(m.groupdict().get("line") or 0),
-                           "code": m.group("code") or "", "message": m.group("msg").strip()})
+            item = {"file": m.group("file").strip(), "line": int(m.groupdict().get("line") or 0),
+                    "code": m.group("code") or "", "message": m.group("msg").strip()}
+            (warning_list if kind == "warning" else errors).append(item)
             continue
         m = UBT_ERROR.match(line)
         if m and m.group("msg") not in seen:
             seen.add(m.group("msg"))
             errors.append({"file": "", "line": 0, "code": "UBT", "message": m.group("msg").strip()})
-    return {"errors": errors, "warnings": warnings}
+    return {"errors": errors, "warnings": len(warning_list), "warningList": warning_list[:500]}
 
 
 def compile_line(run: Path, skipped: str | None) -> dict:
@@ -72,7 +72,8 @@ def compile_line(run: Path, skipped: str | None) -> dict:
     meta = json.loads((raw / "compile-meta.json").read_text(encoding="utf-8-sig")) if (raw / "compile-meta.json").exists() else {}
     if skipped:
         skipped = SKIP_REASONS.get(skipped, skipped)
-        return {"schema": SCHEMA, "line": "compile", "verdict": "pass", "skipped": skipped, "errors": [], "warnings": 0, **meta}
+        return {"schema": SCHEMA, "line": "compile", "verdict": "pass", "skipped": skipped, "errors": [], "warnings": 0,
+                "warningList": [], **meta}
     lines = read_lines(raw / "compile.log")
     parsed = parse_compile(lines)
     code = meta.get("exitCode")
@@ -121,13 +122,13 @@ def package_line(run: Path, archive: Path | None) -> dict:
         verdict = "pass"
     return {"schema": SCHEMA, "line": "package", "verdict": verdict, **meta, "success": success,
             "archive": str(archive) if archive else "", "archiveBytes": size, "executables": exes,
-            "errors": errors[:200], "errorCount": len(errors), "warnings": warnings,
+            "errors": errors[:200], "errorCount": len(errors), "warnings": warnings, "warningList": compile_part["warningList"],
             "tail": lines[-60:] if verdict == "fail" else []}
 
 
-def errors_table(errors: list[dict]) -> str:
+def errors_table(errors: list[dict], empty: str = "오류 없음") -> str:
     if not errors:
-        return "<p class='meta'>오류 없음</p>"
+        return f"<p class='meta'>{esc(empty)}</p>"
     rows = "".join(f"<tr><td><code>{esc(e['code'])}</code></td><td><code>{esc(e['file'])}{':' + str(e['line']) if e['line'] else ''}</code></td>"
                    f"<td>{esc(e['message'])}</td></tr>" for e in errors[:200])
     return f"<div class='scroll'><table><thead><tr><th>코드</th><th>위치</th><th>내용</th></tr></thead><tbody>{rows}</tbody></table></div>"
@@ -155,6 +156,8 @@ def render(result: dict, run_id: str) -> str:
             exe = "".join(f"<li><code>{esc(e)}</code></li>" for e in result.get("executables", []))
             parts.append(f"<section><h2>결과물</h2><p><code>{esc(result['archive'])}</code></p><ul>{exe}</ul></section>")
         parts.append(f"<section><h2>오류</h2>{errors_table(result.get('errors', []))}</section>")
+        if result.get("warningList"):
+            parts.append(f"<section><h2>컴파일러 경고</h2>{errors_table(result['warningList'], '경고 없음')}</section>")
         if result.get("tail"):
             parts.append("<section><h2>마지막 출력</h2><pre>" + esc("\n".join(result["tail"])) + "</pre></section>")
     return page(title, result["verdict"], run_id, "".join(parts))

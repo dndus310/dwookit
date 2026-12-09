@@ -3,6 +3,13 @@
   "_product": "dwookit (Lens analysis settings; the schema id keeps its 1.x name so project overrides still apply)",
   "_comment": "Defaults. A project can override any key with __dwookit/config.json (__dwo-lens/config.json before dwookit 2.0 is migrated automatically) (same shape, merged key by key).",
 
+  "scope": {
+    "_comment": "Which content the findings cover. ownContentOnly (default true): /Game and the project's own plugins only. Left out: dwookit's tools (Plugins/__*), plugins the project's git ignore rules exclude (third-party copies such as Cesium for Unreal, checked with git check-ignore) and content mounts of plugins outside the project (engine, Fab): their naming, redirector, unused, tick, replication, complexity and cycle findings, and their maps and GameModes as game-flow starting points. Reachability still counts them. The report and the console say how many items were left out and from which mounts. ownMounts / otherMounts move a mount ('/MyPlugin') either way; false checks everything.",
+    "ownContentOnly": true,
+    "ownMounts": [],
+    "otherMounts": []
+  },
+
   "naming": {
     "_comment": "Asset class name -> allowed prefixes (UE5 style guide, allar/ue5-style-guide). Classes not listed are not checked.",
     "prefixes": {
@@ -49,7 +56,7 @@
   },
 
   "unused": {
-    "_comment": "Packages reachable from these roots are considered used. Maps and assets referenced from Config/*.ini are always roots.",
+    "_comment": "Packages reachable from these roots are considered used. Always roots: maps, assets referenced from Config/*.ini (MapsToCook ...), every asset under a DirectoriesToAlwaysCook folder and /Game paths written as string literals in the project's C++ (Source/, e.g. FSoftClassPath defaults).",
     "extraRoots": [],
     "ignoreFolders": ["/Game/Developers", "/Game/Collections"]
   },
@@ -59,6 +66,8 @@
     "dataValidation": true,
     "automation": true,
     "automationFilters": ["Project."],
+    "autoProjectTests": true,
+    "_comment": "autoProjectTests (default true): also run the project's own C++ tests (found in Source/ and its own plugins) by adding their name prefix to the filters",
     "timeoutMinutes": 30
   },
 

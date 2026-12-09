@@ -5,7 +5,8 @@ connects, collects JSON Lines for N seconds, prints a summary and exits non-zero
 it received a hello and snaps for GameMode, GameState and PC0 (and PC0.Pawn when
 --require-pawn is given) whose values are JSON objects.
 
-Python standard library only:
+Python standard library only. A development check of the protocol; users record a game with
+__dwookit.bat sm-record (tools/lens_statemonitor.py, whose listening socket and port check this probe shares):
     python tests/live_probe.py --seconds 20 [--port 47731] [--require-pawn] [--dump out.jsonl]
 """
 
@@ -14,6 +15,10 @@ import json
 import socket
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+from lens_statemonitor import held_message, listen, port_holder, send  # noqa: E402
 
 
 def parse_args(argv):
@@ -28,16 +33,13 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def send(conn, message):
-    conn.sendall((json.dumps(message) + "\n").encode("utf-8"))
-
-
 def main(argv):
     args = parse_args(argv)
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("127.0.0.1", args.port))
-    server.listen(4)
+    try:
+        server = listen(args.port)
+    except OSError:
+        print("FAIL: " + held_message(args.port, port_holder(args.port), ""), flush=True)
+        return 3
     server.settimeout(args.wait)
     print(f"probe: listening on 127.0.0.1:{args.port}", flush=True)
     try:

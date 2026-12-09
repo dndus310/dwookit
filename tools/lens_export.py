@@ -35,6 +35,18 @@ def fingerprint(*parts) -> str:
     return hashlib.sha256("\x1f".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:32]
 
 
+# Keys that name what a record item is about (tick-usage: blueprint + graph, hard-ref-chain: asset). Counts such as
+# "loads" are left out so a changed number does not make the item a new problem.
+ITEM_KEYS = ("asset", "package", "blueprint", "graph", "node", "file", "name")
+
+
+def item_target(item) -> str:
+    if isinstance(item, dict):
+        parts = [str(item[k]) for k in ITEM_KEYS if item.get(k) not in (None, "")]
+        return " · ".join(parts) if parts else json.dumps(item, ensure_ascii=False, sort_keys=True)
+    return str(item)
+
+
 # ----------------------------------------------------------------------------------------------- problems
 
 def problems(run: Path, line: str) -> list[dict]:
@@ -42,15 +54,24 @@ def problems(run: Path, line: str) -> list[dict]:
     out = run / "out"
     found: list[dict] = []
 
-    def add(rule, level, message, location="", file="", line_no=0, new=None):
+    def add(rule, level, message, location="", file="", line_no=0, new=None, identity=None, legacy=None):
         found.append({"rule": rule, "level": LEVEL.get(str(level).lower(), "warning"), "message": str(message),
-                      "location": str(location), "file": str(file), "line": int(line_no or 0), "new": new})
+                      "location": str(location), "file": str(file), "line": int(line_no or 0), "new": new,
+                      "identity": identity, "legacy": legacy})
 
     findings = load(out / "findings.json") or {}
     for f in findings.get("findings", []):
-        items = f.get("items") or [""]
-        for item in items[:500]:
-            add(f.get("rule", "finding"), f.get("severity", "warn"), f.get("message", ""), item)
+        rule, message = f.get("rule", "finding"), f.get("message", "")
+        if not f.get("items"):
+            add(rule, f.get("severity", "warn"), message)
+            continue
+        # One result per item, named by the item. The finding's message carries totals ("70 assets ..."), so it
+        # stays out of the fingerprint: one more unused asset must not turn the other 69 into new problems.
+        label = f.get("itemMessage") or message
+        for item in f["items"][:500]:
+            target = item_target(item)
+            add(rule, f.get("severity", "warn"), f"{label}: {target}", target,
+                identity=(rule, target), legacy=fingerprint(rule, message, str(item), ""))
     logs = load(out / "logs.json") or {}
     for g in logs.get("groups", []):
         add(f"log/{g.get('category', 'Log')}", g.get("severity", "Warning"), g.get("sample", ""),
@@ -70,6 +91,8 @@ def problems(run: Path, line: str) -> list[dict]:
         b = load(out / f"{name}.json") or {}
         for e in b.get("errors", []):
             add(f"{name}/{e.get('code') or 'error'}", "error", e.get("message", ""), "", e.get("file", ""), e.get("line", 0))
+        for w in b.get("warningList", []):   # compiler warnings (lens_build.py), one result each
+            add(f"{name}/{w.get('code') or 'warning'}", "warning", w.get("message", ""), "", w.get("file", ""), w.get("line", 0))
     for name in ("perf", "sizes"):
         r = load(out / f"{name}.json") or {}
         for reason in r.get("reasons", []) if r.get("verdict") in ("fail", "warn") else []:
@@ -77,7 +100,10 @@ def problems(run: Path, line: str) -> list[dict]:
         for a in r.get("overLimit", []) if name == "sizes" else []:
             add("sizes/over-limit", "warn", f"{a.get('asset')} {a.get('bytes', 0) / 1048576:.1f} MB", a.get("asset", ""))
     for p in found:
-        p["fingerprint"] = fingerprint(p["rule"], p["message"], p["location"], p["file"])
+        # dwookit/v2: rule + what the problem is about. dwookit/v1 (until 3.0): rule + message + location + file,
+        # kept so a baseline written before v2 still compares (and older tools can read the new file).
+        p["legacy"] = p["legacy"] or fingerprint(p["rule"], p["message"], p["location"], p["file"])
+        p["fingerprint"] = fingerprint(*p.pop("identity")) if p.get("identity") else p["legacy"]
     return found
 
 
@@ -86,14 +112,24 @@ def problems(run: Path, line: str) -> list[dict]:
 def sarif(run: Path, line: str, verdict: str, baseline: dict | None) -> dict:
     known = None
     if baseline:
-        fp = lambda r: r.get("partialFingerprints", {})
-        known = {fp(r).get("dwookit/v1") or fp(r).get("dwoForge/v1")      # baselines written before the rename
-                 for rn in baseline.get("runs", []) for r in rn.get("results", [])}
+        known = set()
+        for rn in baseline.get("runs", []):
+            for r in rn.get("results", []):
+                fp = r.get("partialFingerprints", {})
+                if fp.get("dwookit/v2"):
+                    known.add(fp["dwookit/v2"])
+                    continue
+                # written before v2 (dwoForge/v1: before the rename): v1 still matches results without items, and an
+                # item result's v2 is rebuilt from its rule and location (record items such as tick-usage change once)
+                known.add(fp.get("dwookit/v1") or fp.get("dwoForge/v1"))
+                for loc in r.get("locations", []):
+                    for logical in loc.get("logicalLocations", []):
+                        known.add(fingerprint(r.get("ruleId", ""), logical.get("fullyQualifiedName", "")))
     results, rules = [], {}
     for p in problems(run, line):
         rules.setdefault(p["rule"], {"id": p["rule"], "name": p["rule"]})
         r = {"ruleId": p["rule"], "level": p["level"], "message": {"text": p["message"] or p["rule"]},
-             "partialFingerprints": {"dwookit/v1": p["fingerprint"]}}
+             "partialFingerprints": {"dwookit/v2": p["fingerprint"], "dwookit/v1": p["legacy"]}}
         loc = {}
         if p["file"]:
             phys = {"artifactLocation": {"uri": Path(p["file"]).as_uri() if Path(p["file"]).is_absolute() else p["file"]}}

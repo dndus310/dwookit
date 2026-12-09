@@ -177,6 +177,8 @@ Output: the change list or the code only. No explanations, background or summari
 - `__dwookit.bat bp export`: refresh the pseudocode after Blueprint edits (only changed Blueprints; `--all` for every one).
 - `__dwookit.bat analyze`: architecture report and quality checks.
 Never run these while the Unreal Editor has the project open.
+Git Bash rewrites `/Game/...` arguments into Windows paths (MSYS path conversion) before Unreal or `__dwookit.bat`
+sees them: run such commands from PowerShell, or prefix them with `MSYS_NO_PATHCONV=1`.
 """
 
 

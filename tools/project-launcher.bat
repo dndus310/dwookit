@@ -4,9 +4,11 @@ rem  dwookit project launcher. Placed in the project root by connect and removed
 rem  by uninstall. It runs dwookit from its install folder (no copy of the system
 rem  lives in the project).
 rem    __dwookit.bat                     open dwookit (connect first if needed)
+rem    help                    every command, grouped by tool (also -h, --help)
 rem    tools                   tool versions and updates (--json for scripts)
 rem    tool install^|update^|remove ^<lens^|statemonitor^|canvas^|builder^>   tool update --all
-rem    DwoLens         analyze^|verify^|logs^|smoke^|perf^|sizes^|trace^|play
+rem    DwoLens         analyze^|verify^|logs^|smoke^|perf^|sizes^|trace^|play [map] [-- game arguments]
+rem                    sm-record [--port N] [--out file] [--seconds S]
 rem    DwoCanvas       canvas-validate ^<file^>^|canvas-import ^<file^> [--reset] [--doc Name]
 rem    DwoBuilder      compile^|package^|ci-trigger [--reason text] [--stages compile,lens,package]^|ci-status
 rem    connect^|status^|doctor^|update^|uninstall [--keep-data^|--delete-data] [--force]
@@ -15,14 +17,14 @@ setlocal EnableExtensions
 set "PROJ=%~dp0"
 set "PROJ=%PROJ:~0,-1%"
 set "CMD=%~1"
-rem every argument after the command, not only %2..%9 (native verify takes several --call options)
-set "ARGS="
-:dwookit_args
-shift
-if "%~1"=="" goto dwookit_args_done
-set ARGS=%ARGS% %1
-goto dwookit_args
-:dwookit_args_done
+if "%CMD%"=="-h" set "CMD=help"
+if "%CMD%"=="--help" set "CMD=help"
+if "%CMD%"=="-?" set "CMD=help"
+if "%CMD%"=="/?" set "CMD=help"
+rem The whole command line goes to dwookit.ps1 as typed, in DWOOKIT_ARGS: cmd would split an argument at = and ,
+rem (-StateMonitorPort=47740) and PowerShell would take --out or -- for its own parameters. dwookit.ps1 splits
+rem the text itself when it gets the marker argument __dwookit_args_env__.
+set "DWOOKIT_ARGS=%*"
 if "%CMD%"=="" (
   if exist "%PROJ%\__dwookit\state.json" (set "CMD=gui") else (set "CMD=connect")
 )
@@ -50,7 +52,7 @@ set "DWOOKIT_FROM_BAT=1"
 set "DWO_FORGE_FROM_BAT="
 set "DWO_LENS_FROM_BAT="
 cd /d "%PROJ%"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%HOME_DIR%\tools\dwookit.ps1" -Command %CMD% -Project "%PROJ%"%ARGS%
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HOME_DIR%\tools\dwookit.ps1" -Command %CMD% -Project "%PROJ%" __dwookit_args_env__
 set "RC=%ERRORLEVEL%"
 
 rem 0 = clean, 3 = removed but something differs; either way dwookit is gone, so is this file.

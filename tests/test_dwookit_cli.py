@@ -4,6 +4,7 @@ LOCALAPPDATA redirected, so the real %LOCALAPPDATA%\\dwookit is never touched. W
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -548,7 +549,7 @@ class ForgeCliTests(unittest.TestCase):
             "$ErrorActionPreference = 'Stop'\n"
             "$ast = [Management.Automation.Language.Parser]::ParseFile('" + str(FORGE) + "', [ref]$null, [ref]$null)\n"
             "foreach ($f in $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {\n"
-            "    if ($f.Name -in 'Invoke-Logged', 'Read-SharedText', 'Say') { . ([scriptblock]::Create($f.Extent.Text)) }\n"
+            "    if ($f.Name -in 'Invoke-Logged', 'Stop-ProcessTree', 'Read-SharedText', 'Say') { . ([scriptblock]::Create($f.Extent.Text)) }\n"
             "}\n"
             "$sw = [Diagnostics.Stopwatch]::StartNew()\n"
             "$code = Invoke-Logged '" + str(bat) + "' 'a b' '" + str(log) + "' 1 " + str(stall) + "\n"
@@ -680,6 +681,278 @@ class ForgeCliTests(unittest.TestCase):
         write(self.project / "__dwookit" / "ci.json", json.dumps({"job": "dwookit-Game", "version": "3.0.0", "hash": current}))
         _, tools = self.tools()
         self.assertEqual(tools["builder"]["state"], "installed")
+
+    # ------------------------------------------------------------------ command line: launcher, help, play, verify, ...
+
+    def launcher(self, *words, timeout=120):
+        """The project's __dwookit.bat as a user runs it (cmd), connected to this dwookit through home.txt."""
+        bat = self.project / "__dwookit.bat"
+        if not bat.exists():
+            shutil.copy(ROOT / "tools" / "project-launcher.bat", bat)
+            write(self.project / "__dwookit" / "home.txt", str(ROOT))
+        line = " ".join(f'"{w}"' if (" " in w or not w) else w for w in words)
+        r = subprocess.run(f'cmd.exe /d /s /c ""{bat}" {line}"', capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=self.env(), timeout=timeout, cwd=str(self.project))
+        return r.returncode, r.stdout + r.stderr
+
+    def ps_functions(self, names, body, timeout=90):
+        """Functions of dwookit.ps1 on their own (not its command switch), with the script variables they read."""
+        script = write(self.tmp / "fn.ps1", (
+            "$ErrorActionPreference = 'Stop'\n"
+            f"$Project = '{self.project}'; $SystemDir = '{ROOT}'; $ForgeDir = Join-Path $Project '__dwookit'\n"
+            "$DataDir = Join-Path $ForgeDir 'data'; $Command = 'test'; $Rest = @()\n"
+            "$Utf8 = New-Object System.Text.UTF8Encoding($false)\n"
+            "$ast = [Management.Automation.Language.Parser]::ParseFile('" + str(FORGE) + "', [ref]$null, [ref]$null)\n"
+            "foreach ($f in $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {\n"
+            "    if ($f.Name -in @(" + ", ".join(f"'{n}'" for n in names) + ")) { . ([scriptblock]::Create($f.Extent.Text)) }\n"
+            "}\n" + body + "\n"))
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=self.env(), timeout=timeout)
+        return r.returncode, r.stdout + r.stderr
+
+    def busy_port(self):
+        """A port held by a listener in this process (the dwookit window holding 47731, in small)."""
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.bind(("127.0.0.1", 0))
+        s.listen(1)
+        self.addCleanup(s.close)
+        return s, s.getsockname()[1]
+
+    def test_help_lists_every_command_by_tool_from_the_catalog(self):
+        # CM-2: __dwookit.bat help printed nothing; agents had no command-line help
+        catalog = json.loads((ROOT / "tools" / "catalog.json").read_text(encoding="utf-8"))
+        names = {c["command"] for c in catalog["commands"]}
+        params = FORGE.read_text(encoding="utf-8").split("[ValidateSet(", 1)[1].split(")]", 1)[0]
+        accepted = set(re.findall(r"'([^']+)'", params)) - {"-h", "--help"}
+        self.assertEqual(accepted - names, set(), "every command of dwookit.ps1 is in catalog.json commands")
+        self.assertEqual(names - accepted, set(), "every command in the catalog exists")
+        self.connect_fake()
+        for word in ("help", "-h", "--help"):
+            code, out = self.launcher(word)
+            self.assertEqual(code, 0, out)
+            for header in ("dwookit (project", "DwoLens (", "DwoConvert (", "DwoCanvas (", "DwoBuilder ("):
+                self.assertIn(header, out, word)
+            self.assertIn("sm-record [--port N]", out)
+            self.assertIn("play [map] [-- game arguments]", out)
+        code, out = self.forge("help")   # straight to dwookit.ps1, on a project that is not connected
+        self.assertEqual(code, 0, out)
+        self.assertIn("canvas-import <file>", out)
+        record = next(t for t in catalog["tools"] if t["id"] == "state-monitor-record")
+        self.assertEqual((record["tool"], record.get("feature"), record["surface"]), ("lens", "live state", "명령줄 전용"))
+
+    def test_launcher_keeps_arguments_with_equals_commas_and_spaces(self):
+        # cmd's %1 splits at = and , (-StateMonitorPort=47740): the launcher hands the command line over as typed
+        self.connect_fake()
+        odd = self.project / "Content" / "UI" / "A=B,C"
+        odd.mkdir(parents=True)
+        spaced = self.project / "Content" / "UI" / "My Menus"
+        spaced.mkdir(parents=True)
+        code, out = self.launcher("bp", "add", "Content\\UI\\A=B,C", "/Game/UI/My Menus")
+        self.assertEqual(code, 0, out)
+        tracked = (self.project / "__dwookit" / "bp-track.txt").read_text(encoding="utf-8")
+        self.assertIn("/Game/UI/A=B,C/", tracked)
+        self.assertIn("/Game/UI/My Menus/", tracked)
+        code, out = self.ps_functions(["Split-ArgText"], "$w = Split-ArgText 'play /Game/M -- -a=1,2 \"-T=x y\" \"\"'; $w | ForEach-Object { \"[$_]\" }")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.split(), ["[play]", "[/Game/M]", "[--]", "[-a=1,2]", "[-T=x", "y]", "[]"])
+
+    def test_play_passes_game_arguments_through(self):
+        # SM-1: play took only a map
+        code, out = self.ps_functions(["Get-PlayLaunch", "ConvertTo-GameArg"], (
+            "$l = Get-PlayLaunch @('/Game/Maps/L_X', '--', '-geoareacreate=a,b', '-StateMonitorPort=47740', '-ResX=1920', "
+            "'-Title=My Game', 'two words') 'C:\\P\\Game.uproject'\n"
+            "Write-Output \"args=$($l.Arguments)\"; Write-Output \"port=$($l.Port)\"; Write-Output \"map=$($l.Map)\"\n"
+            "$d = Get-PlayLaunch @() 'C:\\P\\Game.uproject'\n"
+            "Write-Output \"default=$($d.Arguments) port=$($d.Port)\""))
+        self.assertEqual(code, 0, out)
+        args = next(l for l in out.splitlines() if l.startswith("args="))
+        self.assertIn('"C:\\P\\Game.uproject" "/Game/Maps/L_X" -game -windowed', args)
+        for part in ("-geoareacreate=a,b", "-StateMonitorPort=47740", "-ResX=1920", "-ResY=720", '-Title="My Game"', '"two words"'):
+            self.assertIn(part, args)
+        self.assertNotIn("-ResX=1280", args, "the caller's resolution wins")
+        self.assertIn("port=47740", out)
+        self.assertIn("map=/Game/Maps/L_X", out)
+        self.assertIn('default="C:\\P\\Game.uproject" -game -windowed -ResX=1280 -ResY=720 -log port=47731', out)
+
+    def test_play_and_sm_record_say_who_holds_the_state_monitor_port(self):
+        # SM-2: the window keeps 47731 open; a game started later streams there and a headless agent gets nothing
+        _, port = self.busy_port()
+        code, out = self.ps_functions(["Get-PortHolder", "Write-StateMonitorPort", "Say"], f"Write-StateMonitorPort {port}")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"127.0.0.1:{port} is held by python", out)
+        self.assertIn(f"(pid {os.getpid()})", out)
+        self.assertIn("sm-record --port 47740", out)
+        self.assertIn("-StateMonitorPort=47740", out)
+        self.connect_fake()
+        code, out = self.launcher("sm-record")
+        self.assertNotEqual(code, 0)
+        self.assertIn("tool install lens", out, "without DwoStateMonitor it only says how to install it")
+        write(self.project / "Plugins" / "__DwoStateMonitor" / "DwoStateMonitor.uplugin", "{}")
+        out_file = self.tmp / "rec dir" / "x.jsonl"
+        code, out = self.launcher("sm-record", "--port", str(port), "--out", str(out_file), "--seconds", "1", "--wait", "1")
+        self.assertEqual(code, 3, out)
+        self.assertIn(f"is held by python", out)
+        self.assertIn(f"pid {os.getpid()}", out)
+        self.assertIn("--port 47740", out)
+        self.assertIn("-StateMonitorPort=47740", out)
+
+    def test_sm_record_writes_what_a_game_streams(self):
+        # SM-1: recording the state monitor without the window (the window's 녹화 열기 reads the same file)
+        import socket
+        import threading
+        import time
+        self.connect_fake()
+        write(self.project / "Plugins" / "__DwoStateMonitor" / "DwoStateMonitor.uplugin", "{}")
+        probe = socket.socket(); probe.bind(("127.0.0.1", 0)); port = probe.getsockname()[1]; probe.close()
+        received = []
+
+        def game():
+            for _ in range(200):
+                try:
+                    c = socket.create_connection(("127.0.0.1", port), timeout=1)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                return
+            c.sendall(b'{"t":"hello","v":1,"project":"Game","world":"L_X","netMode":"Standalone","pid":1}\n'
+                      b'{"t":"snap","id":"GameMode","kind":"object","value":{"a":1}}\nnot json\n')
+            c.settimeout(5)
+            received.append(c.recv(4096))
+            c.sendall(b'{"t":"snap","id":"PC0","kind":"object","value":{"b":2}}\n')
+            time.sleep(0.3)
+            c.close()
+
+        t = threading.Thread(target=game)
+        t.start()
+        code, out = self.launcher("sm-record", "--port", str(port), "--seconds", "0", "--wait", "30")
+        t.join(10)
+        self.assertEqual(code, 0, out)
+        self.assertIn(b'"t": "auto"', received[0], "auto-observe is turned on")
+        files = list((self.project / "__dwookit" / "data" / "statemonitor").glob("state-*.jsonl"))
+        self.assertEqual(len(files), 1, out)
+        lines = [json.loads(l) for l in files[0].read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([m["t"] for m in lines], ["hello", "snap", "snap"])
+        self.assertTrue(all("rt" in m for m in lines))
+        self.assertIn("3 message(s)", out)
+        self.assertIn("2 source(s)", out)
+        self.assertIn("1 unreadable", out)
+
+    def make_test_sources(self):
+        write(self.project / "Source" / "Game" / "Private" / "Tests" / "GameTests.cpp",
+              'IMPLEMENT_SIMPLE_AUTOMATION_TEST(FA, "Game.Mgrs.UtmMatchesReference",\n    EAutomationTestFlags::EditorContext);\n'
+              'IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FB, FBase, "Game.Fix.Net", 0)\n'
+              '// IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOld, "Hidden.Old", 0)\n'
+              'BEGIN_DEFINE_SPEC(\n    FSpec,\n    "Other.Spec",\n    0)\nEND_DEFINE_SPEC(FSpec)\n')
+        write(self.project / "Source" / "Game" / "Private" / "Tests" / "Complex.h", 'IMPLEMENT_COMPLEX_AUTOMATION_TEST(FC, TEXT("Project.Complex"), 0)\n')
+        write(self.project / "Plugins" / "Mine" / "Mine.uplugin", "{}")
+        write(self.project / "Plugins" / "Mine" / "Source" / "Mine" / "MineTests.cpp", 'DEFINE_SPEC(FM, "Mine.Unit.A", 0)\n')
+        write(self.project / "Plugins" / "Cesium" / "Cesium.uplugin", json.dumps({"MarketplaceURL": "com.epicgames.launcher://x"}))
+        write(self.project / "Plugins" / "Cesium" / "Source" / "C" / "T.cpp", 'IMPLEMENT_SIMPLE_AUTOMATION_TEST(F, "Cesium.Unit.X", 0)\n')
+        write(self.project / "Plugins" / "__DwoCanvas" / "DwoCanvas.uplugin", "{}")
+        write(self.project / "Plugins" / "__DwoCanvas" / "Source" / "D" / "T.cpp", 'IMPLEMENT_SIMPLE_AUTOMATION_TEST(F, "DwoCanvas.X", 0)\n')
+
+    def test_verify_runs_the_projects_own_tests(self):
+        # LN-1: verify ran "Project." only and passed while the project's "GeoSync50.*" tests never ran
+        self.make_test_sources()
+        run = self.tmp / "verify-20260101-000000"
+        run.mkdir()
+        body = ("$v = [pscustomobject]@{{ automationFilters = @('Project.') {extra} }}\n"
+                f"$f = Get-AutomationFilters @('Project.', 'StateMonitor.') $v '{run}'\n"
+                "Write-Output \"filters=$($f -join '+')\"")
+        code, out = self.ps_functions(["Get-AutomationFilters", "Get-ConfigValue", "Say"], body.format(extra=""))
+        self.assertEqual(code, 0, out)
+        self.assertIn("filters=Project.+StateMonitor.+Game.+Other.+Mine.", out)
+        self.assertIn("added filter 'Game.' (2 test(s) in Source/Game, e.g. Game.Mgrs.UtmMatchesReference)", out)
+        self.assertIn("added filter 'Mine.' (1 test(s) in Plugins/Mine", out)
+        doc = json.loads((run / "automation-filters.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["discovered"], 5, "Hidden.Old is commented out; Cesium and dwookit's own plugins are not the project's")
+        self.assertEqual(sorted(p["reason"] for p in doc["skippedPlugins"]), ["dwookit", "marketplace"])
+        # recorded in verify.json
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "lens_verify.py"), "verify", "--run", str(run)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        verify = json.loads((run / "out" / "verify.json").read_text(encoding="utf-8"))
+        self.assertEqual(verify["automationFilters"], ["Project.", "StateMonitor.", "Game.", "Other.", "Mine."])
+        self.assertEqual(verify["discoveredTests"], 5)
+        v3 = next(s for s in verify["steps"] if s["id"] == "V3")
+        self.assertEqual(v3["discoveredTests"], 5)
+        # verify.autoProjectTests = false: the configured filters only, and the tests they miss are named
+        code, out = self.ps_functions(["Get-AutomationFilters", "Get-ConfigValue", "Say"], body.format(extra="; autoProjectTests = $false"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("filters=Project.+StateMonitor.", out)
+        self.assertNotIn("Game.+", out)
+        self.assertIn("WARNING 4 test(s) of the project match no filter and will not run (verify.autoProjectTests is off)", out)
+        self.assertIn("Game.Mgrs.UtmMatchesReference", out)
+
+    def test_compile_lists_each_warning_in_compile_json_and_sarif(self):
+        # BD-1: compile counted 2 warnings, compile.json and results.sarif listed none (they were only in the raw log)
+        run = self.tmp / "runs" / "compile-20260101-000000"
+        h = "C:\\P\\Source\\Game\\Public\\AreaSubsystem.h"
+        warn = (f"{h}(46,7): warning C4263: 'void UArea::Rename(const FString &)': member function does not override any base class virtual member function\n"
+                f"{h}(30,21): warning C4264: 'bool UObject::Rename(const TCHAR *,UObject *,ERenameFlags)': no override available; function is hidden\n"
+                "C:\\UE\\Object.h(701,31): note: see declaration of 'UObject::Rename'\n")
+        write(run / "raw" / "compile.log", "[1/3] Compile [x64] A.cpp\n" + warn + "[2/3] Compile [x64] B.cpp\n" + warn + "Result: Succeeded\n")
+        write(run / "raw" / "compile-meta.json", json.dumps({"exitCode": 0, "target": "GameEditor"}))
+        for args in (["lens_build.py", "compile", "--run", str(run)], ["lens_export.py", "--run", str(run)]):
+            if args[0] == "lens_export.py":
+                write(run / "run.json", json.dumps({"line": "compile", "final": "warn", "stations": [{"id": "B1", "verdict": "warn"}]}))
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / args[0]), *args[1:]], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        compiled = json.loads((run / "out" / "compile.json").read_text(encoding="utf-8"))
+        self.assertEqual(compiled["verdict"], "warn")
+        self.assertEqual(compiled["warnings"], 2, "a header's warnings repeat once per file that includes it")
+        self.assertEqual([(w["code"], w["line"]) for w in compiled["warningList"]], [("C4263", 46), ("C4264", 30)])
+        self.assertEqual(compiled["warningList"][0]["file"], h)
+        results = json.loads((run / "out" / "results.sarif").read_text(encoding="utf-8"))["runs"][0]["results"]
+        self.assertEqual([(r["ruleId"], r["level"], r["locations"][0]["physicalLocation"]["region"]["startLine"]) for r in results],
+                         [("compile/C4263", "warning", 46), ("compile/C4264", "warning", 30)])
+        self.assertIn("Rename", results[0]["message"]["text"])
+
+    def test_bp_add_takes_a_game_folder_and_explains_git_bash_paths(self):
+        # LN-7: "bp add /Game/UI/AreaEditor" (a folder) said "No asset at"; Git Bash rewrites /Game/... before cmd sees it
+        self.connect_fake()
+        (self.project / "Content" / "UI" / "AreaEditor").mkdir(parents=True)
+        write(self.project / "Content" / "UI" / "WBP_Main.uasset", "x")
+        code, out = self.forge("bp", "add", "/Game/UI/AreaEditor", "/Game/UI/WBP_Main")
+        self.assertEqual(code, 0, out)
+        tracked = (self.project / "__dwookit" / "bp-track.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("/Game/UI/AreaEditor/", tracked)
+        self.assertIn("/Game/UI/WBP_Main", tracked)
+        code, out = self.forge("bp", "add", "C:/Program Files/Git/Game/UI/AreaEditor")
+        self.assertNotEqual(code, 0)
+        self.assertIn("/Game/UI/AreaEditor rewritten by Git Bash", out)
+        self.assertIn("MSYS_NO_PATHCONV=1", out)
+        code, out = self.forge("bp", "add", "/Game/UI/Missing")
+        self.assertNotEqual(code, 0)
+        self.assertIn("No asset or folder at /Game/UI/Missing", out)
+
+    def test_canvas_import_tells_its_errors_from_unreals(self):
+        # CV-12: the report said 0 errors, 1 warning; the line said "exit code 1 (errors)" (a Widget Blueprint failed to compile)
+        log = ("[2026.12.09-10.00.00:000][  0]LogInit: Display: Engine is initialized.\n"
+               "[2026.12.09-10.00.01:000][  0]LogBlueprint: Error: [Compiler] WBP_Area: Variable node X has no type\n"
+               "[2026.12.09-10.00.01:000][  0]LogBlueprint: Error: [Compiler] WBP_Area: Variable node X has no type\n"
+               "LogTemp: Display: Error: 0 (not an error line)\n")
+        write(self.tmp / "engine.log", log)
+        body = ("$log = [IO.File]::ReadAllText('" + str(self.tmp / "engine.log") + "')\n"
+                "$a = Get-CanvasImportOutcome 1 @('DwoCanvas import - 0 error(s), 1 warning(s)', 'Widgets: 1 created') $log\n"
+                "Write-Output \"A outside=$($a.Outside) text=$($a.Text)\"; $a.UnrealErrors | ForEach-Object { Write-Output \"A line=$_\" }\n"
+                "$b = Get-CanvasImportOutcome 1 @('DwoCanvas import - 2 error(s), 0 warning(s)') $log\n"
+                "Write-Output \"B outside=$($b.Outside) text=$($b.Text)\"\n"
+                "$c = Get-CanvasImportOutcome 0 @('DwoCanvas import - 0 error(s), 0 warning(s)') ''\n"
+                "Write-Output \"C text=$($c.Text)\"\n"
+                "$d = Get-CanvasImportOutcome 1 $null ''\n"
+                "Write-Output \"D text=$($d.Text)\"")
+        code, out = self.ps_functions(["Get-CanvasImportOutcome"], body)
+        self.assertEqual(code, 0, out)
+        self.assertIn("A outside=True text=the DwoCanvas report has 0 errors and 1 warning(s); the errors are Unreal's, outside the report", out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith("A line=")],
+                         ["A line=LogBlueprint: Error: [Compiler] WBP_Area: Variable node X has no type"])
+        self.assertIn("B outside=False text=2 error(s) in the DwoCanvas report", out)
+        self.assertIn("C text=no errors", out)
+        self.assertIn("D text=errors; no DwoCanvas report to say which", out)
 
     def test_ci_hash_formula_matches_ci_ps1(self):
         # dwookit.ps1 and ci.ps1 each compute the Local CI source hash; they must agree or every CI shows an update.

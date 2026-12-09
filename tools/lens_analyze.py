@@ -363,7 +363,8 @@ def build(raw: Path, project_file: Path):
                 elif role == "cast" and node.get("member"):
                     g.relate(bkey, class_key(node["member"]), "CastsTo", where)
                 elif role == "event" and node.get("member") in TICK_EVENTS and exec_out.get(node["id"], 0) > 0:
-                    tick_users.append({"blueprint": short_name(bp["asset"]), "graph": graph["name"], "node": node["id"]})
+                    tick_users.append({"blueprint": short_name(bp["asset"]), "graph": graph["name"], "node": node["id"],
+                                       "package": bp["package"]})
 
     # assets ----------------------------------------------------------------
     asset_hard: dict[str, set[str]] = defaultdict(set)
@@ -416,17 +417,29 @@ def build(raw: Path, project_file: Path):
 # --------------------------------------------------------------------------- checks
 
 def run_checks(g: Graph, ctx: dict) -> dict:
+    """Graph checks. With ctx['scope'] (lens_quality.content_scope) findings about content and C++ outside the
+    project's own (third-party plugins, dwookit's tools) are left out and counted in scope['leftOut']."""
     findings = []
+    scope = ctx.get("scope")
+    own = lambda path: lens_quality.in_scope(scope, path)  # noqa: E731
 
-    def add(severity: str, rule: str, message: str, items=None):
+    def add(severity: str, rule: str, message: str, items=None, item_message: str = ""):
         findings.append({"severity": severity, "rule": rule, "message": message, "items": items or []})
+        if item_message:
+            findings[-1]["itemMessage"] = item_message
 
     module_graph = {m: set(d) for m, d in ctx["module_deps"].items()}
     for cycle in tarjan(module_graph):
+        if scope and all(m in scope.get("otherModules", []) for m in cycle):
+            lens_quality.left_out(scope, "module-cycle", 1)
+            continue
         add("fail", "module-cycle", f"모듈 순환 의존: {' ↔ '.join(cycle)}", cycle)
 
     hard = {k: set(v) for k, v in ctx["asset_hard"].items()}
     for cycle in tarjan(hard):
+        if not any(own(p) for p in cycle):
+            lens_quality.left_out(scope, "asset-hard-cycle", 1)
+            continue
         add("warn", "asset-hard-cycle", f"에셋 하드 참조 순환 ({len(cycle)}개)", cycle)
 
     failures = ctx["meta"].get("blueprintLoadFailures", 0)
@@ -434,14 +447,18 @@ def run_checks(g: Graph, ctx: dict) -> dict:
         add("warn", "bp-load-failure", f"로드하지 못한 Blueprint {failures}개")
 
     for t in ctx["tick_users"]:
-        add("warn", "tick-usage", f"{t['blueprint']}: Tick 이벤트에 로직이 연결되어 있음 ({t['graph']})", [t])
+        if not own(t.get("package", "")):
+            lens_quality.left_out(scope, "tick-usage", 1)
+            continue
+        add("warn", "tick-usage", f"{t['blueprint']}: Tick 이벤트에 로직이 연결되어 있음 ({t['graph']})",
+            [{k: v for k, v in t.items() if k != "package"}])
 
     # Transitive hard-reference load chain per asset.
     loads = reach_counts(hard, ctx["asset_class"].keys())
-    chains = sorted(loads.items(), key=lambda x: (-x[1], x[0]))[:10]
+    chains = sorted(((p, n) for p, n in loads.items() if own(p)), key=lambda x: (-x[1], x[0]))[:10]
     heavy = [{"asset": p, "loads": n} for p, n in chains if n > 0]
     if heavy:
-        add("info", "hard-ref-chain", "하드 참조로 함께 로드되는 에셋 수 상위", heavy)
+        add("info", "hard-ref-chain", "하드 참조로 함께 로드되는 에셋 수 상위", heavy, "하드 참조로 함께 로드되는 에셋이 많음")
 
     rels = g.edges()
     unknown = [r for r in rels if r["status"] == "unknown"]
@@ -450,10 +467,12 @@ def run_checks(g: Graph, ctx: dict) -> dict:
     if ratio > 0.10:
         add("warn", "unknown-ratio", f"미확정 관계 비율 {ratio:.0%} (기준 10%)")
 
-    replicated = [(s["name"], p["name"]) for s in g.symbols.values() if not s["external"]
+    replicated = [(s["name"], p["name"], s["key"]) for s in g.symbols.values() if not s["external"]
                   for p in s.get("properties", []) if p.get("replicated")]
+    lens_quality.left_out(scope, "replication", sum(1 for *_, key in replicated if not own(key)))
+    replicated = [(a, b) for a, b, key in replicated if own(key)]
     if replicated:
-        add("info", "replication", f"복제 프로퍼티 {len(replicated)}개", [f"{a}.{b}" for a, b in replicated])
+        add("info", "replication", f"복제 프로퍼티 {len(replicated)}개", [f"{a}.{b}" for a, b in replicated], "복제 프로퍼티")
 
     counts = defaultdict(int)
     for r in rels:
@@ -722,6 +741,8 @@ def render_report(out: Path, run_id: str, g: Graph, ctx: dict, result: dict, dia
         rows.append(f"<tr><td><span class='badge {f['severity']}'>{f['severity']}</span></td>"
                     f"<td><code>{esc(f['rule'])}</code></td><td>{esc(f['message'])}{items}</td></tr>")
     findings_html = "".join(rows) or "<tr><td colspan='3'>검출된 문제 없음</td></tr>"
+    scope_line = lens_quality.scope_summary(result.get("scope"))
+    scope_html = f"<p class='meta'>{esc(scope_line)}</p>" if scope_line else ""
 
     def mermaid_block(title: str, source: str | None, note: str = "") -> str:
         if not source:
@@ -749,7 +770,7 @@ def render_report(out: Path, run_id: str, g: Graph, ctx: dict, result: dict, dia
 <div class="kpi"><b>{status.get('verified', 0)}</b><span>verified 관계</span></div>
 <div class="kpi"><b>{status.get('unknown', 0)}</b><span>unknown 관계</span></div>
 </div></section>
-<section><h2>품질 게이트</h2><div class="scroll"><table><thead><tr><th>결과</th><th>규칙</th><th>내용</th></tr></thead><tbody>{findings_html}</tbody></table></div></section>
+<section><h2>품질 게이트</h2>{scope_html}<div class="scroll"><table><thead><tr><th>결과</th><th>규칙</th><th>내용</th></tr></thead><tbody>{findings_html}</tbody></table></div></section>
 {quality_html}
 {features_html}
 <section><h2>클래스 구조</h2>{mermaid_block('클래스 UML', diagrams['classes'])}</section>
@@ -782,12 +803,14 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
 
     g, ctx = build(args.raw, args.project)
-    result = run_checks(g, ctx)
     cfg = lens_quality.load_config(args.config or [Path(__file__).resolve().parent.parent / "config" / "default.json"])
+    # which content is the project's own (findings leave the rest out), and /Game paths written in C++ and Config
+    ctx["scope"] = lens_quality.content_scope(args.project.parent, cfg, ctx["roots"])
+    ctx["source_refs"] = lens_flow.scan_source(args.project.parent, ctx["roots"])
+    result = run_checks(g, ctx)
     quality_findings, quality = lens_quality.run(ctx, cfg)
     result["findings"] += quality_findings
     result["verdict"] = verdict_of(result["findings"])
-    (args.out / "quality.json").write_text(json.dumps(quality, ensure_ascii=False, indent=1), encoding="utf-8")
     (args.out / "statemonitor.json").write_text(json.dumps(quality["stateMonitor"], ensure_ascii=False, indent=1), encoding="utf-8")
 
     classes_mmd, classes_puml = class_diagram(g)
@@ -807,11 +830,15 @@ def main() -> int:
     # how the project runs: map -> GameMode -> player objects -> what they spawn, own and use
     flow_html = ""
     try:
-        flow = lens_flow.build(args.raw, args.out, args.project.parent)
+        flow = lens_flow.build(args.raw, args.out, args.project.parent, source=ctx["source_refs"], scope=ctx["scope"])
         (args.out / "flow.json").write_text(json.dumps(flow, ensure_ascii=False, indent=1), encoding="utf-8")
         flow_html = lens_flow.render_html(flow)
     except Exception as exc:                      # the rest of the report does not depend on it
         print(f"[dwookit] game flow skipped: {exc}")
+    scope_line = lens_quality.scope_summary(ctx["scope"])
+    quality["scope"] = scope_line
+    result["scope"] = ctx["scope"]
+    (args.out / "quality.json").write_text(json.dumps(quality, ensure_ascii=False, indent=1), encoding="utf-8")
     (args.out / "findings.json").write_text(json.dumps({"runId": args.run_id, **result}, ensure_ascii=False, indent=1), encoding="utf-8")
     (args.out / "class_uml.mmd").write_text(classes_mmd, encoding="utf-8")
     (args.out / "class_uml.puml").write_text(classes_puml, encoding="utf-8")
@@ -833,6 +860,11 @@ def main() -> int:
         shutil.copy2(args.out / "report-classic.html", args.out / "report.html")
     print(f"[dwookit] symbols={len(g.symbols)} relations={len(g.relations)} verdict={result['verdict']} "
           f"findings={len(result['findings'])}")
+    left = {k: v for k, v in sorted(ctx["scope"]["leftOut"].items()) if not k.startswith("flow-")}
+    if ctx["scope"]["leftOut"]:
+        print(f"[dwookit] own content only (config scope): left out {sum(left.values())} finding item(s) "
+              f"({', '.join(f'{k} {v}' for k, v in left.items()) or '-'}) and {ctx['scope']['leftOut'].get('flow-roots', 0)} "
+              f"game-flow starting point(s) from {', '.join(ctx['scope']['other'])}")
     return 0
 
 

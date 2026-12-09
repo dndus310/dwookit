@@ -13,8 +13,14 @@ object's features or its file analysis.
 
 Sources (all from one analyze run): raw/blueprints.json (class defaults, components, the class picked on spawn /
 create nodes), out/graph.json (inheritance, calls, casts, references, asset references), out/features.json
-(behaviors), Config/DefaultEngine.ini (default map, GameMode, GameInstance) and the project's C++ constructors
-(DefaultPawnClass = ..., CreateDefaultSubobject<...>, SpawnActor<...>, ConstructorHelpers::FClassFinder).
+(behaviors), Config/DefaultEngine.ini (default map, transition map, GameMode, per-map GameModes by name prefix,
+GameInstance) and the project's C++ constructors (DefaultPawnClass = ..., CreateDefaultSubobject<...>,
+SpawnActor<...>, ConstructorHelpers::FClassFinder).
+
+Links inferred from source (scan_source) carry "inferred": "source", "(소스 추정)" in the label and file:line as
+evidence: /Game paths written as string literals in the project's C++ and Config/*.ini, the settings members
+that hold them, and OpenLevel / ServerTravel / ClientTravel calls whose argument is such a literal or member.
+They are weaker than asset references: a path can be dead code or overridden at run time.
 
     python lens_flow.py --raw <run>/raw --out <run>/out --project <dir>       -> <run>/out/flow.json (lens.flow/1)
 
@@ -28,6 +34,9 @@ import re
 import sys
 from collections import defaultdict, deque
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lens_quality  # noqa: E402  (content scope)
 
 SCHEMA = "lens.flow/1"
 
@@ -76,9 +85,161 @@ def short(key: str) -> str:
     return name[:-2] if name.endswith("_C") else name
 
 
+# --------------------------------------------------------------------------- source scan (inferred, conservative)
+#
+# What it reads, and nothing more (no C++ parsing):
+#   - string literals that hold a content path ("/Game/UI/WBP_X.WBP_X_C") in the project's Source/ (not Plugins/,
+#     not ThirdParty/), comments removed first; each is attributed to the class whose declaration (header) or
+#     member function definition (Name::Function at the start of a line) comes before it
+#   - settings members: `Member = TEXT("/Game/...")` / `= FSoftClassPath(TEXT("/Game/..."))` in a header or a
+#     constructor, and `Member=/Game/...` in a [/Script/Module.Class] section of Config/*.ini (the ini wins)
+#   - uses of those members elsewhere, written qualified (`Settings.Member`, `Get()->Member`, `Class::Member`)
+#   - OpenLevel / OpenLevelBySoftObjectPtr / ServerTravel / ClientTravel whose arguments hold a literal or a member,
+#     directly or through one local variable assigned earlier in the same function (`Url = ...Member...`)
+# Limits: paths built at run time (format strings, concatenation, command line), members passed through more than
+# one variable, macros, and calls split across files are not followed. Unresolved calls add nothing.
+SOURCE_EXT = (".h", ".hpp", ".cpp", ".inl")
+SKIP_DIRS = {"ThirdParty", "Intermediate", "Binaries"}
+TRAVEL_CALLS = ("OpenLevel", "OpenLevelBySoftObjectPtr", "ServerTravel", "ClientTravel")
+TOKEN_RE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
+OWNER_RE = re.compile(r"^(?:[ \t]*(?:class|struct)[ \t]+(?:[A-Z0-9_]+_API[ \t]+)?([AU][A-Z]\w*)\b[^;{]*\{"
+                      r"|(?![ \t])[^\n;{}]*?\b([AU][A-Z]\w*)::(~?\w+)[ \t]*\()", re.M)
+STRING_RE = re.compile(r'"((?:\\.|[^"\\\n])*)"')
+INI_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+
+
+def strip_comments(text: str) -> str:
+    """Comments blanked out (line breaks kept, so offsets and line numbers stay); string literals kept."""
+    return TOKEN_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)) if m.group(0)[0] == "/" else m.group(0), text)
+
+
+def bare_name(name: str) -> str:
+    return re.sub(r"^[AU](?=[A-Z])", "", name)
+
+
+def _package(path: str) -> str:
+    head, _, last = path.rpartition("/")
+    return f"{head}/{last.split('.')[0]}" if head else path
+
+
+def _args(text: str, start: int) -> str:
+    """The text inside the parentheses that open at start (string literals may hold parentheses)."""
+    depth, i = 0, start
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            m = STRING_RE.match(text, i)
+            i = m.end() if m else i + 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:i]
+        i += 1
+    return text[start + 1:]
+
+
+def scan_source(project: Path | None, roots: list[str] | None = None) -> dict:
+    """Content paths in the project's own C++ and Config/*.ini (deterministic; see the comment above)."""
+    doc = {"literals": [], "members": {}, "uses": [], "travels": []}
+    if not project:
+        return doc
+    mounts = "|".join(re.escape(r.strip("/")) for r in (roots or ["/Game"]))
+    path_re = re.compile(r"(/(?:%s)/[A-Za-z0-9_/\-]+(?:\.[A-Za-z0-9_]+)?)" % mounts)
+    files = []
+    src = project / "Source"
+    for f in sorted(src.rglob("*")) if src.is_dir() else []:
+        if f.suffix.lower() in SOURCE_EXT and not SKIP_DIRS.intersection(f.relative_to(src).parts):
+            try:
+                files.append((f.relative_to(project).as_posix(), strip_comments(f.read_text(encoding="utf-8-sig", errors="replace"))))
+            except OSError:
+                continue
+    members: dict[str, dict] = {}
+
+    def owner_at(owners: list, pos: int) -> tuple[str, str, int]:
+        """(class, function, start offset) of the declaration or definition before pos."""
+        best = ("", "", 0)
+        for m in owners:
+            if m.start() > pos:
+                break
+            best = (m.group(1) or m.group(2), m.group(3) or "", m.start())
+        return best
+
+    parsed = []
+    for rel, text in files:
+        owners = list(OWNER_RE.finditer(text))
+        parsed.append((rel, text, owners))
+        for s in STRING_RE.finditer(text):
+            for p in path_re.finditer(s.group(1)):
+                owner, func, _ = owner_at(owners, s.start())
+                line = text.count("\n", 0, s.start()) + 1
+                lit = {"path": p.group(1), "package": _package(p.group(1)), "file": rel, "line": line,
+                       "owner": bare_name(owner)}
+                # Member = TEXT("...") / Member = FSoftClassPath(TEXT("...")) in a header or a constructor
+                stmt = text[max(text.rfind(";", 0, s.start()), text.rfind("{", 0, s.start()), text.rfind("}", 0, s.start())) + 1:s.start()]
+                m = re.search(r"\b([A-Za-z_]\w*)\s*=(?!=)\s*(?:[\w:]+(?:<[^<>;]*>)?\s*\(\s*)?(?:TEXT\s*\(\s*)?$", stmt)
+                header = rel.endswith((".h", ".hpp"))
+                if m and owner and (header and not func or func == owner):
+                    lit["member"] = m.group(1)
+                    members.setdefault(m.group(1), {"owner": bare_name(owner), "path": p.group(1), "evidence": []})
+                    members[m.group(1)]["evidence"].append(f"{rel}:{line}")
+                doc["literals"].append(lit)
+    # Config/*.ini: [/Script/Module.Class] Member=/Game/... (what runs; overrides the C++ default)
+    config = project / "Config"
+    for ini in sorted(config.rglob("*.ini")) if config.is_dir() else []:
+        section = ""
+        for n, raw in enumerate(ini.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
+            sm = INI_SECTION_RE.match(raw)
+            if sm:
+                section = sm.group(1).strip()
+                continue
+            km = re.match(r"^\s*([A-Za-z_]\w*)\s*=\s*\"?([^\";]*)", raw)
+            pm = path_re.search(km.group(2)) if km and section.startswith("/Script/") else None
+            if not pm:
+                continue
+            owner = section.rsplit(".", 1)[-1]
+            entry = members.setdefault(km.group(1), {"owner": owner, "path": pm.group(1), "evidence": []})
+            if entry["owner"] == owner:
+                entry["path"] = pm.group(1)
+                entry["evidence"].append(f"{ini.relative_to(project).as_posix()}:{n}")
+    doc["members"] = dict(sorted(members.items()))
+    if not members and not files:
+        return doc
+    member_re = re.compile(r"(?:\.|->|::)\s*(%s)\b" % "|".join(map(re.escape, sorted(members, key=len, reverse=True)))) if members else None
+    for rel, text, owners in parsed:
+        if member_re:
+            for m in member_re.finditer(text):
+                owner, func, _ = owner_at(owners, m.start())
+                if owner and bare_name(owner) != members[m.group(1)]["owner"]:
+                    doc["uses"].append({"owner": bare_name(owner), "member": m.group(1), "file": rel,
+                                        "line": text.count("\n", 0, m.start()) + 1})
+        for m in re.finditer(r"\b(%s)\s*\(" % "|".join(TRAVEL_CALLS), text):
+            owner, func, start = owner_at(owners, m.start())
+            if not owner:
+                continue
+            args = _args(text, m.end() - 1)
+            exprs = [args]
+            for ident in sorted(set(re.findall(r"\b[A-Za-z_]\w*\b", re.sub(STRING_RE, "", args)))):
+                assigned = list(re.finditer(rf"\b{ident}\s*=(?!=)\s*([^;]+);", text[start:m.start()]))
+                if assigned:
+                    exprs.append(assigned[-1].group(1))      # one local variable: the last assignment before the call
+            targets = []
+            for e in exprs:
+                targets += [(p.group(1), None) for s in STRING_RE.finditer(e) for p in path_re.finditer(s.group(1))]
+                if member_re:
+                    targets += [(members[x.group(1)]["path"], x.group(1)) for x in member_re.finditer(e)]
+            for path, via in dict.fromkeys(targets):
+                doc["travels"].append({"owner": bare_name(owner), "call": m.group(1), "path": path, "member": via,
+                                       "file": rel, "line": text.count("\n", 0, m.start()) + 1})
+    return doc
+
+
 class Model:
-    def __init__(self, raw: Path, out: Path, project: Path | None):
+    def __init__(self, raw: Path, out: Path, project: Path | None, source: dict | None = None):
         self.project = project
+        self.source = source if source is not None else scan_source(project)
         graph = load(out / "graph.json") or {}
         self.symbols = {s["key"]: s for s in graph.get("symbols", [])}
         self.relations = graph.get("relations", [])
@@ -164,7 +325,8 @@ class Model:
         return out
 
     # -- edges
-    def add(self, src: str | None, dst: str | None, kind: str, label: str = "", evidence: str = ""):
+    def add(self, src: str | None, dst: str | None, kind: str, label: str = "", evidence: str = "", inferred: bool = False):
+        """inferred: the link comes from the source scan only; it stays marked while nothing stronger confirms it."""
         if not src or not dst or src == dst:
             return
         if not (self.project_class(dst) or dst.startswith("map:") or dst.startswith("data:")):
@@ -172,7 +334,11 @@ class Model:
         e = self.edges.get((src, dst))
         if e is None or EDGE_RANK[kind] < EDGE_RANK[e["kind"]]:
             labels = (e or {}).get("labels", [])
-            self.edges[(src, dst)] = e = {"from": src, "to": dst, "kind": kind, "labels": labels, "evidence": []}
+            was = e["inferred"] if e else True
+            self.edges[(src, dst)] = e = {"from": src, "to": dst, "kind": kind, "labels": labels, "evidence": [],
+                                          "inferred": was and inferred}
+        if not inferred:
+            e["inferred"] = False
         if label and label not in e["labels"]:
             e["labels"].append(label)
         if evidence and evidence not in e["evidence"] and len(e["evidence"]) < 5:
@@ -330,7 +496,61 @@ class Model:
                 self.add(src, dst, "casts", "", (r.get("evidence") or [""])[0])
             elif t in ("RefHard", "RefSoft"):
                 self.add(src, dst, "refers", "", (r.get("evidence") or [""])[0])
+        self.source_edges()
         self.inherit_edges()
+
+    # -- inferred from source (scan_source)
+    def path_node(self, path: str) -> str | None:
+        """A content path from source -> its map, data asset or Blueprint class node."""
+        pkg = _package(path)
+        if str(self.symbols.get(f"asset:{pkg}", {}).get("asset_class", "")).endswith(".World"):
+            return f"map:{pkg}"
+        return self.data_key(f"asset:{pkg}") or self.resolve(path)
+
+    def class_named(self, name: str) -> str | None:
+        key = self.by_name.get(name) or self.by_name.get(bare_name(name))
+        return key if self.project_class(key) else None
+
+    def source_edges(self):
+        src = self.source or {}
+        members = src.get("members", {})
+        for t in src.get("travels", []):       # first, so the travel is the label shown when a class also names the map
+            self.add(self.class_named(t["owner"]), self.path_node(t["path"]), "uses", f"{t['call']}로 이동 (소스 추정)",
+                     f"{t['file']}:{t['line']}", inferred=True)
+        for lit in src.get("literals", []):
+            if not lit.get("member"):
+                self.add(self.class_named(lit["owner"]), self.path_node(lit["path"]), "uses", "경로 문자열 (소스 추정)",
+                         f"{lit['file']}:{lit['line']}", inferred=True)
+        for name, m in members.items():        # the member's value: Config/*.ini (what runs) over the C++ default
+            for ev in m["evidence"][-2:]:
+                self.add(self.class_named(m["owner"]), self.path_node(m["path"]), "uses", f"{name} (소스 추정)", ev, inferred=True)
+        for u in src.get("uses", []):
+            m = members.get(u["member"])
+            if m:
+                self.add(self.class_named(u["owner"]), self.path_node(m["path"]), "uses", f"{u['member']} (소스 추정)",
+                         f"{u['file']}:{u['line']}", inferred=True)
+
+    def travel_edges(self, maps: list[dict]):
+        """Map -> map: a travel call in the map's GameMode or in a class its GameMode puts in play (controller,
+        game state ...) moves the game to the target map. Inferred like the call it comes from."""
+        travels = defaultdict(list)
+        for t in (self.source or {}).get("travels", []):
+            key, dst = self.class_named(t["owner"]), self.path_node(t["path"])
+            if key and dst and dst.startswith("map:"):
+                travels[key].append((dst, t))
+        if not travels:
+            return
+        for mp in maps:
+            gm = mp.get("gamemode")
+            if not gm:
+                continue
+            players = [gm] + [e["to"] for e in self.edges.values() if e["from"] == gm and e["kind"] == "slot"]
+            for p in list(players):
+                players += [c for c in self.chain(p) if self.project_class(c)]
+            for p in dict.fromkeys(players):
+                for dst, t in travels.get(p, []):
+                    if dst != mp["key"]:
+                        self.add(mp["key"], dst, "uses", f"{t['call']}로 이동 ({short(p)}, 소스 추정)", f"{t['file']}:{t['line']}", inferred=True)
 
     def inherit_edges(self):
         """A Blueprint does what its project parents (C++ or Blueprint) do: their spawns, components, calls and
@@ -349,7 +569,8 @@ class Model:
                 continue                 # class defaults are already merged down the inheritance chain
             for child in children.get(src, []):
                 if (child, dst) not in self.edges and dst not in self.chain(child) and dst != child:
-                    self.add(child, dst, e["kind"], f"{e['labels'][0] if e['labels'] else ''} (부모 {short(src)})".strip(), short(src))
+                    self.add(child, dst, e["kind"], f"{e['labels'][0] if e['labels'] else ''} (부모 {short(src)})".strip(), short(src),
+                             inferred=e["inferred"])
 
     def maps(self, ini: dict) -> list[dict]:
         out = []
@@ -374,9 +595,27 @@ class Model:
                     self.add(mk, target, "slot", "게임 모드 (World Settings)", path)
                 else:
                     self.add(mk, target, "places", "", path)
-            if gamemode is None and ini.get("gamemode"):
-                self.add(mk, ini["gamemode"], "slot", "게임 모드 (프로젝트 기본값)", "Config/DefaultEngine.ini")
-            out.append({"key": mk, "name": short(path), "path": path, "default": path == ini.get("map")})
+            # the engine's order (UGameInstance::CreateGameModeForURL): World Settings, then the first
+            # GameModeMapPrefixes entry the map name starts with (case-insensitive), then GlobalDefaultGameMode
+            name = path.rsplit("/", 1)[-1]
+            rule = None
+            explicit = gamemode is not None
+            if gamemode is None:
+                rule = next((r for r in ini.get("gameModePrefixes", []) if name.lower().startswith(r["prefix"].lower())), None)
+                if rule and rule.get("gamemode"):
+                    gamemode, explicit = rule["gamemode"], True
+                    self.add(mk, gamemode, "slot", f"게임 모드 (맵 이름 접두사 {rule['prefix']})", "Config/DefaultEngine.ini GameModeMapPrefixes")
+            if gamemode is None and rule is None and ini.get("gamemode"):   # a rule to an engine GameMode still wins
+                gamemode = ini["gamemode"]
+                self.add(mk, gamemode, "slot", "게임 모드 (프로젝트 기본값)", "Config/DefaultEngine.ini")
+            # travel_edges follows the GameMode of a map only when the map is known to run it: set for the map, or
+            # the project default on the default map (a test or transition map with the fallback says nothing)
+            runs = explicit or path in (ini.get("map"), ini.get("serverMap"))
+            entry = {"key": mk, "name": short(path), "path": path, "default": path == ini.get("map"),
+                     "gamemode": gamemode if runs and path != ini.get("transitionMap") else None}
+            if path == ini.get("transitionMap"):
+                entry["transition"] = True
+            out.append(entry)
         return out
 
     def behaviors(self) -> dict[str, list[str]]:
@@ -399,17 +638,43 @@ def read_ini(project: Path | None, model: Model) -> dict:
         text = ini.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return out
-    for name, key in (("GameDefaultMap", "map"), ("GlobalDefaultGameMode", "gamemode"), ("GameInstanceClass", "gameinstance")):
+    for name, key in (("GameDefaultMap", "map"), ("ServerDefaultMap", "serverMap"), ("TransitionMap", "transitionMap"),
+                      ("GlobalDefaultGameMode", "gamemode"), ("GameInstanceClass", "gameinstance")):
         m = re.search(rf"^\s*{name}\s*=\s*(\S+)", text, re.M)
         if not m:
             continue
         value = m.group(1).strip()
-        if key == "map":
-            out["map"] = value.rsplit(".", 1)[0] if "." in value.rsplit("/", 1)[-1] else value
+        if key in ("map", "serverMap", "transitionMap"):
+            out[key] = value.rsplit(".", 1)[0] if "." in value.rsplit("/", 1)[-1] else value
         else:
             target = model.resolve(value)
             if target and model.project_class(target):
                 out[key] = target
+    # per-map GameModes: +GameModeMapPrefixes=(Name="L_World",GameMode="/Script/Mod.WorldGameMode"); a GameMode that is
+    # not a path is a GameModeClassAliases name. '-' removes an entry, '!' clears the list (ini array syntax).
+    section = re.search(r"^\s*\[/Script/EngineSettings\.GameMapsSettings\]\s*$(.*?)(?=^\s*\[|\Z)", text, re.M | re.S)
+    entries: dict[str, list] = {"GameModeMapPrefixes": [], "GameModeClassAliases": []}
+    for op, array, body in re.findall(r"^\s*([+\-!.]?)(GameModeMapPrefixes|GameModeClassAliases)\s*=\s*(.*)$", section.group(1) if section else "", re.M):
+        if op == "!":
+            entries[array] = []
+            continue
+        nm = re.search(r"\bName\s*=\s*\"?([^\",)]+)", body)
+        gm = re.search(r"\bGameMode\s*=\s*\"?([^\",)]+)", body)
+        if not nm or not gm:
+            continue
+        pair = (nm.group(1).strip(), gm.group(1).strip())
+        if op == "-":
+            entries[array] = [p for p in entries[array] if p != pair]
+        elif pair not in entries[array]:
+            entries[array].append(pair)
+    aliases = {n.lower(): g for n, g in entries["GameModeClassAliases"]}
+    prefixes = []
+    for prefix, gm in entries["GameModeMapPrefixes"]:
+        value = gm if "/" in gm else aliases.get(gm.lower(), gm)
+        target = model.resolve(value)
+        prefixes.append({"prefix": prefix, "gamemode": target if target and model.project_class(target) else None, "value": value})
+    if prefixes:
+        out["gameModePrefixes"] = prefixes
     return out
 
 
@@ -420,11 +685,14 @@ def tracked_packages(project: Path | None) -> set[str]:
     return {e.get("package") for e in manifest.get("exported", [])}
 
 
-def build(raw: Path, out: Path, project: Path | None) -> dict:
-    m = Model(raw, out, project)
+def build(raw: Path, out: Path, project: Path | None, source: dict | None = None, scope: dict | None = None) -> dict:
+    """source: scan_source() result (scanned here when not given). scope: lens_quality.content_scope(); starting
+    points and unreached classes outside the project's own content are left out (counted in scope['leftOut'])."""
+    m = Model(raw, out, project, source)
     ini = read_ini(project, m)
     m.scan()
     maps = m.maps(ini)
+    m.travel_edges(maps)
     behaviors = m.behaviors()
     tracked = tracked_packages(project)
     # Live Lens: classes that existed while the game ran in the editor (PIE), over all sessions
@@ -432,11 +700,15 @@ def build(raw: Path, out: Path, project: Path | None) -> dict:
     gamemodes = sorted({k for k in m.symbols if m.project_class(k) and m.role(k) == "gamemode"},
                        key=lambda k: (k != ini.get("gamemode"), short(k)))
     # one GameMode per Blueprint/C++ pair is enough as a root: prefer the Blueprint child that is used
-    roots = [{"key": mp["key"], "name": mp["name"], "kind": "map", "default": mp["default"]} for mp in
+    roots = [{"key": mp["key"], "name": mp["name"], "kind": "map", "default": mp["default"],
+              **({"transition": True} if mp.get("transition") else {})} for mp in
              sorted(maps, key=lambda x: (not x["default"], x["name"]))]
     roots += [{"key": g, "name": short(g), "kind": "gamemode", "default": g == ini.get("gamemode")} for g in gamemodes]
     if ini.get("gameinstance"):
         roots.append({"key": ini["gameinstance"], "name": short(ini["gameinstance"]), "kind": "gameinstance", "default": True})
+    all_roots = roots                            # reachability still starts from every map
+    lens_quality.left_out(scope, "flow-roots", sum(1 for r in roots if not lens_quality.in_scope(scope, r["key"])))
+    roots = [r for r in roots if lens_quality.in_scope(scope, r["key"])]
 
     used = {k for e in m.edges.values() for k in (e["from"], e["to"])}
     nodes = {}
@@ -466,8 +738,10 @@ def build(raw: Path, out: Path, project: Path | None) -> dict:
     edges = sorted(m.edges.values(), key=lambda e: (EDGE_RANK[e["kind"]], e["from"], e["to"]))
     for e in edges:
         e["words"] = EDGE_WORDS[e["kind"]]
+        if e.pop("inferred"):
+            e["inferred"] = "source"            # from scan_source only: weaker than an asset reference
     reach = set()
-    for r in roots:
+    for r in all_roots:
         q = deque([r["key"]])
         adj = defaultdict(list)
         for e in edges:
@@ -481,6 +755,8 @@ def build(raw: Path, out: Path, project: Path | None) -> dict:
     for k in list(reach):                      # a C++ base is in play through its Blueprint child
         reach.update(c for c in m.chain(k) if m.project_class(c))
     unreached = sorted(k for k in m.symbols if m.project_class(k) and k not in reach)
+    lens_quality.left_out(scope, "flow-unreached", sum(1 for k in unreached if not lens_quality.in_scope(scope, k)))
+    unreached = [k for k in unreached if lens_quality.in_scope(scope, k)]
     return {"schema": SCHEMA, "defaults": ini, "roots": roots, "nodes": nodes, "edges": edges,
             "unreached": [{"key": k, "name": short(k), "role": m.role(k), "roleWords": ROLE_WORDS.get(m.role(k), ""),
                            "source": "bp" if m.symbols[k]["kind"] == "blueprint" else "cpp"} for k in unreached]}
@@ -497,7 +773,7 @@ def reachable(doc: dict, root: str, depth: int = 4, kinds: tuple[str, ...] = ("s
     edges = []
     while q:
         k = q.popleft()
-        if seen[k] >= depth:
+        if seen[k] >= depth or (k != root and k.startswith("map:")):   # another map (travel) has its own diagram
             continue
         for e in adj.get(k, []):
             edges.append(e)

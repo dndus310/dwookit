@@ -571,6 +571,73 @@ class QualityTests(TempDir):
         self.assertIn("/Game/Maps/Start", data["iniRoots"])
         self.assertEqual({f["rule"] for f in findings}, {"unused-asset", "redirector"})
 
+    def test_unused_roots_from_cook_folders_and_source_paths(self):
+        """LN-4: assets cooked by DirectoriesToAlwaysCook or loaded by a /Game path in C++ are not delete candidates."""
+        import lens_flow
+        write(self.tmp / "Config/DefaultGame.ini", "[/Script/UnrealEd.ProjectPackagingSettings]\n"
+                                                   '+MapsToCook=(FilePath="/Game/Maps/L_Start")\n'
+                                                   '+DirectoriesToAlwaysCook=(Path="/Game/UI/AreaEditor")\n')
+        write(self.tmp / "Source/Game/Settings.h",
+              'FSoftClassPath HudWidget = FSoftClassPath(TEXT("/Game/UI/WBP_Hud.WBP_Hud_C"));\n// "/Game/UI/WBP_Old"\n')
+        ctx = self.ctx(asset_class={
+            "/Game/Maps/L_Start": "/Script/Engine.World",
+            "/Game/UI/AreaEditor/WBP_AreaEditor": "/Script/UMGEditor.WidgetBlueprint",
+            "/Game/UI/AreaEditor/T_Icon": "/Script/Engine.Texture2D",
+            "/Game/UI/WBP_Hud": "/Script/UMGEditor.WidgetBlueprint",
+            "/Game/UI/T_HudIcon": "/Script/Engine.Texture2D",
+            "/Game/UI/WBP_Old": "/Script/UMGEditor.WidgetBlueprint",
+        }, asset_hard={"/Game/UI/WBP_Hud": {"/Game/UI/T_HudIcon"}}, source_refs=lens_flow.scan_source(self.tmp))
+        findings, data = quality.check_unused(ctx, {"unused": {}})
+        self.assertEqual(data["unused"], ["/Game/UI/WBP_Old"])                     # a path in a comment is no root
+        self.assertEqual(data["cookDirs"], ["/Game/UI/AreaEditor"])
+        self.assertEqual(data["sourceRoots"], ["/Game/UI/WBP_Hud"])
+        self.assertEqual(findings[0]["itemMessage"], "도달할 수 없는 에셋 (삭제 후보)")
+
+    def test_scope_leaves_out_third_party_and_dwookit_content(self):
+        """LN-5: plugins excluded by .gitignore, dwookit's __ plugins and outside mounts are not the project's own."""
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        write(self.tmp / ".gitignore", "Plugins/Vendor/\n")
+        write(self.tmp / "Plugins/Vendor/Vendor.uplugin", json.dumps({"Modules": [{"Name": "VendorRuntime"}]}))
+        write(self.tmp / "Plugins/MyTools/MyTools.uplugin", json.dumps({"Modules": [{"Name": "MyToolsRuntime"}]}))
+        write(self.tmp / "Plugins/__DwoCanvas/DwoCanvas.uplugin", json.dumps({"Modules": [{"Name": "DwoCanvasRuntime"}]}))
+        cfg = json.loads((ROOT / "config" / "default.json").read_text(encoding="utf-8"))
+        self.assertTrue(cfg["scope"]["ownContentOnly"])                            # the default: own content only
+        roots = ["/Game", "/Vendor", "/MyTools", "/DwoCanvas", "/EnginePlugin"]
+        scope = quality.content_scope(self.tmp, cfg, roots)
+        self.assertEqual(scope["own"], ["/Game", "/MyTools"])
+        self.assertEqual(sorted(scope["other"]), ["/DwoCanvas", "/EnginePlugin", "/Vendor"])
+        self.assertIn(".gitignore", scope["other"]["/Vendor"])
+        self.assertEqual(scope["otherModules"], ["DwoCanvasRuntime", "VendorRuntime"])
+        self.assertTrue(quality.in_scope(scope, "uclass:/Script/MyToolsRuntime.Thing"))
+        self.assertFalse(quality.in_scope(scope, "uclass:/Script/VendorRuntime.Thing"))
+        self.assertFalse(quality.in_scope(scope, "map:/Vendor/Tests/Maps/Cube"))
+
+        assets = {"/Game/Hero": "/Script/Engine.Blueprint", "/Vendor/Pawn": "/Script/Engine.Blueprint",
+                  "/Vendor/Sub/Old": "/Script/CoreUObject.ObjectRedirector", "/MyTools/Tool": "/Script/Engine.Blueprint"}
+        ctx = self.ctx(asset_class=assets, roots=roots, scope=scope)
+        cfg["naming"]["prefixes"] = {"Blueprint": ["BP_"]}
+        findings, data = quality.check_naming(ctx, cfg)
+        self.assertEqual([v["asset"] for v in data["violations"]], ["/Game/Hero", "/MyTools/Tool"])
+        _, data = quality.check_unused(ctx, cfg)
+        self.assertEqual((data["unused"], data["redirectors"]), (["/Game/Hero", "/MyTools/Tool"], []))
+        g = analyze.Graph()
+        result = analyze.run_checks(g, {"module_deps": {}, "asset_hard": {}, "meta": {}, "asset_class": assets, "scope": scope,
+                                        "tick_users": [{"blueprint": "Pawn", "graph": "EventGraph", "node": "1", "package": "/Vendor/Pawn"},
+                                                       {"blueprint": "Hero", "graph": "EventGraph", "node": "2", "package": "/Game/Hero"}]})
+        ticks = [f for f in result["findings"] if f["rule"] == "tick-usage"]
+        self.assertEqual([f["items"] for f in ticks], [[{"blueprint": "Hero", "graph": "EventGraph", "node": "2"}]])
+        self.assertEqual(scope["leftOut"], {"naming": 1, "unused-asset": 1, "redirector": 1, "tick-usage": 1})
+        summary = quality.scope_summary(scope)
+        self.assertIn("검출 항목 4개", summary)
+        self.assertIn("/Vendor (Plugins/Vendor: .gitignore에서 제외한 플러그인)", summary)
+        # ownMounts moves a plugin back; ownContentOnly false checks everything
+        back = quality.content_scope(self.tmp, {"scope": {"ownMounts": ["/Vendor"]}}, roots)
+        self.assertTrue(quality.in_scope(back, "uclass:/Script/VendorRuntime.Thing"))
+        everything = quality.content_scope(self.tmp, {"scope": {"ownContentOnly": False}}, roots)
+        self.assertTrue(quality.in_scope(everything, "/DwoCanvas/M_Shape"))
+
     def test_complexity_handles_cycles_and_thresholds(self):
         nodes = [{"id": str(i), "class": "K2Node_CallFunction"} for i in range(6)]
         nodes.append({"id": "b", "class": "K2Node_IfThenElse"})
@@ -1623,6 +1690,7 @@ class BlueprintContextTests(TempDir):
         text = lens_agent.agent_md(self.tmp, self.tmp)
         self.assertIn("__dwookit.bat ctx refs <Symbol>", text)
         self.assertIn("fingerprint", text)
+        self.assertIn("MSYS_NO_PATHCONV=1", text)                       # Git Bash rewrites /Game/... arguments
         self.assertNotIn("let DwoConvert do it", text)                   # only when DwoConvert is installed
         (self.tmp / "Plugins" / "__DwoConvert").mkdir(parents=True)
         (self.tmp / "Plugins" / "__DwoConvert" / "DwoConvert.uplugin").write_text("{}", encoding="utf-8")
@@ -2044,6 +2112,79 @@ class GameFlowTests(TempDir):
         self.assertIn("<h2>게임 흐름</h2>", html_text)
         self.assertIn("flowchart LR", html_text)
 
+    def test_map_prefix_game_modes_and_travel_from_source(self):
+        """LN-2: GameModeMapPrefixes (and aliases) pick a map's GameMode; LN-3: /Game paths, settings members and
+        travel calls in C++ / Config become links marked as inferred from source, with file:line evidence."""
+        import lens_flow
+        raw, out, project, bp = self.make_run()
+        graph = json.loads((out / "graph.json").read_text(encoding="utf-8"))
+        uc = lambda n: f"uclass:/Script/Game.{n}"  # noqa: E731
+        graph["symbols"] += [
+            {"key": "asset:/Game/Maps/L_World", "kind": "asset", "name": "L_World", "external": False, "asset_class": "/Script/Engine.World"},
+            {"key": "asset:/Game/Maps/L_Edit", "kind": "asset", "name": "L_Edit", "external": False, "asset_class": "/Script/Engine.World"},
+            {"key": "asset:/Game/Maps/DM_Arena", "kind": "asset", "name": "DM_Arena", "external": False, "asset_class": "/Script/Engine.World"},
+            {"key": uc("WorldGameMode"), "kind": "class", "name": "WorldGameMode", "external": False, "file": "Source/Game/WorldGameMode.h"},
+            {"key": uc("HeroController"), "kind": "class", "name": "HeroController", "external": False, "file": "Source/Game/HeroController.h"},
+            {"key": uc("GameSettings"), "kind": "class", "name": "GameSettings", "external": False, "file": "Source/Game/GameSettings.h"},
+            {"key": bp("WBP_Editor"), "kind": "blueprint", "name": "WBP_Editor", "external": False, "package": "/Game/G/WBP_Editor"},
+        ]
+        graph["relations"] += [{"source": s, "target": t, "type": "Inherits"} for s, t in [
+            (uc("WorldGameMode"), "uclass:/Script/Engine.GameModeBase"), (uc("HeroController"), "uclass:/Script/Engine.PlayerController"),
+            (bp("WBP_Editor"), "uclass:/Script/UMG.UserWidget")]]
+        write(out / "graph.json", json.dumps(graph))
+        write(project / "Config/DefaultEngine.ini",
+              "[/Script/EngineSettings.GameMapsSettings]\nGameDefaultMap=/Game/Maps/L_Main.L_Main\n"
+              "TransitionMap=/Game/Maps/L_Trans.L_Trans\nGlobalDefaultGameMode=/Game/G/BP_GameMode.BP_GameMode_C\n"
+              '+GameModeMapPrefixes=(Name="L_World",GameMode="/Script/Game.WorldGameMode")\n'
+              '+GameModeMapPrefixes=(Name="DM_",GameMode="Arena")\n'
+              '+GameModeClassAliases=(Name="Arena",GameMode="/Script/Game.WorldGameMode")\n')
+        settings_h = ('#pragma once\nUCLASS(Config=Game)\nclass GAME_API UGameSettings : public UDeveloperSettings\n{\n\tGENERATED_BODY()\npublic:\n'
+                      '\t/** "/Game/G/BP_Unused" in a comment is not a path */\n'
+                      '\tUPROPERTY(Config, meta = (MetaClass = "/Script/UMG.UserWidget"))\n'
+                      '\tFSoftClassPath EditorWidget = FSoftClassPath(TEXT("/Game/G/WBP_Editor.WBP_Editor_C"));\n'
+                      '\tUPROPERTY(Config)\n\tFString WorldMap = TEXT("/Game/Maps/L_Old");\n'
+                      '\tstatic const UGameSettings& Get() { return *GetDefault<UGameSettings>(); }\n};\n')
+        write(project / "Source/Game/GameSettings.h", settings_h)
+        write(project / "Config/DefaultGame.ini", "[/Script/Game.GameSettings]\nWorldMap=/Game/Maps/L_World\n")   # wins over L_Old
+        write(project / "Source/Game/HeroGameMode.cpp",
+              'AHeroGameMode::AHeroGameMode()\n{\n\tstatic ConstructorHelpers::FClassFinder<APawn> PawnBP(TEXT("/Game/G/BP_Hero"));\n'
+              "\tDefaultPawnClass = PawnBP.Class;\n}\n\nvoid AHeroGameMode::StartMatch()\n{\n"
+              '\tconst FString Url = FString::Printf(TEXT("%s?listen"), *UGameSettings::Get().WorldMap);\n'
+              "\tGetWorld()->ServerTravel(Url);\n}\n")
+        write(project / "Source/Game/HeroController.cpp",
+              "void AHeroController::OpenEditor()\n{\n\tUClass* W = UGameSettings::Get().EditorWidget.TryLoadClass<UUserWidget>();\n"
+              '\t// UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/L_World"));  commented out: ignored\n'
+              '\tUGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Edit")));\n'
+              "\tClientTravel(Address, TRAVEL_Absolute);\n}\n")
+        write(project / "Source/Game/ThirdParty/Lib/lib.h", 'const char* P = "/Game/G/BP_Unused";\n')   # not scanned
+
+        source = lens_flow.scan_source(project)
+        self.assertEqual(source["members"]["WorldMap"]["path"], "/Game/Maps/L_World")
+        self.assertNotIn("/Game/G/BP_Unused", {lit["package"] for lit in source["literals"]})
+        doc = lens_flow.build(raw, out, project, source=source)
+        edges = {(e["from"], e["to"]): e for e in doc["edges"]}
+        line = lambda f, s: f"{f}:{[i for i, t in enumerate((project / f).read_text(encoding='utf-8').splitlines(), 1) if s in t][0]}"  # noqa: E731
+
+        world, edit, main = "map:/Game/Maps/L_World", "map:/Game/Maps/L_Edit", "map:/Game/Maps/L_Main"
+        self.assertEqual(edges[(world, uc("WorldGameMode"))]["labels"], ["게임 모드 (맵 이름 접두사 L_World)"])
+        self.assertEqual(edges[("map:/Game/Maps/DM_Arena", uc("WorldGameMode"))]["kind"], "slot")         # through the alias
+        self.assertEqual(edges[(edit, bp("BP_GameMode"))]["labels"], ["게임 모드 (프로젝트 기본값)"])
+        self.assertNotIn((world, bp("BP_GameMode")), edges)
+        self.assertNotIn("inferred", edges[(main, bp("BP_GameMode"))])                                   # World Settings: not inferred
+        # the lobby GameMode's ServerTravel goes through a local variable to the settings member (ini value)
+        travel = edges[(main, world)]
+        self.assertEqual(travel["inferred"], "source")
+        self.assertIn("ServerTravel", travel["labels"][0])
+        self.assertEqual(travel["evidence"], [line("Source/Game/HeroGameMode.cpp", "ServerTravel")])
+        self.assertEqual(edges[(uc("HeroGameMode"), world)]["inferred"], "source")
+        self.assertIn(line("Config/DefaultGame.ini", "WorldMap"), edges[(uc("GameSettings"), world)]["evidence"])
+        widget = edges[(uc("GameSettings"), bp("WBP_Editor"))]
+        self.assertEqual((widget["labels"], widget["evidence"]), (["EditorWidget (소스 추정)"], [line("Source/Game/GameSettings.h", "WBP_Editor")]))
+        self.assertEqual(edges[(uc("HeroController"), bp("WBP_Editor"))]["inferred"], "source")         # uses the member
+        self.assertEqual(edges[(uc("HeroController"), edit)]["evidence"], [line("Source/Game/HeroController.cpp", "L_Edit")])
+        self.assertNotIn((main, edit), edges)          # HeroController is not what L_Main's GameMode puts in play
+        self.assertEqual(doc["defaults"]["transitionMap"], "/Game/Maps/L_Trans")
+
 
 class LiveLensTests(TempDir):
     """lens_live.py: editor-session raw data merged into the cache, change history and retention."""
@@ -2219,6 +2360,51 @@ class RunReportTests(TempDir):
         self.assertEqual(data["project"], "")
 
 
+class SarifBaselineTests(TempDir):
+    """LN-6: one SARIF result per item, fingerprinted by rule and item, so totals in a message never make old items new."""
+
+    def run_dir(self, name: str, unused: list[str]) -> Path:
+        run = self.tmp / "runs" / name
+        write(run / "run.json", json.dumps({"line": "architecture-report", "final": "warn"}))
+        write(run / "out" / "findings.json", json.dumps({"findings": [
+            {"rule": "unused-asset", "severity": "info", "message": f"도달할 수 없는 에셋 {len(unused)}개",
+             "itemMessage": "도달할 수 없는 에셋 (삭제 후보)", "items": unused},
+            {"rule": "hard-ref-chain", "severity": "info", "message": "상위", "items": [{"asset": "/Game/L_Map", "loads": len(unused)}]},
+            {"rule": "unknown-ratio", "severity": "warn", "message": "미확정 관계 비율 12%", "items": []}]}))
+        return run
+
+    def test_counts_in_the_message_do_not_make_old_items_new(self):
+        import lens_export
+        first = self.run_dir("run-1", ["/Game/A", "/Game/B"])
+        lens_export.export(first, None, None)
+        second = self.run_dir("run-2", ["/Game/A", "/Game/B", "/Game/C"])
+        summary = lens_export.export(second, first / "out" / "results.sarif", None)
+        results = json.loads((second / "out" / "results.sarif").read_text(encoding="utf-8"))["runs"][0]["results"]
+        state = {r["message"]["text"]: r["baselineState"] for r in results}
+        self.assertEqual(summary["new"], 1)
+        self.assertEqual(state["도달할 수 없는 에셋 (삭제 후보): /Game/C"], "new")
+        self.assertEqual(state["도달할 수 없는 에셋 (삭제 후보): /Game/A"], "unchanged")
+        self.assertEqual(state["상위: /Game/L_Map"], "unchanged")                     # the load count changed, not the asset
+        self.assertEqual(state["미확정 관계 비율 12%"], "unchanged")
+        self.assertTrue(all({"dwookit/v1", "dwookit/v2"} <= set(r["partialFingerprints"]) for r in results))
+
+    def test_baseline_written_before_v2_still_compares(self):
+        import lens_export
+        old = {"runs": [{"results": [   # what lens_export wrote before: v1 hashed the aggregate message
+            {"ruleId": "unused-asset", "partialFingerprints": {"dwookit/v1": lens_export.fingerprint("unused-asset", "도달할 수 없는 에셋 2개", "/Game/A", "")},
+             "locations": [{"logicalLocations": [{"fullyQualifiedName": "/Game/A"}]}]},
+            {"ruleId": "unknown-ratio", "partialFingerprints": {"dwookit/v1": lens_export.fingerprint("unknown-ratio", "미확정 관계 비율 12%", "", "")}}]}]}
+        base = write(self.tmp / "old.sarif", json.dumps(old))
+        run = self.run_dir("run-2", ["/Game/A", "/Game/C"])
+        lens_export.export(run, base, None)
+        results = json.loads((run / "out" / "results.sarif").read_text(encoding="utf-8"))["runs"][0]["results"]
+        state = {r["message"]["text"]: r["baselineState"] for r in results}
+        self.assertEqual(state["도달할 수 없는 에셋 (삭제 후보): /Game/A"], "unchanged")
+        self.assertEqual(state["도달할 수 없는 에셋 (삭제 후보): /Game/C"], "new")
+        self.assertEqual(state["미확정 관계 비율 12%"], "unchanged")
+        self.assertEqual(state["상위: /Game/L_Map"], "new")                          # record items change once
+
+
 class CatalogAndConfigTests(unittest.TestCase):
     def test_catalog_is_consistent(self):
         catalog = json.loads((TOOLS / "catalog.json").read_text(encoding="utf-8"))
@@ -2237,7 +2423,7 @@ class CatalogAndConfigTests(unittest.TestCase):
 
     def test_default_config_is_valid_json_with_all_sections(self):
         cfg = json.loads((ROOT / "config" / "default.json").read_text(encoding="utf-8"))
-        for section in ("naming", "complexity", "unused", "verify", "logs", "smoke", "perf", "sizes", "trace", "stateMonitor"):
+        for section in ("scope", "naming", "complexity", "unused", "verify", "logs", "smoke", "perf", "sizes", "trace", "stateMonitor"):
             self.assertIn(section, cfg)
 
 

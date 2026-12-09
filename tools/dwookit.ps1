@@ -14,7 +14,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('connect', 'tool', 'attach', 'update', 'status', 'analyze', 'verify', 'logs', 'smoke', 'perf', 'sizes', 'trace', 'play', 'tools', 'gui',
-                 'sm-install', 'sm-remove', 'canvas-install', 'canvas-remove', 'canvas-import', 'canvas-validate',
+                 'sm-install', 'sm-remove', 'sm-record', 'help', '-h', '--help', 'canvas-install', 'canvas-remove', 'canvas-import', 'canvas-validate',
                  'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'native', 'convert',
                  'editor-task', 'ci-job', 'ci-trigger', 'ci-hook', 'ci-hooks', 'ci-status', 'ci-install', 'ci-start', 'ci-stop', 'ci-remove', 'ci-bundle')]
     [string]$Command,
@@ -26,6 +26,30 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
+if ($Command -in @('-h', '--help')) { $Command = 'help' }
+
+function Split-ArgText([string]$Text) {
+    # A command line as cmd passed it: spaces separate, double quotes group (and are dropped), like %~1.
+    $out = New-Object System.Collections.Generic.List[string]
+    $cur = New-Object System.Text.StringBuilder
+    $quoted = $false; $has = $false
+    foreach ($ch in $Text.ToCharArray()) {
+        if ($ch -eq '"') { $quoted = -not $quoted; $has = $true; continue }
+        if (-not $quoted -and [char]::IsWhiteSpace($ch)) {
+            if ($has) { $out.Add($cur.ToString()); [void]$cur.Clear(); $has = $false }
+            continue
+        }
+        [void]$cur.Append($ch); $has = $true
+    }
+    if ($has) { $out.Add($cur.ToString()) }
+    return , $out.ToArray()
+}
+# __dwookit.bat passes the arguments in DWOOKIT_ARGS, the whole command line as typed (tools\project-launcher.bat):
+# cmd splits %1 at = and , and PowerShell would bind --out or -- itself. The first word is the command.
+if ($null -ne $Rest -and @($Rest).Count -eq 1 -and $Rest[0] -eq '__dwookit_args_env__') {
+    $words = Split-ArgText "$env:DWOOKIT_ARGS"
+    $Rest = @($words | Select-Object -Skip 1)
+}
 
 $SystemDir   = Split-Path -Parent $PSScriptRoot
 $Project     = (Resolve-Path $Project).Path.TrimEnd('\')
@@ -708,6 +732,27 @@ function Get-CanvasReports([datetime]$Since) {
     return @(Get-ChildItem $dir -Filter *.txt -File | Where-Object { $_.LastWriteTime -ge $Since } | Sort-Object LastWriteTime -Descending)
 }
 
+function Get-CanvasImportOutcome([int]$Code, [string[]]$ReportLines, [string]$LogText) {
+    # What the exit code means. The DwoCanvas commandlet returns 1 only when its report has errors, but Unreal also
+    # exits non-zero when anything else logged an error (a Widget Blueprint failing to compile), so a report with
+    # "0 error(s)" and exit code 1 means errors outside the report: those are the log's "LogX: Error:" lines.
+    $errors = $null; $warnings = $null
+    foreach ($l in @($ReportLines)) {
+        if ($l -match '(\d+)\s+error\(s\),\s*(\d+)\s+warning\(s\)') { $errors = [int]$Matches[1]; $warnings = [int]$Matches[2]; break }
+    }
+    $unreal = @()
+    $outside = $Code -ne 0 -and $errors -eq 0
+    if ($outside) {
+        $unreal = @(($LogText -split "`r?`n") | Where-Object { $_ -match '\bLog\w+:\s+Error:\s' } |
+                    ForEach-Object { ($_ -replace '^\[[^\]]*\]\[\s*\d+\]', '').Trim() } | Select-Object -Unique | Select-Object -First 10)
+    }
+    $text = if ($Code -eq 0) { 'no errors' }
+            elseif ($null -eq $errors) { 'errors; no DwoCanvas report to say which' }
+            elseif ($errors -gt 0) { "$errors error(s) in the DwoCanvas report" }
+            else { "the DwoCanvas report has 0 errors$(if ($warnings) { " and $warnings warning(s)" }); the errors are Unreal's, outside the report" }
+    return [pscustomobject]@{ ReportErrors = $errors; ReportWarnings = $warnings; Outside = $outside; UnrealErrors = $unreal; Text = $text }
+}
+
 function Invoke-CanvasImport {
     $file = Resolve-DesignFile
     if ((Get-CanvasState) -eq 'none') { Fail 'DwoCanvas is not installed in this project. Run canvas-install first.' }
@@ -743,12 +788,19 @@ function Invoke-CanvasImport {
         $lines | Where-Object { $_ -like 'ERROR*' } | Select-Object -First 10 | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
         $lines | Where-Object { $_ -like 'WARN*' } | Select-Object -First 10 | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }
     }
+    $outcome = Get-CanvasImportOutcome $code $(if ($report) { $lines } else { $null }) $(if (Test-Path $log) { Read-SharedText $log } else { '' })
     if (Test-Path $ForgeDir) {
         Write-Json (Join-Path $DataDir 'canvas\last.json') ([ordered]@{
             schema = 'forge.canvas/0.1'; file = $file; reset = [bool]$reset; doc = $doc; exitCode = $code; report = $report
+            reportErrors = $outcome.ReportErrors; reportWarnings = $outcome.ReportWarnings; unrealErrors = @($outcome.UnrealErrors)
             log = $log; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1); finishedAt = (Get-Date).ToString('o') })
     }
-    Say "canvas-import finished in $([math]::Round($sw.Elapsed.TotalSeconds)) s, exit code $code ($(if ($code -eq 0) { 'no errors' } else { 'errors' }))"
+    Say "canvas-import finished in $([math]::Round($sw.Elapsed.TotalSeconds)) s, exit code $code ($($outcome.Text))"
+    if ($outcome.Outside) {
+        Say 'Unreal logged errors outside the DwoCanvas report (for example a Widget Blueprint that does not compile):'
+        if ($outcome.UnrealErrors.Count) { $outcome.UnrealErrors | ForEach-Object { Write-Host "    $_" -ForegroundColor Red } }
+        Say "Engine log: $log"
+    }
     if ($report) { Say "Report: $report" } else { Say "No report was written. Engine log: $log" }
     if ($code -ne 0) { exit $code }
 }
@@ -800,7 +852,28 @@ function Install-Launcher {
     $new = [IO.File]::ReadAllBytes($src)
     if (-not $existing -or [Convert]::ToBase64String($existing) -ne [Convert]::ToBase64String($new)) {
         # A running __dwookit.bat is read line by line by cmd; replace it only after it finished.
-        if ($env:DWOOKIT_FROM_BAT -eq '1' -and $existing) { Copy-Item $src (Join-Path $ForgeDir 'launcher.next') -Force }
+        if ($env:DWOOKIT_FROM_BAT -eq '1' -and $existing) {
+            $oldText = [Text.Encoding]::ASCII.GetString($existing)
+            if ($oldText -match '(?m)^:dwookit_args\b' -and $oldText -match '(?m)^shift\s*$') {
+                # Launchers up to 3.0.0 read their arguments with a bare 'shift', which also shifts %0: their
+                # own "move launcher.next over %~f0" then wrote a file named after the last argument (compile,
+                # verify, ...) next to the project and never updated themselves. Replace this one from a
+                # hidden process once the cmd running it has exited, and clean up what the old swap left.
+                $cmdPid = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction SilentlyContinue).ParentProcessId
+                Remove-Item (Join-Path $ForgeDir 'launcher.next') -Force -ErrorAction SilentlyContinue
+                foreach ($stray in Get-ChildItem $Project -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '' -and $_.Length -lt 20000 }) {
+                    $text = [IO.File]::ReadAllText($stray.FullName)
+                    if ($text.StartsWith('@echo off') -and $text.Contains('dwookit project launcher')) {
+                        Remove-Item $stray.FullName -Force
+                        Say "Removed '$($stray.Name)': a copy of __dwookit.bat that an older launcher wrote by mistake."
+                    }
+                }
+                $script = "try { Wait-Process -Id $cmdPid -Timeout 3600 -ErrorAction SilentlyContinue } catch {}; Copy-Item -LiteralPath '$($src -replace "'", "''")' -Destination '$($LauncherPath -replace "'", "''")' -Force"
+                Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $script) | Out-Null
+            } else {
+                Copy-Item $src (Join-Path $ForgeDir 'launcher.next') -Force
+            }
+        }
         else { Copy-Item $src $LauncherPath -Force }
     }
 }
@@ -1555,6 +1628,21 @@ function Get-EditorTarget($UProject) {
     return "$($UProject.Name)Editor"
 }
 
+function Stop-ProcessTree([int]$Id) {
+    # taskkill /T stops at a child that exited between listing and killing ("could not be terminated") and can leave
+    # the parent running (a build script looping on), and with $ErrorActionPreference = 'Stop' its stderr line ended
+    # the command before it reported the timeout or stall. List the tree first, stop the root so it starts nothing
+    # new, then the rest; a process that is already gone is fine.
+    $ErrorActionPreference = 'Continue'
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId)
+    $tree = New-Object System.Collections.Generic.List[int]
+    $tree.Add($Id)
+    for ($i = 0; $i -lt $tree.Count; $i++) {
+        foreach ($c in $all) { if ($c.ParentProcessId -eq $tree[$i] -and $c.ProcessId -ne $tree[$i] -and -not $tree.Contains([int]$c.ProcessId)) { $tree.Add([int]$c.ProcessId) } }
+    }
+    foreach ($procId in $tree) { try { Stop-Process -Id $procId -Force -ErrorAction Stop } catch {} }
+}
+
 function Invoke-Logged([string]$Exe, [string]$Arguments, [string]$Log, [int]$TimeoutMinutes, [int]$StallSeconds = 0) {
     # Console tools (Build.bat, RunUAT.bat) with stdout+stderr in one log. Returns the exit code, -1 on timeout,
     # -2 when the build stalled for memory: with StallSeconds > 0, Unreal Build Accelerator still printing "Delaying N
@@ -1567,7 +1655,7 @@ function Invoke-Logged([string]$Exe, [string]$Arguments, [string]$Log, [int]$Tim
     $done = -1; $doneAt = Get-Date; $waits = 0; $waitAt = [datetime]::MinValue
     while (-not $p.WaitForExit(2000)) {
         if ((Get-Date) -gt $deadline) {
-            & taskkill /PID $p.Id /T /F 2>$null | Out-Null
+            Stop-ProcessTree $p.Id
             Say "timed out after $TimeoutMinutes min"
             return -1
         }
@@ -1578,7 +1666,7 @@ function Invoke-Logged([string]$Exe, [string]$Arguments, [string]$Log, [int]$Tim
         $w = ([regex]::Matches($text, 'due to memory pressure')).Count
         if ($w -ne $waits) { $waits = $w; $waitAt = Get-Date }
         if ($waits -gt 0 -and ((Get-Date) - $waitAt).TotalSeconds -lt 30 -and ((Get-Date) - $doneAt).TotalSeconds -ge $StallSeconds) {
-            & taskkill /PID $p.Id /T /F 2>$null | Out-Null
+            Stop-ProcessTree $p.Id
             return -2
         }
     }
@@ -1677,6 +1765,24 @@ function Invoke-Package {
     Complete-Line $run 'package' @([ordered]@{ id = 'P1'; name = "$platform $config"; exitCode = $code; ms = $sw.ElapsedMilliseconds; verdict = $result.verdict; log = 'raw\package.log' }) $result $engine
 }
 
+function Get-AutomationFilters([string[]]$Filters, $Verify, [string]$RunDir) {
+    # The project's own C++ tests (IMPLEMENT_*_AUTOMATION_TEST, DEFINE_SPEC in Source\ and its own plugins) run too:
+    # each name's first part ("GeoSync50.") joins the filters. verify.autoProjectTests = false turns it off; then
+    # the tests no filter matches are listed. The result goes to <run>\automation-filters.json (and verify.json).
+    $auto = [bool](Get-ConfigValue $Verify 'autoProjectTests' $true)
+    $out = Join-Path $RunDir 'automation-filters.json'
+    $pyArgs = @((Join-Path $SystemDir 'tools\lens_verify.py'), 'filters', '--project', $Project, '--out', $out)
+    if (-not $auto) { $pyArgs += '--no-auto' }
+    $pyArgs += '--filters'
+    $pyArgs += @($Filters | Where-Object { $_ })
+    & python @pyArgs | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out)) {
+        Say "verify: could not look for the project's own tests; running the configured filters only."
+        return @($Filters)
+    }
+    return @((Get-Content -Raw -Encoding UTF8 $out | ConvertFrom-Json).filters)
+}
+
 function Invoke-Verify {
     if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
     $uproject = Get-UProject
@@ -1706,6 +1812,7 @@ function Invoke-Verify {
             $filters += $cfg.stateMonitor.testFilter
             Say "DwoStateMonitor detected ($($sm.FullName.Substring($Project.Length + 1))): adding '$($cfg.stateMonitor.testFilter)' tests"
         }
+        $filters = Get-AutomationFilters $filters $v $run.Dir
         $filterText = ($filters | Select-Object -Unique) -join '+'
         Say "[$($run.Id)] V3 Automation RunTests $filterText"
         $report = Join-Path $run.Dir 'automation'
@@ -1798,7 +1905,7 @@ function Invoke-Timed([string]$Exe, [string]$Arguments, [string]$RunDir, [string
     if (-not $p.WaitForExit($Seconds * 1000)) {
         $killed = $true
         if ($Window) { try { [void]$p.CloseMainWindow() } catch { }; [void]$p.WaitForExit(15000) }
-        if (-not $p.HasExited) { & taskkill /PID $p.Id /T /F 2>$null | Out-Null; [void]$p.WaitForExit(15000) }
+        if (-not $p.HasExited) { Stop-ProcessTree $p.Id; [void]$p.WaitForExit(15000) }
     }
     $ended = Get-Date
     $code = $null
@@ -1959,18 +2066,105 @@ function Invoke-Trace {
     Complete-Line $run 'trace' $stations $result $engine
 }
 
+function ConvertTo-GameArg([string]$Word) {
+    # One argument for the game's command line, quoted when it holds a space: -Key="a b" (FParse::Value reads it), "a b".
+    if ($Word -notmatch '[\s"]') { return $Word }
+    if ($Word -match '^(-[^=\s"]+=)(.*)$') { return $Matches[1] + '"' + ($Matches[2] -replace '"', '\"') + '"' }
+    return '"' + ($Word -replace '"', '\"') + '"'
+}
+
+function Get-PlayLaunch([string[]]$Words, [string]$UProjectPath) {
+    # play [map] [-GameArg ...] [-- game arguments ...]: the map is the first word that is not an option; single-dash
+    # words and every word after -- go to the game as they are. Its window is 1280x720 unless -ResX/-ResY or
+    # -fullscreen are given. Port: the game's state monitor port (-StateMonitorPort=N, else 47731).
+    $map = $null; $game = @(); $after = $false
+    foreach ($w in @($Words)) {
+        if ($null -eq $w -or $w -eq '') { continue }
+        if ($after) { $game += $w; continue }
+        if ($w -eq '--' -or $w -eq '--game-args') { $after = $true; continue }
+        if ($w.StartsWith('--')) { continue }
+        if ($w.StartsWith('-')) { $game += $w; continue }
+        if (-not $map) { $map = $w } else { $game += $w }
+    }
+    $arguments = "`"$UProjectPath`""
+    if ($map) { $arguments += " `"$map`"" }
+    $arguments += ' -game'
+    if (-not ($game | Where-Object { $_ -match '^-(fullscreen|windowed)$' })) { $arguments += ' -windowed' }
+    if (-not ($game | Where-Object { $_ -match '^-ResX[=]?' })) { $arguments += ' -ResX=1280' }
+    if (-not ($game | Where-Object { $_ -match '^-ResY[=]?' })) { $arguments += ' -ResY=720' }
+    if (-not ($game | Where-Object { $_ -eq '-log' })) { $arguments += ' -log' }
+    foreach ($g in $game) { $arguments += ' ' + (ConvertTo-GameArg $g) }
+    $port = 47731
+    foreach ($g in $game) { if ($g -match '^-StateMonitorPort=(\d+)$') { $port = [int]$Matches[1] } }
+    return [pscustomobject]@{ Map = $map; Arguments = $arguments; GameArgs = $game; Port = $port }
+}
+
+function Get-PortHolder([int]$Port) {
+    # The process listening on 127.0.0.1:<Port> as {pid, name}, $null when none (tools\lens_statemonitor.py holder).
+    $text = & python (Join-Path $SystemDir 'tools\lens_statemonitor.py') holder --port $Port --json 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $text) { return $null }
+    try { return (($text -join "`n") | ConvertFrom-Json).holder } catch { return $null }
+}
+
+function Write-StateMonitorPort([int]$Port) {
+    # Where the game's DwoStateMonitor will stream: a viewer already listening (the dwookit window keeps 47731 while
+    # it is open), or nothing yet. Tells a headless caller how to record it instead.
+    $other = if ($Port -eq 47740) { 47741 } else { 47740 }
+    $holder = Get-PortHolder $Port
+    if ($holder) {
+        Say "State monitor: 127.0.0.1:$Port is held by $($holder.name) (pid $($holder.pid)); the game streams its state there."
+        Say "  To record it on the command line instead: __dwookit.bat sm-record --port $other, then play with -- -StateMonitorPort=$other"
+    } else {
+        Say "State monitor: nothing listens on 127.0.0.1:$Port yet. Record the game's state: __dwookit.bat sm-record$(if ($Port -ne 47731) { " --port $Port" }) (the game retries the connection)."
+    }
+}
+
 function Invoke-Play {
     # Not a run: starts the game detached (e.g. for the StateMonitor viewer) and returns immediately.
     if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
     $uproject = Get-UProject
     $engine = Resolve-Engine $uproject.Json.EngineAssociation
-    $map = @($Rest | Where-Object { $_ -and -not $_.StartsWith('--') }) | Select-Object -First 1
-    $arguments = "`"$($uproject.Path)`""
-    if ($map) { $arguments += " `"$map`"" }
-    $arguments += ' -game -windowed -ResX=1280 -ResY=720 -log'
-    $p = Start-Process -FilePath (Get-EditorExe $engine) -ArgumentList $arguments -PassThru
-    Say "play: started $(if ($map) { $map } else { 'default map' }) (pid $($p.Id))"
+    $launch = Get-PlayLaunch $Rest $uproject.Path
+    if (Find-StateMonitor (Get-Config)) { Write-StateMonitorPort $launch.Port }
+    $p = Start-Process -FilePath (Get-EditorExe $engine) -ArgumentList $launch.Arguments -PassThru
+    Say "play: started $(if ($launch.Map) { $launch.Map } else { 'default map' }) (pid $($p.Id))$(if ($launch.GameArgs.Count) { " with $($launch.GameArgs -join ' ')" })"
     Write-Output "pid=$($p.Id)"
+}
+
+function Invoke-SmRecord {
+    # sm-record [--port N] [--out file] [--seconds S] [--wait S]: what the window's DwoStateMonitor view records, without
+    # the window (tools\lens_statemonitor.py). Command line only.
+    if (-not (Find-StateMonitor (Get-Config))) { Fail 'DwoStateMonitor (DwoLens live state) is not in this project, so no game would connect. Install it: __dwookit.bat tool install lens' }
+    $pyArgs = @((Join-Path $SystemDir 'tools\lens_statemonitor.py'), 'record') + @($Rest | Where-Object { $_ })
+    if (@($Rest) -notcontains '--out') {
+        $dir = if (Test-Path $ForgeDir) { Join-Path $DataDir 'statemonitor' } else { Join-Path $Project 'Saved\dwookit\statemonitor' }
+        $pyArgs += @('--dir', $dir)
+    }
+    & python @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-Help {
+    # help, -h, --help: every command grouped by tool, from the "commands" list of tools\catalog.json.
+    $catalog = Get-Content -Raw -Encoding UTF8 (Join-Path $SystemDir 'tools\catalog.json') | ConvertFrom-Json
+    $groups = [ordered]@{ forge = 'dwookit (project, tools, window)'; lens = 'DwoLens (analysis, verify, Blueprints, live state)  - tool install lens'
+                          convert = 'DwoConvert (Blueprint -> C++, changes the project)  - tool install convert'
+                          canvas = 'DwoCanvas (design file -> Widget Blueprints)  - tool install canvas'
+                          builder = 'DwoBuilder (compile and package need no install; local Jenkins jobs: tool install builder)' }
+    Write-Output "dwookit $(Get-SystemVersion): __dwookit.bat <command> [options] in the project folder"
+    Write-Output '  (or dwookit.bat <command> <project folder> [options] in the dwookit folder)'
+    foreach ($key in $groups.Keys) {
+        $cmds = @($catalog.commands | Where-Object { $_.tool -eq $key })
+        if (-not $cmds.Count) { continue }
+        Write-Output ''
+        Write-Output $groups[$key]
+        foreach ($c in $cmds) {
+            if ($c.usage.Length -le 40) { Write-Output ('  {0,-40} {1}' -f $c.usage, $c.summary) }
+            else { Write-Output "  $($c.usage)"; Write-Output ('  {0,-40} {1}' -f '', $c.summary) }
+        }
+    }
+    Write-Output ''
+    Write-Output 'A command of a tool that is not installed only says how to install it. More: README.md in the dwookit folder.'
 }
 
 function Invoke-Tools {
@@ -2063,11 +2257,22 @@ function ConvertTo-BpEntry([string]$Arg) {
     # or a plugin's Content path. Returns the package path ('/Game/A/BP_X') or folder ('/Game/A/').
     $a = $Arg.Trim().Trim('"')
     if (-not $a) { return $null }
+    # Git Bash (MSYS) turns an argument that starts with / into a Windows path under its install folder before cmd
+    # sees it: /Game/UI -> C:/Program Files/Git/Game/UI. Say so instead of "not found".
+    if ($a -match '^[A-Za-z]:[\\/](?:.*[\\/])?Git[\\/](?:usr[\\/])?(?<rest>[^\\/].*)$' -and -not (Test-Path -LiteralPath $a)) {
+        $orig = '/' + ($Matches['rest'] -replace '\\', '/')
+        Fail "'$Arg' looks like $orig rewritten by Git Bash (MSYS path conversion). Run the command from PowerShell or cmd, or in Git Bash as: MSYS_NO_PATHCONV=1 ./__dwookit.bat $Command ... $orig"
+    }
     if ($a.StartsWith('/')) {
         $a = $a -replace '\\', '/'
         if ($a.EndsWith('/')) { return $a }
         $leaf = $a.Substring($a.LastIndexOf('/') + 1)
         if ($leaf.Contains('.')) { $a = $a.Substring(0, $a.LastIndexOf('/') + 1) + $leaf.Substring(0, $leaf.IndexOf('.')) }
+        # /Game/UI/AreaEditor without the trailing /: a folder when Content\UI\AreaEditor is one and no asset has the name
+        elseif ($a.StartsWith('/Game/')) {
+            $rel = 'Content\' + ($a.Substring(6) -replace '/', '\')
+            if (-not (Test-Path -LiteralPath (Join-Path $Project "$rel.uasset")) -and (Test-Path -LiteralPath (Join-Path $Project $rel) -PathType Container)) { return "$a/" }
+        }
         return $a
     }
     $full = $null
@@ -2200,11 +2405,14 @@ function Invoke-Bp {
     if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
     switch ($action) {
         'add' {
-            if (-not $args_.Count) { Fail 'Usage: bp add <Content\...\BP_X.uasset | /Game/.../BP_X | folder> [...]' }
+            if (-not $args_.Count) { Fail 'Usage: bp add <Content\...\BP_X.uasset | /Game/.../BP_X | /Game/folder | Content\folder> [...]' }
             $tracked = @(Get-BpTracked)
             foreach ($a in $args_) {
                 $e = ConvertTo-BpEntry $a
-                if (-not (Test-BpEntryExists $e)) { Fail "No asset at $e" }
+                if (-not (Test-BpEntryExists $e)) {
+                    $rel = 'Content\' + ($e.Substring([math]::Min(6, $e.Length)).TrimEnd('/') -replace '/', '\')
+                    Fail "No asset or folder at $e (looked for $rel.uasset and the folder $rel)"
+                }
                 if ($tracked -contains $e) { Say "already tracked: $e" } else { $tracked += $e; Say "tracking: $e" }
             }
             Set-BpTracked $tracked
@@ -3248,8 +3456,8 @@ function Invoke-Uninstall {
 }
 
 # Every command first migrates what dwo-Lens 1.x left in the project ('tools' does not touch a project).
-if ($Command -notin @('tools', 'tool', 'library') -and $Command -notlike 'ci-*') { Invoke-Migration }
-if ($Command -notin @('tools', 'tool', 'library', 'uninstall', 'detach', 'connect', 'attach', 'update') -and $Command -notlike 'ci-*') { Sync-ConnectionFiles }
+if ($Command -notin @('tools', 'tool', 'library', 'help') -and $Command -notlike 'ci-*') { Invoke-Migration }
+if ($Command -notin @('tools', 'tool', 'library', 'help', 'uninstall', 'detach', 'connect', 'attach', 'update') -and $Command -notlike 'ci-*') { Sync-ConnectionFiles }
 
 switch ($Command) {
     'connect' { Invoke-Attach 'connect' }
@@ -3282,6 +3490,8 @@ switch ($Command) {
     'sizes'   { Invoke-Sizes }
     'trace'   { Invoke-Trace }
     'play'    { Invoke-Play }
+    'sm-record' { Invoke-SmRecord }
+    'help'    { Invoke-Help }
     'tools'   { Invoke-ToolList }
     'sm-install' { Invoke-SmInstall }
     'sm-remove'  { Invoke-SmRemove }

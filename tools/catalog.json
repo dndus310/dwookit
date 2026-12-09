@@ -1,6 +1,6 @@
 {
   "schema": "forge.catalog/0.2",
-  "_comment": "Tool registry of dwookit. tool: lens (DwoLens analysis lines; feature 'live state' = the DwoStateMonitor runtime plugin), canvas (DwoCanvas), convert (DwoConvert: Blueprint -> C++ migration; changes the project), builder (DwoBuilder: compile, package, local Jenkins), forge (shared operations). kind: build = implemented by dwookit, wrap = Epic/engine tool driven headless, ai = interpretation. status: ready | planned.",
+  "_comment": "Tool registry of dwookit. tool: lens (DwoLens analysis lines; feature 'live state' = the DwoStateMonitor runtime plugin), canvas (DwoCanvas), convert (DwoConvert: Blueprint -> C++ migration; changes the project), builder (DwoBuilder: compile, package, local Jenkins), forge (shared operations). kind: build = implemented by dwookit, wrap = Epic/engine tool driven headless, ai = interpretation. status: ready | planned. commands: every command of dwookit.ps1 for 'help' (usage, one line, the tool it belongs to); surface: where a feature is used when it is not a window (명령줄 전용 = command line only).",
   "tools": [
     {
       "id": "reflection-dump",
@@ -70,7 +70,7 @@
       "status": "ready",
       "command": "analyze",
       "invocation": "lens_flow.py (inside analyze); window: DwoLens > 게임 흐름",
-      "output": "out/flow.json (lens.flow/1): maps, GameModes, player objects and what each object spawns, creates, owns and uses; report section with one diagram per map"
+      "output": "out/flow.json (lens.flow/1): maps, GameModes (World Settings, GameModeMapPrefixes, project default), player objects and what each object spawns, creates, owns and uses; map-to-map travel and /Game paths from C++ and Config marked inferred: source (file:line); report section with one diagram per map"
     },
     {
       "id": "blueprint-explain",
@@ -169,7 +169,7 @@
       "kind": "build",
       "status": "ready",
       "command": "analyze",
-      "invocation": "reachability from maps and Config/*.ini; replaces UI-only or paid cleaners",
+      "invocation": "reachability from maps, Config/*.ini (MapsToCook, DirectoriesToAlwaysCook) and /Game paths in project C++; own content only by default (config scope); replaces UI-only or paid cleaners",
       "output": "quality.json"
     },
     {
@@ -240,8 +240,8 @@
       "kind": "wrap",
       "status": "ready",
       "command": "verify",
-      "invocation": "UnrealEditor-Cmd <uproject> -ExecCmds=\"Automation RunTests <filters>;Quit\" -testexit=\"Automation Test Queue Empty\" -ReportExportPath=<dir>",
-      "output": "automation/index.json -> verify.json"
+      "invocation": "UnrealEditor-Cmd <uproject> -ExecCmds=\"Automation RunTests <filters>;Quit\" -testexit=\"Automation Test Queue Empty\" -ReportExportPath=<dir>; filters: verify.automationFilters + StateMonitor. + the first part of every test name declared in the project's own C++ (Source and its own plugins; verify.autoProjectTests, on by default)",
+      "output": "automation/index.json, automation-filters.json -> verify.json (filters, discoveredTests)"
     },
     {
       "id": "log-parser",
@@ -318,9 +318,9 @@
       "kind": "wrap",
       "status": "ready",
       "category": "runtime",
-      "command": "play [map]",
-      "description": "Starts the game detached (windowed 1280x720) and prints its pid; used by the GUI to stream to the StateMonitor viewer.",
-      "invocation": "UnrealEditor <uproject> [map] -game -windowed -ResX=1280 -ResY=720 -log (Start-Process, returns immediately)",
+      "command": "play [map] [-- game arguments]",
+      "description": "Starts the game detached (windowed 1280x720 unless -ResX/-ResY/-fullscreen are given) and prints its pid; arguments after -- go to the game as typed (-StateMonitorPort=N, -ExecCmds=...). Says which process holds the state monitor port. Used by the GUI to stream to the StateMonitor viewer.",
+      "invocation": "UnrealEditor <uproject> [map] -game -windowed -ResX=1280 -ResY=720 -log [game arguments] (Start-Process, returns immediately)",
       "output": "pid"
     },
     {
@@ -384,6 +384,20 @@
       "output": "<name>_state.jsonl",
       "category": "runtime",
       "description": "Records every live snapshot the viewer receives and saves or reopens it as JSON Lines; the timeline replays it.",
+      "feature": "live state"
+    },
+    {
+      "id": "state-monitor-record",
+      "tool": "lens",
+      "station": "ST-4",
+      "kind": "build",
+      "status": "ready",
+      "category": "runtime",
+      "command": "sm-record [--port N] [--out file] [--seconds S] [--wait S]",
+      "surface": "명령줄 전용",
+      "description": "명령줄 전용. Records what a running game's DwoStateMonitor streams, without the window: listens on 127.0.0.1:47731 (--port N for a game started with -StateMonitorPort=N), turns auto-observe on and saves JSON Lines the window's 녹화 열기 replays. Says which process holds the port when it is taken.",
+      "invocation": "tools/lens_statemonitor.py record (exit 0 recorded, 2 no game connected, 3 port held by another process)",
+      "output": "__dwookit/data/statemonitor/state-<time>.jsonl (or --out)",
       "feature": "live state"
     },
     {
@@ -635,6 +649,18 @@
       "output": "__dwookit/data/editor-task.result.json (dwookit.editor-task-result/1), logs/editor-task-*.log"
     },
     {
+      "id": "cli-help",
+      "tool": "forge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "help",
+      "surface": "명령줄 전용",
+      "description": "명령줄 전용. Every command grouped by tool with one line each (also -h, --help), from the commands list of this catalog.",
+      "invocation": "__dwookit.bat help",
+      "output": "console"
+    },
+    {
       "id": "ubt-editor-compile",
       "tool": "builder",
       "station": "BUILD",
@@ -642,7 +668,7 @@
       "status": "ready",
       "command": "compile",
       "invocation": "Engine/Build/BatchFiles/Build.bat <Project>Editor Win64 Development -Project=<uproject>",
-      "output": "out/compile.json"
+      "output": "out/compile.json (errors and warningList: file, line, code, message), results.sarif"
     },
     {
       "id": "uat-buildcookrun",
@@ -673,6 +699,290 @@
       "command": "ci-install / ci-job / ci-trigger",
       "invocation": "Jenkins LTS + Temurin 21 JRE from an offline bundle, 127.0.0.1 only, git hooks",
       "output": "%LOCALAPPDATA%/dwookit/ci"
+    }
+  ],
+  "commands": [
+    {
+      "tool": "forge",
+      "command": "help",
+      "usage": "help",
+      "summary": "This list (also -h, --help)."
+    },
+    {
+      "tool": "forge",
+      "command": "connect",
+      "usage": "connect",
+      "summary": "Prepare the project for dwookit: launcher, git exclude, AI agent context. No argument: opens the window."
+    },
+    {
+      "tool": "forge",
+      "command": "attach",
+      "usage": "attach",
+      "summary": "connect and install DwoLens (dwo-Lens 1.x name)."
+    },
+    {
+      "tool": "forge",
+      "command": "update",
+      "usage": "update",
+      "summary": "Connect again and update every installed tool."
+    },
+    {
+      "tool": "forge",
+      "command": "status",
+      "usage": "status",
+      "summary": "Connection, engine and installed tools."
+    },
+    {
+      "tool": "forge",
+      "command": "doctor",
+      "usage": "doctor",
+      "summary": "Checks engine, Python, git and the connection; says what to fix."
+    },
+    {
+      "tool": "forge",
+      "command": "tools",
+      "usage": "tools [--json] [--catalog]",
+      "summary": "Tool versions and available updates; --catalog lists every feature."
+    },
+    {
+      "tool": "forge",
+      "command": "tool",
+      "usage": "tool install|update|remove <lens|canvas|convert|builder> [--runtime]",
+      "summary": "Install, update or remove one tool (tool update --all)."
+    },
+    {
+      "tool": "forge",
+      "command": "gui",
+      "usage": "gui",
+      "summary": "Open the dwookit window on this project."
+    },
+    {
+      "tool": "forge",
+      "command": "uninstall",
+      "usage": "uninstall [--keep-data|--delete-data] [--force]",
+      "summary": "Remove every dwookit file from the project (detach: same)."
+    },
+    {
+      "tool": "forge",
+      "command": "detach",
+      "usage": "detach",
+      "summary": "Same as uninstall."
+    },
+    {
+      "tool": "forge",
+      "command": "agent",
+      "usage": "agent [refresh|status|on|off|use ...]",
+      "summary": "AI agent context: AGENT.md, CLAUDE.local.md and Copilot instruction files."
+    },
+    {
+      "tool": "forge",
+      "command": "library",
+      "usage": "library [list|add-instruction|add-skill|remove|defaults]",
+      "summary": "Instructions and skills library shared by projects (no project needed)."
+    },
+    {
+      "tool": "forge",
+      "command": "play",
+      "usage": "play [map] [-- game arguments]",
+      "summary": "Start the game in a window and print its pid; arguments after -- go to the game (-StateMonitorPort=N)."
+    },
+    {
+      "tool": "forge",
+      "command": "editor-task",
+      "usage": "editor-task <editor-task.json>",
+      "summary": "Run the steps a tool's editor menu wrote, then reopen the editor (started by the editor)."
+    },
+    {
+      "tool": "lens",
+      "command": "analyze",
+      "usage": "analyze",
+      "summary": "Architecture, flow, references, naming and unused assets (editor closed). Report in __dwookit/data/runs."
+    },
+    {
+      "tool": "lens",
+      "command": "verify",
+      "usage": "verify",
+      "summary": "Compile all Blueprints, data validation and automation tests, including the project's own C++ tests."
+    },
+    {
+      "tool": "lens",
+      "command": "logs",
+      "usage": "logs",
+      "summary": "Group Saved/Logs errors and warnings, crashes; new ones against the last run."
+    },
+    {
+      "tool": "lens",
+      "command": "smoke",
+      "usage": "smoke",
+      "summary": "Boot every map headless for a while and gate on fatals, crashes, ensures and errors."
+    },
+    {
+      "tool": "lens",
+      "command": "perf",
+      "usage": "perf [map]",
+      "summary": "CSV profiler capture: frame time percentiles and hitches against a budget."
+    },
+    {
+      "tool": "lens",
+      "command": "sizes",
+      "usage": "sizes",
+      "summary": "Content size by asset, folder and type, and hard-reference load weight. No engine needed."
+    },
+    {
+      "tool": "lens",
+      "command": "trace",
+      "usage": "trace [map]",
+      "summary": "Record an Unreal Insights trace of the running game."
+    },
+    {
+      "tool": "lens",
+      "command": "bp",
+      "usage": "bp add|remove|list|export|refresh [--all] [--from dir]",
+      "summary": "Track Blueprints (/Game/... asset or folder, Content\\...) and export them as pseudocode for agents."
+    },
+    {
+      "tool": "lens",
+      "command": "ctx",
+      "usage": "ctx bp|refs|find|stale|stats ...",
+      "summary": "Short answers about exported Blueprints for coding agents."
+    },
+    {
+      "tool": "lens",
+      "command": "live",
+      "usage": "live on|off|status|config|rebuild",
+      "summary": "Live Lens: collect in the editor while you work, analyse after it closes."
+    },
+    {
+      "tool": "lens",
+      "command": "live-ingest",
+      "usage": "live-ingest",
+      "summary": "Process the editor's Live Lens sessions (started by the editor at exit)."
+    },
+    {
+      "tool": "lens",
+      "command": "sm-install",
+      "usage": "sm-install [--runtime]",
+      "summary": "Install DwoStateMonitor (live state) only; tool install lens includes it."
+    },
+    {
+      "tool": "lens",
+      "command": "sm-remove",
+      "usage": "sm-remove",
+      "summary": "Remove DwoStateMonitor (refused while project code uses it)."
+    },
+    {
+      "tool": "lens",
+      "command": "sm-record",
+      "usage": "sm-record [--port N] [--out file] [--seconds S] [--wait S]",
+      "summary": "Record the running game's live state to JSON Lines without the window (command line only)."
+    },
+    {
+      "tool": "convert",
+      "command": "convert",
+      "usage": "convert plan|generate|rebase|verify|restore|status <bp> [options]",
+      "summary": "Move a Blueprint to a C++ base class and compare its behaviour (changes the project; also 'native')."
+    },
+    {
+      "tool": "convert",
+      "command": "native",
+      "usage": "native",
+      "summary": "Older name of convert."
+    },
+    {
+      "tool": "canvas",
+      "command": "canvas-install",
+      "usage": "canvas-install",
+      "summary": "Install DwoCanvas into Plugins/__DwoCanvas."
+    },
+    {
+      "tool": "canvas",
+      "command": "canvas-remove",
+      "usage": "canvas-remove [--force]",
+      "summary": "Remove DwoCanvas (refused while widgets use it)."
+    },
+    {
+      "tool": "canvas",
+      "command": "canvas-validate",
+      "usage": "canvas-validate <file> [--json]",
+      "summary": "Check a *.dwocanvas.json design file."
+    },
+    {
+      "tool": "canvas",
+      "command": "canvas-import",
+      "usage": "canvas-import <file> [--reset] [--doc Name]",
+      "summary": "Build or update Widget Blueprints from a design file (editor closed; saves assets)."
+    },
+    {
+      "tool": "builder",
+      "command": "compile",
+      "usage": "compile",
+      "summary": "Build the editor target with UnrealBuildTool; errors and warnings in compile.json."
+    },
+    {
+      "tool": "builder",
+      "command": "package",
+      "usage": "package",
+      "summary": "RunUAT BuildCookRun: cook, stage, pak and archive a build."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-job",
+      "usage": "ci-job [--remove]",
+      "summary": "Create or update this project's Jenkins job and git hooks."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-trigger",
+      "usage": "ci-trigger [--reason text] [--stages compile,lens,package]",
+      "summary": "Queue a build of this project on the local Jenkins."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-hooks",
+      "usage": "ci-hooks [--remove]",
+      "summary": "Install or remove only the git hooks."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-hook",
+      "usage": "ci-hook <hook> ...",
+      "summary": "Called by the git hooks."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-status",
+      "usage": "ci-status [--json]",
+      "summary": "Local Jenkins state."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-install",
+      "usage": "ci-install [--bundle zip] [--no-start]",
+      "summary": "Install the local Jenkins from an offline bundle (this PC)."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-start",
+      "usage": "ci-start",
+      "summary": "Start the local Jenkins."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-stop",
+      "usage": "ci-stop",
+      "summary": "Stop the local Jenkins."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-remove",
+      "usage": "ci-remove [--keep-data|--delete-data]",
+      "summary": "Remove the local Jenkins and every project's job and hooks."
+    },
+    {
+      "tool": "builder",
+      "command": "ci-bundle",
+      "usage": "ci-bundle [--out dir]",
+      "summary": "Download Jenkins, a Java runtime and plugins into an offline bundle (internet PC)."
     }
   ]
 }

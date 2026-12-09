@@ -2,14 +2,18 @@
 
     python lens_verify.py verify --run <run dir> [--baseline <previous logs.json>]
     python lens_verify.py logs   --run <run dir> --files <log files...> [--crashes <dir>] [--baseline <json>]
+    python lens_verify.py filters --project <dir> --out <json> [--no-auto] --filters <filter...>
 
-verify expects in <run dir>: compile.log, datavalidation.log, automation.log, automation/index.json (any may be missing).
+verify expects in <run dir>: compile.log, datavalidation.log, automation.log, automation/index.json (any may be missing),
+automation-filters.json (written by 'filters': the filters V3 ran with and the project's own tests found).
 """
 from __future__ import annotations
 
 import argparse
 import html
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -52,6 +56,10 @@ def verify(run: Path, baseline: dict | None) -> dict:
         steps.append({"id": step_id, "name": name, "verdict": lens_logs.verdict_of(s, warn_on_new=False), "summary": s})
 
     automation = parse_automation(run / "automation")
+    filters = None
+    if (run / "automation-filters.json").exists():
+        filters = json.loads((run / "automation-filters.json").read_text(encoding="utf-8-sig"))
+        filters.pop("tests", None)
     if automation is None:
         verdict = "skip" if not (run / "automation.log").exists() else "fail"
         steps.append({"id": "V3", "name": "자동화 테스트", "verdict": verdict, "automation": None,
@@ -62,8 +70,169 @@ def verify(run: Path, baseline: dict | None) -> dict:
         verdict = "fail" if s["failed"] else ("warn" if s["succeededWithWarnings"] else ("info" if total == 0 else "pass"))
         steps.append({"id": "V3", "name": "자동화 테스트", "verdict": verdict, "automation": automation,
                       "note": "필터와 일치하는 테스트 없음" if total == 0 else ""})
+    if filters is not None:
+        v3 = steps[-1]
+        v3["filters"] = filters["filters"]
+        v3["discoveredTests"] = filters["discovered"]
+        v3["addedFilters"] = filters["added"]
+        v3["unmatchedTests"] = filters["unmatched"]
+        if filters["unmatched"]:
+            v3["note"] = (v3.get("note") + " · " if v3.get("note") else "") + f"필터에 없는 프로젝트 테스트 {len(filters['unmatched'])}개는 실행 안 함"
     final = worst([s["verdict"] for s in steps if s["verdict"] != "skip"])
-    return {"schema": "lens.verify/0.1", "verdict": final, "steps": steps}
+    result = {"schema": "lens.verify/0.1", "verdict": final, "steps": steps}
+    if filters is not None:
+        result["automationFilters"] = filters["filters"]
+        result["discoveredTests"] = filters["discovered"]
+    return result
+
+
+# --------------------------------------------------------------------------- the project's own automation tests
+# verify ran only the configured filters (default "Project."), so a project whose tests are named "GeoSync50.*" passed
+# without running one of them. The test names are read from the project's C++ source; each name's first part
+# ("GeoSync50.") becomes a filter unless the configured ones already cover it (verify.autoProjectTests).
+
+TEST_MACRO = re.compile(r'\b(?:IMPLEMENT_(?:CUSTOM_)?(?:SIMPLE|COMPLEX)_AUTOMATION_TEST|BEGIN_DEFINE_SPEC|DEFINE_SPEC)\s*\('
+                        r'[^;()"]*?(?:TEXT\s*\(\s*)?"([^"\n]+)"')
+COMMENTS = re.compile(r'/\*.*?\*/|//[^\n]*', re.S)
+SOURCE_SUFFIXES = {".cpp", ".h", ".hpp", ".inl", ".cc"}
+SKIP_DIRS = {"Intermediate", "Binaries", "ThirdParty", "Saved", "DerivedDataCache"}
+MANAGED_MARKERS = (".dwookit-managed", ".dwo-forge-managed", ".dwo-lens-managed")
+
+
+def _git_ignored(project: Path, paths: list[Path]) -> set[Path]:
+    """The paths git ignores (third-party plugins usually are). Empty when there is no git or it fails."""
+    if not paths:
+        return set()
+    try:
+        r = subprocess.run(["git", "-C", str(project), "check-ignore", "--stdin"], input="\n".join(str(p) for p in paths),
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    ignored = {Path(line.strip()).resolve() for line in r.stdout.splitlines() if line.strip()}
+    return {p for p in paths if p.resolve() in ignored}
+
+
+def _third_party(uplugin: Path) -> str:
+    """Why a plugin is not the project's own: dwookit installed it, or it came from the Marketplace / Fab."""
+    folder = uplugin.parent
+    if folder.name.startswith("__") or any((folder / m).exists() for m in MANAGED_MARKERS):
+        return "dwookit"
+    try:
+        doc = json.loads(uplugin.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return ""
+    if doc.get("MarketplaceURL") or doc.get("FabURL") or doc.get("Installed"):
+        return "marketplace"
+    return ""
+
+
+def source_roots(project: Path) -> tuple[list[Path], list[dict]]:
+    """Source\\ and the Source\\ of the project's own plugins; the plugins left out with the reason."""
+    roots = [project / "Source"] if (project / "Source").is_dir() else []
+    skipped, own = [], []
+    plugins = project / "Plugins"
+    if plugins.is_dir():
+        for uplugin in sorted(plugins.rglob("*.uplugin")):
+            if any(part in SKIP_DIRS for part in uplugin.relative_to(plugins).parts):
+                continue
+            reason = _third_party(uplugin)
+            rel = uplugin.parent.relative_to(project).as_posix()
+            if reason:
+                skipped.append({"plugin": rel, "reason": reason})
+            elif (uplugin.parent / "Source").is_dir():
+                own.append(uplugin.parent)
+    ignored = _git_ignored(project, own)
+    for folder in own:
+        if folder in ignored:
+            skipped.append({"plugin": folder.relative_to(project).as_posix(), "reason": "git-ignored"})
+        else:
+            roots.append(folder / "Source")
+    return roots, skipped
+
+
+def project_tests(project: Path) -> tuple[list[dict], list[dict]]:
+    """[{name, file, root}] for every automation test declared in the project's own C++ source."""
+    tests, seen = [], set()
+    roots, skipped = source_roots(project)
+    for root in roots:
+        for f in sorted(root.rglob("*")):
+            if f.suffix.lower() not in SOURCE_SUFFIXES or not f.is_file():
+                continue
+            if any(part in SKIP_DIRS for part in f.relative_to(root).parts):
+                continue
+            try:
+                text = COMMENTS.sub("", f.read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError:
+                continue
+            for m in TEST_MACRO.finditer(text):
+                name = m.group(1).strip()
+                if not name or name in seen:
+                    continue
+                seen.add(name)
+                rel = f.relative_to(project)
+                # where it came from: Source/<Module> or Plugins/.../<Plugin>
+                where = rel.parts[:2] if rel.parts[0] == "Source" else root.parent.relative_to(project).parts
+                tests.append({"name": name, "file": rel.as_posix(), "root": "/".join(where)})
+    return tests, skipped
+
+
+def filter_matches(flt: str, name: str) -> bool:
+    """Automation RunTests: a filter matches a test whose full name contains it (no spaces, any case);
+    ^ anchors it at the start, $ at the end."""
+    f = flt.replace(" ", "").lower()
+    n = name.replace(" ", "").lower()
+    if not f:
+        return False
+    start, end = f.startswith("^"), f.endswith("$")
+    f = f.strip("^$")
+    if start and end:
+        return n == f
+    if start:
+        return n.startswith(f)
+    if end:
+        return n.endswith(f)
+    return f in n
+
+
+def test_prefix(name: str) -> str:
+    """The name's first part with its dot: GeoSync50.Mgrs.Utm -> GeoSync50."""
+    return name[:name.index(".") + 1] if "." in name else name
+
+
+def automation_filters(project: Path, configured: list[str], auto: bool = True) -> dict:
+    filters = list(dict.fromkeys(f for f in configured if f))
+    tests, skipped = project_tests(project)
+    added = []
+    if auto:
+        by_prefix: dict[str, list[dict]] = {}
+        for t in tests:
+            by_prefix.setdefault(test_prefix(t["name"]), []).append(t)
+        for prefix, group in by_prefix.items():
+            if all(any(filter_matches(f, t["name"]) for f in filters) for t in group):
+                continue
+            filters.append(prefix)
+            added.append({"filter": prefix, "tests": len(group), "from": sorted({t["root"] for t in group}),
+                          "example": group[0]["name"]})
+    unmatched = [t["name"] for t in tests if not any(filter_matches(f, t["name"]) for f in filters)]
+    return {"schema": "lens.verify-filters/1", "auto": auto, "configured": list(dict.fromkeys(f for f in configured if f)),
+            "filters": filters, "discovered": len(tests), "added": added, "unmatched": unmatched,
+            "skippedPlugins": skipped, "tests": tests}
+
+
+def print_filters(doc: dict) -> None:
+    for a in doc["added"]:
+        print(f"[dwookit] verify: the project's own tests: added filter '{a['filter']}' ({a['tests']} test(s) in "
+              f"{', '.join(a['from'])}, e.g. {a['example']})")
+    if doc["discovered"] and not doc["added"] and not doc["unmatched"]:
+        print(f"[dwookit] verify: the project's own tests: {doc['discovered']} found, all covered by the filters")
+    if doc["unmatched"]:
+        names = doc["unmatched"]
+        why = "verify.autoProjectTests is off" if not doc["auto"] else "not covered"
+        print(f"[dwookit] verify: WARNING {len(names)} test(s) of the project match no filter and will not run ({why}): "
+              + ", ".join(names[:15]) + (f", ... {len(names) - 15} more" if len(names) > 15 else ""))
+        if not doc["auto"]:
+            print("[dwookit] verify: add their prefixes to verify.automationFilters in __dwookit\\config.json, "
+                  "or set verify.autoProjectTests to true")
 
 
 # --------------------------------------------------------------------------- html
@@ -109,6 +278,8 @@ def render_verify(result: dict, run_id: str) -> str:
             rows = "".join(
                 f"<tr><td><code>{esc(t['name'] or '')}</code></td><td><span class='badge {'pass' if t['state'] == 'Success' else 'fail'}'>{esc(t['state'] or '')}</span></td>"
                 f"<td>{'<br>'.join(esc(e) for e in t['errors'])}</td></tr>" for t in a["tests"])
+            if step.get("filters"):
+                head += f"<p class='meta'>필터 <code>{esc('+'.join(step['filters']))}</code> · 프로젝트 테스트 {step.get('discoveredTests', 0)}개 찾음</p>"
             parts.append(head + f"<p class='meta'>성공 {s['succeeded']} · 경고 포함 성공 {s['succeededWithWarnings']} · 실패 {s['failed']} · 미실행 {s['notRun']} {esc(step.get('note', ''))}</p>"
                          f"<div class='scroll'><table><thead><tr><th>테스트</th><th>결과</th><th>오류</th></tr></thead><tbody>{rows or '<tr><td colspan=3>없음</td></tr>'}</tbody></table></div></section>")
         else:
@@ -134,6 +305,11 @@ def main() -> int:
     v = sub.add_parser("verify")
     v.add_argument("--run", type=Path, required=True)
     v.add_argument("--baseline", type=Path)
+    fl = sub.add_parser("filters")
+    fl.add_argument("--project", type=Path, required=True)
+    fl.add_argument("--out", type=Path, required=True)
+    fl.add_argument("--no-auto", action="store_true")
+    fl.add_argument("--filters", nargs="*", default=[])
     lg = sub.add_parser("logs")
     lg.add_argument("--run", type=Path, required=True)
     lg.add_argument("--files", nargs="*", type=Path, default=[])
@@ -141,6 +317,13 @@ def main() -> int:
     lg.add_argument("--baseline", type=Path)
     lg.add_argument("--ignore", nargs="*", default=[])
     args = ap.parse_args()
+
+    if args.cmd == "filters":
+        doc = automation_filters(args.project, args.filters, not args.no_auto)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        print_filters(doc)
+        return 0
 
     baseline = None
     if args.baseline and args.baseline.exists():
