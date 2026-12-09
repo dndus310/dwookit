@@ -302,6 +302,31 @@ bool FDwoCanvasBindingTest::RunTest(const FString& Parameters)
 		UTextBlock* Title = FindWidget<UTextBlock>(Blueprint, TEXT("Title"));
 		TestTrue(TEXT("Title bound as variable"), Title && Title->bIsVariable);
 
+		// Reimport with the ids moved (a layer inserted before Title, as generated ids do): the bound name follows
+		// the node that declares it, not the record of the id it used to have.
+		const FString Shifted = FString::Printf(TEXT(R"({"schema":"designbridge/1","documents":[{"id":"B:1","name":"Bound","parentClass":"%s","root":
+			{"id":"B:1","name":"Bound","type":"frame","box":{"x":0,"y":0,"w":300,"h":160},"layout":{"mode":"vertical","gap":8,"padding":[8,8,8,8]},"children":[
+				{"id":"B:2","name":"Subtitle","type":"text","box":{"x":8,"y":8,"w":100,"h":20},"text":{"content":"Inserted","font":{"family":"Roboto","style":"Regular","size":12}}},
+				{"id":"B:3","name":"btn_Confirm","type":"frame","box":{"x":8,"y":36,"w":120,"h":36},"fills":[{"type":"solid","color":[0.1,0.5,0.9,1]}]},
+				{"id":"B:4","name":"$Title","type":"text","box":{"x":8,"y":80,"w":100,"h":20},"text":{"content":"Bound title","font":{"family":"Roboto","style":"Regular","size":16}}}
+			]}}]})"), *Parent);
+		FDwoCanvasReport ShiftReport;
+		TestTrue(TEXT("shifted reimport"), Import(Shifted, ShiftReport));
+		TestFalse(TEXT("shifted reimport has no errors"), ShiftReport.HasErrors());
+		Blueprint = LoadWbp(FString(TestRoot) / TEXT("Bindings/WBP_Bound"));
+		UTextBlock* Moved = FindWidget<UTextBlock>(Blueprint, TEXT("Title"));
+		TestTrue(TEXT("Title still bound after ids moved"), Moved && Moved->bIsVariable && Moved->GetText().ToString() == TEXT("Bound title"));
+		TestNull(TEXT("no Title_1"), FindWidget<UWidget>(Blueprint, TEXT("Title_1")));
+
+		// Reset with a new id scheme: every old record entry is gone, its names must not stay reserved for bound nodes.
+		FString Renumbered = Shifted.Replace(TEXT("\"id\":\"B:"), TEXT("\"id\":\"R:"));
+		FDwoCanvasReport ResetReport;
+		TestTrue(TEXT("reset import with new ids"), Import(Renumbered, ResetReport, true));
+		TestFalse(TEXT("reset import has no errors"), ResetReport.HasErrors());
+		Blueprint = LoadWbp(FString(TestRoot) / TEXT("Bindings/WBP_Bound"));
+		TestNotNull(TEXT("Title bound after reset"), FindWidget<UTextBlock>(Blueprint, TEXT("Title")));
+		TestNull(TEXT("no Title_1 after reset"), FindWidget<UWidget>(Blueprint, TEXT("Title_1")));
+
 		// Missing required BindWidget -> reported as an error (and the blueprint does not compile)
 		const FString Bad = FString::Printf(TEXT(R"({"schema":"designbridge/1","documents":[{"id":"B:9","name":"Unbound","parentClass":"%s","root":
 			{"id":"B:9","name":"Unbound","type":"frame","box":{"x":0,"y":0,"w":300,"h":120},"children":[

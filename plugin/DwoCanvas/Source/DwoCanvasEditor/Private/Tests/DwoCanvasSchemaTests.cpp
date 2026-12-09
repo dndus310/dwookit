@@ -32,9 +32,11 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+// Names here differ from DwoCanvasTests.cpp: both files bring their helpers in with a using-directive, and a unity
+// build (the default when the plugin is outside the git working set, as connect makes it) puts them in one file.
 namespace DwoCanvasContractTests
 {
-	const TCHAR* Root = TEXT("/Game/DwoCanvasTests/Contract");
+	const TCHAR* ContractRoot = TEXT("/Game/DwoCanvasTests/Contract");
 
 	struct FScoped
 	{
@@ -49,7 +51,7 @@ namespace DwoCanvasContractTests
 			WidgetFolder = S->WidgetFolder; ComponentFolder = S->ComponentFolder; TextureFolder = S->TextureFolder;
 			RecordDirectory = S->RecordDirectory; DraftFolder = S->DraftFolder; NumberTokens = S->NumberTokenOverrides;
 			ColorTokens = S->ColorTokenOverrides; bStrict = S->bStrictSchema;
-			const FString Dir = FString(Root) / Sub;
+			const FString Dir = FString(ContractRoot) / Sub;
 			S->WidgetFolder = Dir; S->ComponentFolder = Dir / TEXT("Components"); S->TextureFolder = Dir / TEXT("Textures");
 			S->RecordDirectory = TEXT("Saved/DwoCanvasTests/Records"); S->DraftFolder = Dir / TEXT("Drafts");
 			S->NumberTokenOverrides.Reset(); S->ColorTokenOverrides.Reset(); S->bStrictSchema = true;
@@ -66,7 +68,7 @@ namespace DwoCanvasContractTests
 	{
 		if (UEditorAssetSubsystem* Assets = GEditor ? GEditor->GetEditorSubsystem<UEditorAssetSubsystem>() : nullptr)
 		{
-			const FString Dir = FString(Root) / Sub;
+			const FString Dir = FString(ContractRoot) / Sub;
 			if (Assets->DoesDirectoryExist(Dir))
 			{
 				Assets->DeleteDirectory(Dir);
@@ -75,7 +77,7 @@ namespace DwoCanvasContractTests
 		IFileManager::Get().DeleteDirectory(*FPaths::Combine(FPaths::ProjectDir(), TEXT("Saved/DwoCanvasTests/Records/Game/DwoCanvasTests/Contract"), Sub), false, true);
 	}
 
-	bool Import(const FString& Json, FDwoCanvasReport& Report, const FString& Dir = FPaths::ProjectDir(), bool bVisualDiff = false)
+	bool ContractImport(const FString& Json, FDwoCanvasReport& Report, const FString& Dir = FPaths::ProjectDir(), bool bVisualDiff = false)
 	{
 		FDwoCanvasImportOptions Options;
 		Options.bVisualDiff = bVisualDiff;
@@ -167,7 +169,7 @@ bool FDwoCanvasSchemaValidationTest::RunTest(const FString& Parameters)
 	FScoped Scoped(TEXT("Schema"));
 	AddExpectedError(TEXT("Schema:"), EAutomationExpectedErrorFlags::Contains, 0);
 	FDwoCanvasReport Report;
-	TestFalse(TEXT("import refused"), Import(TEXT(R"({"schema":"dwocanvas/2","documents":[{"id":"d","name":"D","root":{"id":"r","name":"R","type":"blob"}}]})"), Report));
+	TestFalse(TEXT("import refused"), ContractImport(TEXT(R"({"schema":"dwocanvas/2","documents":[{"id":"d","name":"D","root":{"id":"r","name":"R","type":"blob"}}]})"), Report));
 	TestTrue(TEXT("schema error reported"), Report.HasErrors());
 	return true;
 }
@@ -233,8 +235,8 @@ bool FDwoCanvasRolesTest::RunTest(const FString& Parameters)
 				{"id":"n","name":"btn_NotARole","type":"frame","role":"auto","box":{"x":0,"y":170,"w":50,"h":20},"fills":[{"type":"solid","color":[1,1,1,1]}]}
 			]}}]})");
 		FDwoCanvasReport Report;
-		TestTrue(TEXT("import"), Import(Json, Report));
-		UWidgetBlueprint* Blueprint = Load(FString(Root) / TEXT("Roles/WBP_Roles"));
+		TestTrue(TEXT("import"), ContractImport(Json, Report));
+		UWidgetBlueprint* Blueprint = Load(FString(ContractRoot) / TEXT("Roles/WBP_Roles"));
 		UButton* Apply = Find<UButton>(Blueprint, TEXT("Apply"));
 		TestTrue(TEXT("role button + widgetName"), Apply && Apply->bIsVariable);
 		USlider* Volume = Find<USlider>(Blueprint, TEXT("Volume"));
@@ -267,9 +269,9 @@ bool FDwoCanvasTokensTest::RunTest(const FString& Parameters)
 				{"id":"b","name":"Second","type":"rectangle","box":{"x":52,"y":0,"w":40,"h":40},"fills":[{"type":"solid","color":[0,0,0,1],"colorToken":"color.missing"}]}
 			]}}]})");
 		FDwoCanvasReport Report;
-		TestTrue(TEXT("import"), Import(Json, Report));
+		TestTrue(TEXT("import"), ContractImport(Json, Report));
 		TestTrue(TEXT("undefined token warned"), HasEntry(Report, EDwoCanvasSeverity::Warning, TEXT("color.missing")));
-		UWidgetBlueprint* Blueprint = Load(FString(Root) / TEXT("Tokens/WBP_Tokens"));
+		UWidgetBlueprint* Blueprint = Load(FString(ContractRoot) / TEXT("Tokens/WBP_Tokens"));
 		UImage* Swatch = Find<UImage>(Blueprint, TEXT("Swatch"));
 		TestNotNull(TEXT("swatch"), Swatch);
 		if (Swatch)
@@ -285,7 +287,7 @@ bool FDwoCanvasTokensTest::RunTest(const FString& Parameters)
 		// Project overrides win over the document
 		Scoped.S->NumberTokenOverrides.Add(TEXT("space.md"), 20.f);
 		FDwoCanvasReport Report2;
-		TestTrue(TEXT("reimport"), Import(Json, Report2));
+		TestTrue(TEXT("reimport"), ContractImport(Json, Report2));
 		Second = Find<UImage>(Blueprint, TEXT("Second"));
 		Slot = Second ? Cast<UHorizontalBoxSlot>(Second->Slot) : nullptr;
 		TestTrue(TEXT("override gap 20"), Slot && FMath::IsNearlyEqual(Slot->GetPadding().Left, 20.f));
@@ -314,8 +316,8 @@ bool FDwoCanvasRoleHandlerTest::RunTest(const FString& Parameters)
 				{"id":"y","name":"Unknown","type":"frame","role":"x-unknown","box":{"x":100,"y":10,"w":60,"h":24},"fills":[{"type":"solid","color":[0,1,0,1]}]}
 			]}}]})");
 		FDwoCanvasReport Report;
-		TestTrue(TEXT("import"), Import(Json, Report));
-		UWidgetBlueprint* Blueprint = Load(FString(Root) / TEXT("Handler/WBP_Handler"));
+		TestTrue(TEXT("import"), ContractImport(Json, Report));
+		UWidgetBlueprint* Blueprint = Load(FString(ContractRoot) / TEXT("Handler/WBP_Handler"));
 		UBorder* Badge = Find<UBorder>(Blueprint, TEXT("NewBadge"));
 		TestNotNull(TEXT("handler built a Border"), Badge);
 		TestTrue(TEXT("handler colored it"), Badge && Badge->GetBrushColor().Equals(FLinearColor::Red, 0.01f));
@@ -325,7 +327,7 @@ bool FDwoCanvasRoleHandlerTest::RunTest(const FString& Parameters)
 
 		// Kept across re-import like built-in widgets
 		FDwoCanvasReport Report2;
-		TestTrue(TEXT("reimport"), Import(Json, Report2));
+		TestTrue(TEXT("reimport"), ContractImport(Json, Report2));
 		TestEqual(TEXT("nothing kept as edited"), Report2.KeptEdited, 0);
 	}
 	Clean(TEXT("Handler"));
@@ -348,14 +350,14 @@ bool FDwoCanvasDraftTest::RunTest(const FString& Parameters)
 					"fills":[{"type":"solid","color":[0.5,0.5,0.5,1]}]}
 			]}}]})");
 		FDwoCanvasReport Report;
-		TestTrue(TEXT("import"), Import(Json, Report));
+		TestTrue(TEXT("import"), ContractImport(Json, Report));
 		TestTrue(TEXT("draft flagged"), Report.bDraft);
 		TestTrue(TEXT("low confidence warned"), HasEntry(Report, EDwoCanvasSeverity::Warning, TEXT("low confidence (30%)")));
-		const FString Draft = FString(Root) / TEXT("Draft/Drafts/WBP_Sketch");
+		const FString Draft = FString(ContractRoot) / TEXT("Draft/Drafts/WBP_Sketch");
 		TestNotNull(TEXT("written to the draft folder"), Load(Draft));
 
 		FDwoCanvasReport Report2;
-		TestTrue(TEXT("second import"), Import(Json, Report2));
+		TestTrue(TEXT("second import"), ContractImport(Json, Report2));
 		TestNotNull(TEXT("second draft is a new blueprint"), Load(Draft + TEXT("_2")));
 		TestFalse(TEXT("no re-import record"), IFileManager::Get().FileExists(*FDwoCanvasImportRecord::GetRecordFile(Draft)));
 	}
@@ -383,7 +385,7 @@ bool FDwoCanvasAllSamplesTest::RunTest(const FString& Parameters)
 			const FString Path = FPaths::Combine(PluginDir(), TEXT("Samples"), File);
 			FFileHelper::LoadFileToString(Json, *Path);
 			FDwoCanvasReport Report;
-			const bool bOk = Import(Json, Report, FPaths::GetPath(Path));
+			const bool bOk = ContractImport(Json, Report, FPaths::GetPath(Path));
 			TestTrue(FString::Printf(TEXT("%s imports"), *File), bOk);
 			for (const FDwoCanvasReport::FEntry& Entry : Report.Entries)
 			{
@@ -440,7 +442,7 @@ bool FDwoCanvasConformanceTest::RunTest(const FString& Parameters)
 			}
 
 			FDwoCanvasReport Report;
-			TestTrue(FString::Printf(TEXT("%s imports"), *Name), Import(Json, Report, FPaths::GetPath(Case), true));
+			TestTrue(FString::Printf(TEXT("%s imports"), *Name), ContractImport(Json, Report, FPaths::GetPath(Case), true));
 			bool bCompared = false;
 			for (const FDwoCanvasReport::FDocumentResult& Result : Report.Documents)
 			{
@@ -477,8 +479,8 @@ bool FDwoCanvasTextMetricsTest::RunTest(const FString& Parameters)
 				{"id":"c","name":"SpacedPercent","type":"text","box":{"x":0,"y":40,"w":200,"h":16},"text":{"content":"SPACED","font":{"family":"Roboto","weight":400,"size":16},"letterSpacing":{"unit":"percent","value":10}}}
 			]}}]})");
 		FDwoCanvasReport Report;
-		TestTrue(TEXT("import"), Import(Json, Report));
-		UWidgetBlueprint* Blueprint = Load(FString(Root) / TEXT("Text/WBP_Text"));
+		TestTrue(TEXT("import"), ContractImport(Json, Report));
+		UWidgetBlueprint* Blueprint = Load(FString(ContractRoot) / TEXT("Text/WBP_Text"));
 
 		UTextBlock* Heavy = Find<UTextBlock>(Blueprint, TEXT("Heavy"));
 		TestTrue(TEXT("weight 700 without style -> Bold"), Heavy && Heavy->GetFont().TypefaceFontName == FName(TEXT("Bold")));

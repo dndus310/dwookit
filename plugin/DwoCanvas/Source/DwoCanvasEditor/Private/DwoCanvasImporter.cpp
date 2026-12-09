@@ -997,6 +997,12 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 	FName UniqueName(FDocContext& C, const FString& Base) const
 	{
 		FName Name(*Base);
+		// A name the C++ parent binds (BindWidget) must be exact. An old record entry only reserves it for a widget
+		// that may come back; when nothing holds the name now, the bound node takes it instead of getting "_1".
+		if (C.BindAll.Contains(Name) && !C.UsedNames.Contains(Name) && !FindObjectFast<UObject>(C.Tree, Name))
+		{
+			return Name;
+		}
 		int32 Suffix = 1;
 		while (C.UsedNames.Contains(Name) || C.ReservedNames.Contains(Name) || FindObjectFast<UObject>(C.Tree, Name))
 		{
@@ -1035,7 +1041,18 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 			}
 
 			C.ReservedNames.Remove(Old->WidgetName);
-			Name = (!C.UsedNames.Contains(Old->WidgetName) && !FindObjectFast<UObject>(C.Tree, Old->WidgetName)) ? Old->WidgetName : UniqueName(C, BaseName);
+			const FName Wanted(*BaseName);
+			if (Old->WidgetName != Wanted && (C.BindAll.Contains(Wanted) || C.BindAll.Contains(Old->WidgetName)))
+			{
+				// A bound name (BindWidget) belongs to the node that declares it. When a node now carries a bound
+				// name, or its record holds a bound name the node no longer has (layer renamed, or the ids moved),
+				// the binding wins over the record; otherwise the C++ parent gets "_1" or the wrong widget.
+				Name = UniqueName(C, BaseName);
+			}
+			else
+			{
+				Name = (!C.UsedNames.Contains(Old->WidgetName) && !FindObjectFast<UObject>(C.Tree, Old->WidgetName)) ? Old->WidgetName : UniqueName(C, BaseName);
+			}
 			++Report->Regenerated;
 		}
 		else
