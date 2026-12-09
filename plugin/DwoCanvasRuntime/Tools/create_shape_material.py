@@ -1,4 +1,4 @@
-# DwoCanvas - builds /DwoCanvas/Materials/M_DwoCanvasShape (UI domain SDF rounded rectangle).
+# DwoCanvasRuntime - builds /DwoCanvasRuntime/Materials/M_DwoCanvasShape (UI domain SDF rounded rectangle).
 #
 # UnrealEditor-Cmd.exe <Project>.uproject -run=pythonscript -script="<this file>"
 #
@@ -6,7 +6,7 @@
 
 import unreal
 
-PACKAGE_DIR = "/DwoCanvas/Materials"
+PACKAGE_DIR = "/DwoCanvasRuntime/Materials"
 NAME = "M_DwoCanvasShape"
 
 HLSL = r"""

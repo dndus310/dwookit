@@ -127,7 +127,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Appearance", meta = (EditCondition = "bDrawBackground"))
 	FDwoCanvasShapeStyle Background;
 
-	/** Empty = /DwoCanvas/Materials/M_DwoCanvasShape. Only loaded when the background needs it. */
+	/** Empty = /DwoCanvasRuntime/Materials/M_DwoCanvasShape. Only loaded when the background needs it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Appearance", meta = (EditCondition = "bDrawBackground"))
 	TObjectPtr<UMaterialInterface> ShapeMaterial;
 

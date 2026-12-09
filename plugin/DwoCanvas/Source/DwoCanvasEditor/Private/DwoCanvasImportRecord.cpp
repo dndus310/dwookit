@@ -155,9 +155,9 @@ FString FDwoCanvasImportRecord::ComputeLegacyWidgetHash(const UWidget* Widget)
 	{
 		return FString();
 	}
-	// Reverse of the DesignBridge -> DwoCanvas rename (see Config/DefaultDwoCanvas.ini CoreRedirects)
+	// Reverse of the DesignBridge -> DwoCanvas rename (see DwoCanvasRuntime's Config/DefaultDwoCanvasRuntime.ini CoreRedirects)
 	static const TPair<const TCHAR*, const TCHAR*> Names[] = {
-		{ TEXT("/DwoCanvas/Materials/M_DwoCanvasShape"), TEXT("/DesignBridge/Materials/M_DesignShape") },
+		{ TEXT("/DwoCanvasRuntime/Materials/M_DwoCanvasShape"), TEXT("/DesignBridge/Materials/M_DesignShape") },
 		{ TEXT("M_DwoCanvasShape"), TEXT("M_DesignShape") },
 		{ TEXT("DwoCanvasRuntime"), TEXT("DesignBridgeRuntime") },
 		{ TEXT("DwoCanvasFrameSlot"), TEXT("DesignFrameSlot") },
@@ -172,9 +172,22 @@ FString FDwoCanvasImportRecord::ComputeLegacyWidgetHash(const UWidget* Widget)
 	return FMD5::HashAnsiString(*Text);
 }
 
+FString FDwoCanvasImportRecord::ComputeSplitLegacyWidgetHash(const UWidget* Widget)
+{
+	if (!Widget)
+	{
+		return FString();
+	}
+	// DwoCanvas 0.2 shipped the shape material in the DwoCanvas plugin; records written then hash that path.
+	FString Text = WidgetHashText(Widget);
+	Text.ReplaceInline(TEXT("/DwoCanvasRuntime/Materials/M_DwoCanvasShape"), TEXT("/DwoCanvas/Materials/M_DwoCanvasShape"), ESearchCase::CaseSensitive);
+	return FMD5::HashAnsiString(*Text);
+}
+
 bool FDwoCanvasImportRecord::IsEdited(const UWidget* Widget, const FDwoCanvasRecordEntry& Entry)
 {
-	return ComputeWidgetHash(Widget) != Entry.Hash && ComputeLegacyWidgetHash(Widget) != Entry.Hash;
+	return ComputeWidgetHash(Widget) != Entry.Hash && ComputeLegacyWidgetHash(Widget) != Entry.Hash
+		&& ComputeSplitLegacyWidgetHash(Widget) != Entry.Hash;
 }
 
 namespace

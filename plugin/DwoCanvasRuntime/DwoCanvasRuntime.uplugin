@@ -1,0 +1,19 @@
+{
+	"FileVersion": 3,
+	"Version": 3,
+	"VersionName": "0.3.0",
+	"FriendlyName": "DwoCanvas Runtime",
+	"Description": "dwookit tool DwoCanvas, runtime part: the extension widgets (DwoCanvasShape, DwoCanvasFrame) and the shape material that Widget Blueprints made by DwoCanvas use in the game. Packaged only when a widget uses it.",
+	"Category": "UI",
+	"CreatedBy": "",
+	"CanContainContent": true,
+	"IsBetaVersion": true,
+	"EnabledByDefault": false,
+	"Modules": [
+		{
+			"Name": "DwoCanvasRuntime",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

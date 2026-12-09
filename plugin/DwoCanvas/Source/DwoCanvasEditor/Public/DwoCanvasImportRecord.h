@@ -39,6 +39,9 @@ struct DWOCANVASEDITOR_API FDwoCanvasImportRecord
 	/** Same hash computed with the names of the older DesignBridge plugin (records written before the rename). */
 	static FString ComputeLegacyWidgetHash(const UWidget* Widget);
 
+	/** Same hash with the shape material at its DwoCanvas 0.2 path (/DwoCanvas/Materials), before the runtime split. */
+	static FString ComputeSplitLegacyWidgetHash(const UWidget* Widget);
+
 	/** True when the widget differs from its record (current or legacy naming). */
 	static bool IsEdited(const UWidget* Widget, const FDwoCanvasRecordEntry& Entry);
 };

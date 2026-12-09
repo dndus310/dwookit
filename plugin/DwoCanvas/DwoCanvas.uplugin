@@ -1,23 +1,27 @@
 {
 	"FileVersion": 3,
-	"Version": 2,
-	"VersionName": "0.2.0",
+	"Version": 3,
+	"VersionName": "0.3.0",
 	"FriendlyName": "DwoCanvas",
-	"Description": "dwookit tool: turns tool-neutral design documents (dwocanvas/2 JSON from Figma, HTML, inference or hand-written) into Widget Blueprint designer trees, with incremental re-import, C++ binding checks, visual diff and extension widgets.",
+	"Description": "dwookit tool: turns tool-neutral design documents (dwocanvas/2 JSON from Figma, HTML, inference or hand-written) into Widget Blueprint designer trees, with incremental re-import, C++ binding checks, visual diff and extension widgets. Editor only; the widgets the game needs are in DwoCanvasRuntime.",
 	"Category": "UI",
 	"CreatedBy": "",
-	"CanContainContent": true,
+	"CanContainContent": false,
 	"IsBetaVersion": true,
 	"Modules": [
-		{
-			"Name": "DwoCanvasRuntime",
-			"Type": "Runtime",
-			"LoadingPhase": "Default"
-		},
 		{
 			"Name": "DwoCanvasEditor",
 			"Type": "Editor",
 			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "DwoCanvasRuntime",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		}
 	]
 }

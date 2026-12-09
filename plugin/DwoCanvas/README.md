@@ -15,18 +15,22 @@ dwookit가 제공하는 도구 중 하나입니다. **정해진 시안 규격(dw
 ```
 
 ## 구성
+DwoCanvas는 플러그인 두 개입니다. 이 폴더(`DwoCanvas`)는 에디터 전용이고, 게임에 들어가는 위젯은 [`../DwoCanvasRuntime`](../DwoCanvasRuntime/README.md)에 있습니다. 에디터 플러그인은 런타임 플러그인에 의존하며(`.uplugin`의 `Plugins`, `TargetAllowList: Editor`), 그래서 에디터에서는 런타임이 항상 로드되고 게임 빌드에는 이 의존이 적용되지 않습니다.
+
 | 위치 | 내용 |
 |---|---|
-| `Source/DwoCanvasRuntime` | 게임에 포함되는 확장 위젯: `UDwoCanvasShape`, `UDwoCanvasFrame`, `FDwoCanvasShapeStyle` |
+| `../DwoCanvasRuntime/Source/DwoCanvasRuntime` | 게임에 포함되는 확장 위젯: `UDwoCanvasShape`, `UDwoCanvasFrame`, `FDwoCanvasShapeStyle` (런타임 플러그인) |
 | `Source/DwoCanvasEditor` | 임포터, 스키마 검증(`FDwoCanvasSchema`), 역할 처리기(`IDwoCanvasRoleHandler`), 설정, 재임포트 기록, 시안 비교, 결과 창, 메뉴·Python·커맨드릿, 자동화 테스트 |
-| `Content/Materials/M_DwoCanvasShape` | 그라데이션·테두리·점선·그림자용 UI 머티리얼 (`Tools/create_shape_material.py`로 재생성) |
+| `../DwoCanvasRuntime/Content/Materials/M_DwoCanvasShape` | 그라데이션·테두리·점선·그림자용 UI 머티리얼, `/DwoCanvasRuntime/Materials/M_DwoCanvasShape` (`../DwoCanvasRuntime/Tools/create_shape_material.py`로 재생성) |
 | `Schema/dwocanvas.schema.json` | 현재 규격 (v2). `designbridge-1.schema.json`은 이전 규격 |
-| `Config/DefaultDwoCanvas.ini` | 이전 이름(DesignBridge)으로 저장된 에셋을 위한 리다이렉트 |
+| `Config/DefaultDwoCanvas.ini` | 이전 이름(DesignBridge)의 에디터 모듈 리다이렉트. 위젯·머티리얼 리다이렉트는 런타임 플러그인의 `Config/DefaultDwoCanvasRuntime.ini`에 있음 |
 | `Samples/` | 예제 시안 (v1: `sample_shop.json`, `DwoMockup.dwocanvas.json` / v2: `sample_settings.dwocanvas.json`) |
 | `Conformance/` | 적합성 케이스: 원본 도구의 렌더 이미지와 UE 렌더를 비교 |
 
 ## 설치와 사용
-- dwookit로 설치합니다: `dwookit.bat canvas-install <프로젝트>`. 원본은 dwookit에 있고, 플러그인은 `Plugins/__DwoCanvas`에 복사됩니다(git에서 숨김).
+- dwookit로 설치합니다: `dwookit.bat canvas-install <프로젝트>`. 원본은 dwookit에 있고, 이 플러그인은 `Plugins/__DwoCanvas`, 런타임은 `Plugins/__DwoCanvasRuntime`에 복사됩니다(둘 다 git에서 숨김).
+  - 런타임은 쓰는 곳이 있을 때만 패키지에 들어갑니다. `Content` 에셋이나 프로젝트 `Build.cs`가 `DwoCanvasRuntime`을 쓰면 dwookit가 설치·`canvas-import`·`package` 때 `EnabledByDefault`를 켜고, 없으면 끕니다.
+  - 이 에디터 플러그인의 코드와 에셋은 패키지에 들어가지 않습니다. 런타임이 패키지에 들어갈 때는 언리얼 빌드 도구가 이 플러그인의 `.uplugin`과 설정 파일도 함께 넣어(이미 켜진 런타임을 의존 플러그인으로 다시 찾을 때 `TargetAllowList`를 보지 않음) 게임 로그에 `Mounting Project plugin DwoCanvas`가 보이지만, 모듈이 없어 아무것도 로드하지 않습니다.
   - `canvas-remove`나 `uninstall` 때 지워집니다. `canvas-remove`는 생성된 위젯이 런타임 모듈을 쓰고 있으면 멈추고 알려 주고, `uninstall`은 위젯과 가져오기 기록을 함께 지울지 남길지 묻습니다.
   - 생성된 위젯을 여는 다른 PC에도 DwoCanvas가 설치되어 있어야 합니다.
 - **가져오기 방법**

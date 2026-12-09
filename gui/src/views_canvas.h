@@ -71,7 +71,7 @@ static void DrawCanvasNav(App& app)
 		ImGui::BeginDisabled(!idle || !app.attached);
 		if (PrimaryButton((std::string(ICON_DOWNLOAD) + "  설치").c_str(), ImVec2(-FLT_MIN, 0))) app.Run("tool install canvas");
 		ImGui::EndDisabled();
-		Tooltip(app.attached ? "미리 빌드한 에디터 바이너리와 소스를 Plugins/__DwoCanvas에 복사합니다. git 변경 목록에 나타나지 않으며, DwoCanvas나 dwookit를 제거하면 함께 지워집니다."
+		Tooltip(app.attached ? "미리 빌드한 에디터 바이너리와 소스를 Plugins/__DwoCanvas(가져오기, 에디터 전용)와 Plugins/__DwoCanvasRuntime(위젯이 게임에서 쓰는 런타임)에 복사합니다. 런타임은 그것을 쓰는 에셋이 있을 때만 패키지에 들어갑니다. git 변경 목록에 나타나지 않으며, DwoCanvas나 dwookit를 제거하면 함께 지워집니다."
 		                     : "먼저 런처에서 프로젝트를 연결하세요.");
 	}
 	else
@@ -343,7 +343,8 @@ static void DrawCanvasInspector(App& app)
 	KeyValue("런타임 모듈", "DwoCanvasRuntime", 80);
 	KeyValue("에디터 모듈", "DwoCanvasEditor", 80);
 	ImGui::PushTextWrapPos(0);
-	TextDim("원본은 dwookit에 있고 Plugins/__DwoCanvas에 설치됩니다(git에서 숨김). 생성된 위젯 블루프린트가 DwoCanvasRuntime을 쓰므로, "
+	TextDim("원본은 dwookit에 있고 Plugins/__DwoCanvas(에디터)와 Plugins/__DwoCanvasRuntime(런타임)에 설치됩니다(git에서 숨김). "
+	        "런타임은 그것을 쓰는 에셋이 있을 때만 패키지에 들어갑니다. 생성된 위젯 블루프린트가 DwoCanvasRuntime을 쓰므로, "
 	        "그런 위젯이 남아 있으면 DwoCanvas 제거와 dwookit 제거를 멈추고 알려 줍니다. 위젯을 여는 다른 PC에도 DwoCanvas가 설치되어 있어야 합니다.");
 	ImGui::PopTextWrapPos();
 

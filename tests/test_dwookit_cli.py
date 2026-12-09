@@ -32,6 +32,49 @@ def write(path: Path, text: str) -> Path:
     return path
 
 
+def find_engine_version(association: str):
+    """Version (5.7.x) of the launcher-installed engine dwookit.ps1 resolves for an association, or None."""
+    dat = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Epic" / "UnrealEngineLauncher" / "LauncherInstalled.dat"
+    try:
+        entries = json.loads(dat.read_text(encoding="utf-8-sig"))["InstallationList"]
+    except (OSError, ValueError, KeyError):
+        return None
+    for e in entries:
+        if e.get("AppName") == f"UE_{association}":
+            try:
+                v = json.loads((Path(e["InstallLocation"]) / "Engine" / "Build" / "Build.version").read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                return None
+            return f"{v['MajorVersion']}.{v['MinorVersion']}.{v['PatchVersion']}"
+    return None
+
+
+def plugin_build_hash(name: str) -> str:
+    """The plugin-cache key dwookit.ps1 computes (Get-PluginBuildHash), taken from the script itself so the test
+    follows its rules: the functions and $PluginBuildDirs are read from the script's syntax tree and run."""
+    script = r"""
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
+$want = @('Get-PluginSourceFiles', 'Get-PluginSourceHash', 'Get-PluginDeps', 'Get-PluginBuildHash', 'Get-TextHash')
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+    if ($want -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)) }
+}
+foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $false)) {
+    if ($a.Left.Extent.Text -eq '$PluginBuildDirs') { . ([scriptblock]::Create($a.Extent.Text)) }
+}
+$SystemDir = $args[1]
+Get-PluginBuildHash $args[2]
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        ps1 = Path(tmp) / "hash.ps1"
+        ps1.write_text(script, encoding="utf-8")
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), str(FORGE), str(ROOT), name],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+    lines = r.stdout.strip().splitlines()
+    if r.returncode != 0 or not lines:
+        raise RuntimeError(f"could not compute the build hash of {name}: {r.stderr}")
+    return lines[-1]
+
+
 @unittest.skipUnless(HAS_POWERSHELL, "needs Windows PowerShell")
 class ForgeCliTests(unittest.TestCase):
     def setUp(self):
@@ -221,12 +264,17 @@ class ForgeCliTests(unittest.TestCase):
 
     # ------------------------------------------------------------------ DwoCanvas
 
-    def make_canvas(self, managed=True):
-        # Managed: Plugins/__DwoCanvas with the dwookit marker. Otherwise the project's own Plugins/DwoCanvas.
+    def make_canvas(self, managed=True, runtime=False):
+        # Managed: Plugins/__DwoCanvas with the dwookit marker (the 0.2 one-plugin layout, or with runtime=True the
+        # current one with Plugins/__DwoCanvasRuntime). Otherwise the project's own Plugins/DwoCanvas.
         plugin = self.project / "Plugins" / ("__DwoCanvas" if managed else "DwoCanvas")
         write(plugin / "DwoCanvas.uplugin", json.dumps({"FileVersion": 3, "VersionName": "0.2.0"}))
         if managed:
             write(plugin / ".dwookit-managed", "installed by dwookit")
+        if runtime:
+            rt = self.project / "Plugins" / "__DwoCanvasRuntime"
+            write(rt / "DwoCanvasRuntime.uplugin", json.dumps({"FileVersion": 3, "VersionName": "0.3.0", "EnabledByDefault": False}))
+            write(rt / ".dwookit-managed", "installed by dwookit")
         return plugin
 
     def make_widget_user(self):
@@ -385,6 +433,130 @@ class ForgeCliTests(unittest.TestCase):
         self.assertIn(code, (0, 3), out)
         self.assertTrue(plugin.exists())
 
+    # DwoCanvas 0.3: editor plugin and runtime plugin. The engine is needed only to resolve the project's
+    # engine version; the builds come from a seeded plugin cache, so nothing is compiled.
+
+    def seed_canvas_builds(self):
+        version = find_engine_version("5.7")
+        if not version:
+            self.skipTest("UE 5.7 is not installed (dwookit.ps1 resolves the engine before using the build cache)")
+        for name, module in (("DwoCanvas", "DwoCanvasEditor"), ("DwoCanvasRuntime", "DwoCanvasRuntime")):
+            build = self.appdata / "dwookit" / "plugin-cache" / f"{version}-{name}-{plugin_build_hash(name)}"
+            shutil.copy(ROOT / "plugin" / name / f"{name}.uplugin", write(build / f"{name}.uplugin", ""))
+            write(build / "Binaries" / "Win64" / f"UnrealEditor-{module}.dll", "built")
+
+    def uplugin(self, folder, name):
+        return json.loads((self.project / "Plugins" / folder / f"{name}.uplugin").read_text(encoding="utf-8-sig"))
+
+    def test_canvas_install_puts_the_runtime_in_its_own_plugin(self):
+        self.seed_canvas_builds()
+        self.connect_fake()
+        old = self.make_canvas()   # 0.2 layout: one plugin with the runtime inside
+        write(old / "Source" / "DwoCanvasRuntime" / "DwoCanvasRuntime.Build.cs", "// 0.2")
+        code, out = self.forge("tool", "install", "canvas")
+        self.assertEqual(code, 0, out)
+        editor, runtime = self.project / "Plugins" / "__DwoCanvas", self.project / "Plugins" / "__DwoCanvasRuntime"
+        for d in (editor, runtime):
+            self.assertTrue((d / ".dwookit-managed").exists(), out)
+        self.assertFalse((editor / "Source" / "DwoCanvasRuntime").exists(), "the runtime left the editor plugin")
+        self.assertTrue((runtime / "Source" / "DwoCanvasRuntime" / "DwoCanvasRuntime.Build.cs").exists(), "source for game builds")
+        self.assertTrue((runtime / "Config" / "DefaultDwoCanvasRuntime.ini").exists(), "CoreRedirects ship with the runtime")
+        self.assertTrue((runtime / "Content" / "Materials" / "M_DwoCanvasShape.uasset").exists())
+        e = self.uplugin("__DwoCanvas", "DwoCanvas")
+        self.assertTrue(e["EnabledByDefault"])
+        self.assertFalse(e["Installed"])
+        self.assertFalse(e["CanContainContent"], "nothing of the editor plugin is staged")
+        self.assertEqual([m["Name"] for m in e["Modules"]], ["DwoCanvasEditor"])
+        self.assertEqual(e["Plugins"], [{"Name": "DwoCanvasRuntime", "Enabled": True, "TargetAllowList": ["Editor"]}])
+        r = self.uplugin("__DwoCanvasRuntime", "DwoCanvasRuntime")
+        self.assertFalse(r["EnabledByDefault"], "nothing uses it: packaged games leave it out")
+        self.assertEqual([m["Name"] for m in r["Modules"]], ["DwoCanvasRuntime"])
+        self.assertIn("stays out of packaged games", out)
+        self.assertIn("replaced by the editor and runtime plugins", out)
+        _, tools = self.tools()
+        self.assertEqual(tools["canvas"]["state"], "installed", tools["canvas"])
+        self.assertEqual(tools["canvas"]["detail"], "runtime in packaged games: no (nothing uses it)")
+
+    def test_canvas_runtime_is_packaged_only_while_something_uses_it(self):
+        self.seed_canvas_builds()
+        self.connect_fake()
+        self.assertEqual(self.forge("tool", "install", "canvas")[0], 0)
+        write(self.project / "Content" / "DwoCanvasTests" / "WBP_Test.uasset", "/Script/DwoCanvasRuntime test leftover")
+        self.forge("doctor")
+        self.assertFalse(self.uplugin("__DwoCanvasRuntime", "DwoCanvasRuntime")["EnabledByDefault"], "test leftovers do not count")
+        widget = self.make_widget_user()
+        code, out = self.forge("doctor")
+        self.assertTrue(self.uplugin("__DwoCanvasRuntime", "DwoCanvasRuntime")["EnabledByDefault"], out)
+        self.assertIn("DwoCanvasRuntime is packaged with the game: 1 asset(s) use it (Content\\UI\\WBP_Shop.uasset)", out)
+        code, out = self.forge("tool", "update", "canvas")   # a reinstall keeps the decision
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.uplugin("__DwoCanvasRuntime", "DwoCanvasRuntime")["EnabledByDefault"], out)
+        widget.unlink()
+        material = self.project / "Content" / "UI" / "MI_Card.uasset"   # its content counts too, not only its classes
+        material.write_bytes(b"\x00/DwoCanvasRuntime/Materials/M_DwoCanvasShape\x00")
+        self.forge("doctor")
+        self.assertTrue(self.uplugin("__DwoCanvasRuntime", "DwoCanvasRuntime")["EnabledByDefault"])
+        material.unlink()
+        code, out = self.forge("doctor")
+        self.assertFalse(self.uplugin("__DwoCanvasRuntime", "DwoCanvasRuntime")["EnabledByDefault"], out)
+        self.assertIn("stays out of packaged games", out)
+        write(self.project / "Source" / "Game" / "Game.Build.cs", 'PrivateDependencyModuleNames.Add("DwoCanvasRuntime");\n')
+        code, out = self.forge("doctor")
+        self.assertTrue(self.uplugin("__DwoCanvasRuntime", "DwoCanvasRuntime")["EnabledByDefault"], out)
+        self.assertIn("Game.Build.cs depends on the module", out)
+
+    def test_canvas_one_plugin_install_asks_for_the_runtime_split(self):
+        self.make_canvas()   # 0.2 layout, recorded as up to date otherwise
+        _, tools = self.tools()
+        self.connect_fake(tools={"canvas": {"version": tools["canvas"]["availableVersion"], "hash": tools["canvas"]["availableHash"]}})
+        _, tools = self.tools()
+        self.assertEqual(tools["canvas"]["state"], "update")
+        self.assertEqual(tools["canvas"]["reason"], "runtime-split")
+        code, out = self.forge("status")
+        self.assertIn("tool update canvas splits off its runtime", out)
+
+    def test_canvas_remove_takes_both_plugins_and_still_guards_users(self):
+        self.seed_canvas_builds()
+        self.connect_fake()
+        self.assertEqual(self.forge("tool", "install", "canvas")[0], 0)
+        editor, runtime = self.project / "Plugins" / "__DwoCanvas", self.project / "Plugins" / "__DwoCanvasRuntime"
+        self.make_widget_user()
+        code, out = self.forge("tool", "remove", "canvas")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("WBP_Shop.uasset", out)
+        self.assertTrue(editor.exists() and runtime.exists(), "a refusal removes neither")
+        code, out = self.forge("canvas-remove", "--force")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(editor.exists() or runtime.exists(), out)
+        self.assertIn("Plugins\\__DwoCanvasRuntime", out)
+
+    def test_canvas_runtime_left_alone_is_still_removed(self):
+        runtime = self.project / "Plugins" / "__DwoCanvasRuntime"
+        write(runtime / "DwoCanvasRuntime.uplugin", "{}")
+        write(runtime / ".dwookit-managed", "x")
+        code, out = self.forge("canvas-remove")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(runtime.exists())
+
+    def test_uninstall_removes_both_canvas_plugins_and_the_runtime_entry(self):
+        self.make_legacy_project()
+        self.make_canvas()
+        runtime = self.project / "Plugins" / "__DwoCanvasRuntime"
+        write(runtime / "DwoCanvasRuntime.uplugin", "{}")
+        write(runtime / ".dwookit-managed", "x")
+        uproject = self.project / "Game.uproject"
+        uproject.write_text(json.dumps({"FileVersion": 3, "EngineAssociation": "5.7", "Plugins": [
+            {"Name": "DwoCanvasRuntime", "Enabled": True}, {"Name": "Paper2D", "Enabled": True}]}, indent="\t"), encoding="utf-8")
+        code, out = self.forge("uninstall", "--plan-json")
+        scan = json.loads(out[out.index("{"):])
+        self.assertIn("Plugins\\__DwoCanvasRuntime", scan["Plugins"])
+        self.assertIn("DwoCanvasRuntime", scan["Uproject"])
+        code, out = self.forge("uninstall", "--delete-data")
+        self.assertIn(code, (0, 3), out)
+        self.assertFalse(runtime.exists(), out)
+        self.assertFalse((self.project / "Plugins" / "__DwoCanvas").exists())
+        self.assertEqual([p["Name"] for p in json.loads(uproject.read_text(encoding="utf-8-sig"))["Plugins"]], ["Paper2D"])
+
     def test_canvas_import_needs_the_plugin_and_a_file(self):
         code, out = self.forge("canvas-import")
         self.assertNotEqual(code, 0)
@@ -472,7 +644,7 @@ class ForgeCliTests(unittest.TestCase):
 
     def test_installed_tool_is_current_until_its_source_changes(self):
         self.connect_fake()
-        self.make_canvas()
+        self.make_canvas(runtime=True)
         _, tools = self.tools()
         self.assertEqual(tools["canvas"]["state"], "update", "no record (installed by an older dwookit): offer an update")
         self.assertEqual(tools["canvas"]["reason"], "unknown-version")

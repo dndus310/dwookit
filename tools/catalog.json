@@ -508,9 +508,9 @@
       "status": "ready",
       "category": "canvas",
       "command": "canvas-install, canvas-remove [--force]",
-      "description": "Installs the bundled DwoCanvas plugin (prebuilt editor binaries + source) into Plugins/__DwoCanvas (git-excluded, like DwoStateMonitor); canvas-remove and uninstall delete it. Removal is refused while any asset still references DwoCanvasRuntime (--force overrides). A 2.0.0 install in Plugins/DwoCanvas is moved there automatically.",
-      "invocation": "plugin/DwoCanvas -> <Project>/Plugins/__DwoCanvas",
-      "output": "DwoCanvasEditor, DwoCanvasRuntime modules"
+      "description": "Installs the bundled DwoCanvas as two plugins (prebuilt editor binaries + source), both git-excluded like DwoStateMonitor: Plugins/__DwoCanvas (DwoCanvasEditor: importer, editor only, never packaged) and Plugins/__DwoCanvasRuntime (DwoCanvasRuntime: the widgets and shape material generated Widget Blueprints use). The editor always loads the runtime; packaged games include it only when a Content asset or project Build.cs uses it (EnabledByDefault, set after install, after canvas-import and before package). canvas-remove and uninstall delete both. Removal is refused while any asset still references DwoCanvasRuntime (--force overrides). A 2.0.0 install in Plugins/DwoCanvas is moved to Plugins/__DwoCanvas; the one-plugin layout of 0.2 and earlier is split by tool update canvas.",
+      "invocation": "plugin/DwoCanvas -> <Project>/Plugins/__DwoCanvas, plugin/DwoCanvasRuntime -> <Project>/Plugins/__DwoCanvasRuntime",
+      "output": "DwoCanvasEditor module (editor plugin), DwoCanvasRuntime module (runtime plugin, packaged only when used)"
     },
     {
       "id": "canvas-validate",
@@ -892,7 +892,7 @@
       "tool": "canvas",
       "command": "canvas-install",
       "usage": "canvas-install",
-      "summary": "Install DwoCanvas into Plugins/__DwoCanvas."
+      "summary": "Install DwoCanvas into Plugins/__DwoCanvas and its runtime into Plugins/__DwoCanvasRuntime."
     },
     {
       "tool": "canvas",

@@ -36,7 +36,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Canvas Shape")
 	FVector2D DesiredSize = FVector2D(100.f, 100.f);
 
-	/** Shape material; empty = /DwoCanvas/Materials/M_DwoCanvasShape. Set explicitly so cooking picks it up. */
+	/** Shape material; empty = /DwoCanvasRuntime/Materials/M_DwoCanvasShape. Set explicitly so cooking picks it up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Canvas Shape")
 	TObjectPtr<UMaterialInterface> ShapeMaterial;
 

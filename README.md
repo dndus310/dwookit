@@ -5,7 +5,7 @@
 | 도구 | 하는 일 | 프로젝트에 들어가는 것 |
 |---|---|---|
 | **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
-| **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas` (숨김) |
+| **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas`, `Plugins/__DwoCanvasRuntime` (숨김) |
 | **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs` |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
 
@@ -31,11 +31,11 @@ DwoLens와 DwoStateMonitor는 프로젝트를 읽기만 하며, 언제 떼어 �
 
 | 구분 | 내용 | 처리 |
 |---|---|---|
-| 플러그인 | `Plugins/__DwoLensInspector`, `__DwoStateMonitor`, `__DwoCanvas` (dwo-Lens 1.x의 `__StateMonitor` 포함) | 항상 지움 |
+| 플러그인 | `Plugins/__DwoLensInspector`, `__DwoStateMonitor`, `__DwoCanvas`, `__DwoCanvasRuntime` (dwo-Lens 1.x의 `__StateMonitor` 포함) | 항상 지움 |
 | 실행 파일·연결 정보 | `__dwookit.bat`, `__dwookit/` (dwo-Lens 1.x의 `__dwo-lens.bat`, `__dwo-lens/` 포함) | 항상 지움 |
 | git exclude | 연결할 때 넣은 dwookit 블록 | 항상 지움 (다른 내용은 그대로) |
 | 테스트 잔여물 | `Content/DwoCanvasTests`, `Saved/DwoCanvasTests` (DwoCanvas 자동화 테스트가 남긴 빈 폴더·파일) | 항상 지움 |
-| 프로젝트 파일 등록 | `.uproject`의 `Plugins` 항목(DwoStateMonitor, DwoCanvas), `Build.cs` 의존성(`DwoStateMonitor`, `DwoCanvasRuntime`, `DwoCanvasEditor`), `Config/DefaultDwoCanvas.ini`, 에디터 개인 설정의 모듈 기록 줄 | 원본을 백업한 뒤 해당 항목만 지움. 나머지 내용과 서식은 그대로 (`--keep-references`로 건너뜀) |
+| 프로젝트 파일 등록 | `.uproject`의 `Plugins` 항목(DwoStateMonitor, DwoCanvas, DwoCanvasRuntime), `Build.cs` 의존성(`DwoStateMonitor`, `DwoCanvasRuntime`, `DwoCanvasEditor`), `Config/DefaultDwoCanvas.ini`, 에디터 개인 설정의 모듈 기록 줄 | 원본을 백업한 뒤 해당 항목만 지움. 나머지 내용과 서식은 그대로 (`--keep-references`로 건너뜀) |
 | DwoCanvas로 만든 위젯 | `canvas-import`가 만든 위젯 블루프린트·이미지(`T_DB_…`)와 가져오기 기록(`DwoCanvas/Records`) | **선택**: 삭제(`--delete-generated`) 또는 남김(`--keep-generated`). DwoCanvas 없이 열면 깨지므로 묻습니다 |
 | 실행 기록 | `__dwookit/data`, `Saved/DwoCanvas` 리포트, 성능 캡처 CSV | **선택**: 보존(`--keep-data`, `%LOCALAPPDATA%\dwookit\uninstalled\<프로젝트>-<시각>`으로 이동) 또는 삭제(`--delete-data`) |
 | 플러그인을 쓰는 코드 | `#include "StateMonitorSubsystem.h"`처럼 프로젝트 C++ 코드가 플러그인을 쓰는 줄 | 자동으로 고치지 않음. 목록을 보여 주고 확인을 받은 뒤(`--force`) 제거. 제거 후 그 줄을 지워야 빌드됨 |
@@ -247,16 +247,22 @@ __dwookit.bat sm-record --port 47740 --seconds 30   :: 창 없이 녹화 (명령
 Figma·HTML 변환기·직접 작성 등 어디서 왔든 같은 형식(`dwocanvas/2`)의 디자인 파일 `*.dwocanvas.json`을 UMG **위젯 블루프린트 디자이너 트리**로 만듭니다. 다시 가져오면 디자인이 바뀐 곳만 갱신하고, UE에서 고친 위젯은 유지합니다. 예전 `designbridge/1` JSON도 읽습니다.
 
 ```bat
-__dwookit.bat canvas-install                          :: Plugins/__DwoCanvas에 설치 (미리 빌드한 에디터 바이너리 포함, git에서 숨김)
+__dwookit.bat canvas-install                          :: Plugins/__DwoCanvas와 __DwoCanvasRuntime에 설치 (미리 빌드한 에디터 바이너리 포함, git에서 숨김)
 __dwookit.bat canvas-validate Shop.dwocanvas.json      :: 스키마·규칙 검사 (엔진 불필요, 몇 초)
 __dwookit.bat canvas-import Shop.dwocanvas.json        :: 가져오기. 리포트 경로를 출력
 __dwookit.bat canvas-import Shop.dwocanvas.json --reset --doc Shop   :: UE 수정분까지 덮어쓰기, 문서 하나만
 __dwookit.bat canvas-remove                           :: 제거 (Content의 .uasset이 DwoCanvasRuntime을 쓰면 거부, --force로 강제)
 ```
 
-- **설치 방식은 DwoStateMonitor와 같습니다.** 원본은 dwookit의 `plugin/DwoCanvas`에 있고, `canvas-install`이 `Plugins/__DwoCanvas`에 복사합니다(git에서 숨김). `canvas-remove`와 `uninstall`이 지웁니다.
+- **설치 방식은 DwoStateMonitor와 같습니다.** 원본은 dwookit의 `plugin/DwoCanvas`와 `plugin/DwoCanvasRuntime`에 있고, `canvas-install`(`tool install canvas`)이 플러그인 두 개로 복사합니다(둘 다 git에서 숨김). `canvas-remove`와 `uninstall`이 둘 다 지웁니다.
+  | 설치 위치 | 모듈 | 들어가는 곳 |
+  |---|---|---|
+  | `Plugins/__DwoCanvas` | `DwoCanvasEditor` (가져오기, 커맨드릿, 메뉴, 자동화 테스트) | 에디터만. 코드와 에셋은 패키지에 들어가지 않음(런타임이 패키지에 들어갈 때는 언리얼이 이 플러그인의 `.uplugin`과 설정만 함께 넣어 로그에 `Mounting Project plugin DwoCanvas`가 보이지만, 아무것도 로드하지 않음) |
+  | `Plugins/__DwoCanvasRuntime` | `DwoCanvasRuntime` (`UDwoCanvasShape`, `UDwoCanvasFrame`, `FDwoCanvasShapeStyle`, 머티리얼 `/DwoCanvasRuntime/Materials/M_DwoCanvasShape`) | 에디터에서는 항상 로드. 패키지에는 쓰는 곳이 있을 때만 |
+- **런타임은 쓰는 곳이 있을 때만 패키지에 들어갑니다.** `Content`의 에셋(테스트 잔여물 `Content/DwoCanvasTests` 제외)이나 프로젝트 `Build.cs`가 `DwoCanvasRuntime`을 쓰면 `Plugins/__DwoCanvasRuntime/DwoCanvasRuntime.uplugin`의 `EnabledByDefault`를 켜고, 없으면 끕니다. 설치·업데이트 직후, `canvas-import` 뒤, `package` 직전에 다시 정하고 `package`는 결과를 한 줄로 알려 줍니다. 그래서 위젯에 DwoCanvas 위젯을 하나도 쓰지 않는 프로젝트의 패키지는 DwoCanvas를 마운트하지 않습니다. 에디터에서 DwoCanvas 위젯을 직접 넣은 뒤 언리얼 에디터의 플랫폼 메뉴로 패키징한다면, 먼저 `doctor`나 `package`를 한 번 실행해 설정을 갱신하세요.
+- **0.2 이하(플러그인 하나)에서 바뀐 점.** 모듈 이름은 그대로(`/Script/DwoCanvasRuntime`)라서 저장된 위젯 블루프린트는 그대로 열립니다. 모양 머티리얼만 `/DwoCanvas/Materials/M_DwoCanvasShape`에서 `/DwoCanvasRuntime/Materials/M_DwoCanvasShape`로 옮겼고, 런타임 플러그인의 CoreRedirects가 이전 경로를 새 경로로 연결합니다. 다시 가져올 때 이전 경로로 기록된 위젯도 "UE에서 고친 위젯"으로 잘못 보지 않습니다. 예전 설치는 런처에 "런타임 플러그인 분리 → 업데이트"로 표시되고, `tool update canvas`(또는 `모두 업데이트`)가 두 플러그인으로 바꿉니다.
 - 생성된 위젯은 런타임 모듈 `DwoCanvasRuntime`(`UDwoCanvasShape`, `UDwoCanvasFrame`)을 씁니다. `canvas-remove`는 그런 에셋이 남아 있으면 멈추고 목록을 보여 줍니다(`--force`로 강제). `uninstall`은 멈추지 않고 위젯을 지울지 남길지 묻습니다. 그 위젯을 여는 다른 PC에도 DwoCanvas를 설치해야 합니다.
-- 2.0.0이 `Plugins/DwoCanvas`에 설치한 것은 다음 명령 때 `Plugins/__DwoCanvas`로 옮겨집니다.
+- 2.0.0이 `Plugins/DwoCanvas`에 설치한 것은 다음 명령 때 `Plugins/__DwoCanvas`로 옮겨지고, 업데이트로 두 플러그인이 됩니다.
 - Blueprint 전용 프로젝트도 미리 빌드한 에디터 바이너리가 들어가서 에디터가 컴파일 없이 열립니다.
 - `canvas-import`는 `UnrealEditor-Cmd <uproject> -run=DwoCanvasImport -File=<json> [-ResetOverrides] [-Doc=<이름>]`를 실행합니다. 오류가 없으면 종료 코드 0이고, 리포트는 `<프로젝트>/Saved/DwoCanvas/Reports/*.txt`에 저장됩니다. 에디터를 닫고 실행하세요. 리포트에 오류가 없는데 종료 코드가 0이 아니면 Unreal이 리포트 밖에서 남긴 오류(예: 컴파일되지 않는 다른 Widget Blueprint)이므로, 엔진 로그의 `Error:` 줄을 최대 10개와 로그 경로를 보여 줍니다.
 - `canvas-validate`는 `python -m dwocanvas validate <파일> [--json]`(`PYTHONPATH=canvas/python`)를 실행합니다.
@@ -336,7 +342,8 @@ A/
 ├─ .claude/skills/<이름>/          # (Claude Code 선택 시) library에서 고른 스킬 사본 (.dwookit-managed 표식)
 ├─ Plugins/__DwoLensInspector/    # (DwoLens) 미리 빌드된 에디터 전용 플러그인 (Source 없음, 기본 비활성)
 ├─ Plugins/__DwoStateMonitor/     # (DwoStateMonitor) 숨김
-└─ Plugins/__DwoCanvas/           # (DwoCanvas) 숨김
+├─ Plugins/__DwoCanvas/           # (DwoCanvas) 에디터 플러그인, 숨김
+└─ Plugins/__DwoCanvasRuntime/    # (DwoCanvas) 런타임 플러그인, 쓰는 곳이 있을 때만 패키지에 포함, 숨김
 ```
 
 `state.json`의 `tools`에는 도구마다 설치한 dwookit 버전, 소스 해시, 빌드한 엔진 버전이 기록됩니다. dwookit 폴더를 새 버전으로 바꿨을 때 소스 해시가 다르거나, 이전 릴리스(`VERSION`)가 설치했거나, 프로젝트 엔진이 바뀐 도구가 "업데이트 있음"으로 표시됩니다. 업데이트(`모두 업데이트`, `tool update --all`, `update`)는 플러그인 파일·설명 파일·관리 표시·기록을 지금 버전으로 다시 씁니다. 플러그인 소스가 같으면 빌드 캐시를 써서 다시 빌드하지 않습니다. 기록이 없는 DwoStateMonitor·DwoCanvas(3.0 이전 설치)도 업데이트를 권합니다.
@@ -702,7 +709,7 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 | `plugin/DwoConvert`, `tools/convert_native.py` | DwoConvert: 블루프린트 → C++ 변환기(Python), rebase·동작 비교·네트워크 검사(플러그인). rebase는 백업 뒤 에셋을 저장 |
 | `tests/qa-plugin/DwoQA`, `tests/qa-lab.ps1` | dwookit 자체 QA 전용: JSON 명세로 테스트 블루프린트를 만드는 플러그인(사용자 프로젝트에는 설치하지 않음) |
 | `plugin/DwoStateMonitor` | DwoStateMonitor 런타임 플러그인 |
-| `plugin/DwoCanvas`, `canvas/` | DwoCanvas 플러그인, 검사기(`canvas/python`), 어댑터, 설계 문서 |
+| `plugin/DwoCanvas`, `plugin/DwoCanvasRuntime`, `canvas/` | DwoCanvas 에디터·런타임 플러그인, 검사기(`canvas/python`), 어댑터, 설계 문서 |
 
 플러그인은 엔진 버전과 소스 해시별로 `%LOCALAPPDATA%\dwookit\plugin-cache`에 한 번만 빌드되고 여러 프로젝트가 재사용합니다.
 

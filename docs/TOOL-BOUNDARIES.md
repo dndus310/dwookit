@@ -15,7 +15,7 @@
 |---|---|---|---|---|
 | DwoLens | `__DwoLensInspector` (Editor, "read-only") | 35 (계획 중 6) | analyze, bp export, live만 | 개요·아키텍처·흐름·파일·문제·테스트·로그·성능·기록 |
 | DwoStateMonitor | `__DwoStateMonitor` (Runtime) | 4 | 업데이트·제거 | DwoLens 아래 "실행 중 관찰" |
-| DwoCanvas | `__DwoCanvas` (Runtime + Editor) | 4 | 가져오기·제거 | Canvas |
+| DwoCanvas | `__DwoCanvas` (Editor), `__DwoCanvasRuntime` (Runtime, 쓰는 에셋이 있을 때만 패키지에 포함) | 4 | 가져오기·제거 | Canvas |
 | DwoBuilder | 없음 (Jenkins, git 훅) | 3 | 없음(compile, package는 설치 없이 실행) | CI |
 | (공용) | — | 4 | — | 런처, 정보 |
 | **native (소속 없음)** | DwoLensInspector에 들어 있음 | **0** | **없음** | **없음** |

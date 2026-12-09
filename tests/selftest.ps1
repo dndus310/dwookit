@@ -151,22 +151,27 @@ if (-not $SkipIntegration -and $Project) {
     # DwoCanvas: managed like DwoStateMonitor (hidden install, validator, commandlet import, removal guards).
     $r = Run 'canvas-install'
     $canvasDir = Join-Path $copy 'Plugins\__DwoCanvas'
-    $visible = (& git -C $copy status --porcelain --untracked-files=normal -- Plugins/__DwoCanvas) -join "`n"
-    Check 'canvas' 'canvas-install' ($r.Code -eq 0 -and (Test-Path "$canvasDir\Binaries\Win64\UnrealEditor-DwoCanvasEditor.dll") -and -not $visible) 'prebuilt, hidden from git' $r.Seconds
+    $canvasRtDir = Join-Path $copy 'Plugins\__DwoCanvasRuntime'
+    $visible = (& git -C $copy status --porcelain --untracked-files=normal -- Plugins/__DwoCanvas Plugins/__DwoCanvasRuntime) -join "`n"
+    Check 'canvas' 'canvas-install' ($r.Code -eq 0 -and (Test-Path "$canvasDir\Binaries\Win64\UnrealEditor-DwoCanvasEditor.dll") -and (Test-Path "$canvasRtDir\Binaries\Win64\UnrealEditor-DwoCanvasRuntime.dll") -and -not $visible) 'editor and runtime plugins, prebuilt, hidden from git' $r.Seconds
+    $rtPlugin = Get-Content -Raw -Encoding UTF8 "$canvasRtDir\DwoCanvasRuntime.uplugin" | ConvertFrom-Json
+    Check 'canvas' 'runtime left out of packaged games while unused' (-not $rtPlugin.EnabledByDefault) ''
     $sample = Join-Path $repo 'plugin\DwoCanvas\Samples\sample_settings.dwocanvas.json'
     $r = Run "canvas-validate `"$sample`""
     Check 'canvas' 'canvas-validate sample' ($r.Code -eq 0) '' $r.Seconds
     $r = Run "canvas-import `"$sample`""
     $reportLine = ($r.Out -split "`n" | Where-Object { $_ -match 'Report: ' } | Select-Object -Last 1)
     Check 'canvas' 'canvas-import sample' ($r.Code -eq 0 -and $reportLine) "$reportLine" $r.Seconds
+    $rtPlugin = Get-Content -Raw -Encoding UTF8 "$canvasRtDir\DwoCanvasRuntime.uplugin" | ConvertFrom-Json
+    Check 'canvas' 'runtime packaged once a widget uses it' ([bool]$rtPlugin.EnabledByDefault) ''
     $r = Run 'canvas-remove'
-    Check 'canvas' 'canvas-remove refuses while widgets use it' ($r.Code -ne 0 -and (Test-Path $canvasDir)) ''
+    Check 'canvas' 'canvas-remove refuses while widgets use it' ($r.Code -ne 0 -and (Test-Path $canvasDir) -and (Test-Path $canvasRtDir)) ''
     $r = Run 'uninstall --delete-data'
     Check 'canvas' 'uninstall asks what to do with generated widgets' ($r.Code -ne 0 -and $r.Out -match '--delete-generated' -and (Test-Path $canvasDir) -and (Test-Path "$copy\__dwookit")) 'nothing changed without a choice'
     # Drop what the import generated (widgets, textures, import records) so the rest of the cycle compares clean.
     & git -C $copy clean -fdq -- Content DwoCanvas 2>$null
     $r = Run 'canvas-remove'
-    Check 'canvas' 'canvas-remove once no widget uses it' ($r.Code -eq 0 -and -not (Test-Path $canvasDir)) ''
+    Check 'canvas' 'canvas-remove once no widget uses it' ($r.Code -eq 0 -and -not (Test-Path $canvasDir) -and -not (Test-Path $canvasRtDir)) ''
     # A 2.0.0 install (visible Plugins\DwoCanvas with .dwookit-installed) moves to Plugins\__DwoCanvas.
     $r = Run 'canvas-install'
     $oldCanvas = Join-Path $copy 'Plugins\DwoCanvas'
