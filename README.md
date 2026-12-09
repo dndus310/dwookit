@@ -257,7 +257,7 @@ __dwookit.bat canvas-remove                           :: 제거 (Content의 .uas
 - **설치 방식은 DwoStateMonitor와 같습니다.** 원본은 dwookit의 `plugin/DwoCanvas`와 `plugin/DwoCanvasRuntime`에 있고, `canvas-install`(`tool install canvas`)이 플러그인 두 개로 복사합니다(둘 다 git에서 숨김). `canvas-remove`와 `uninstall`이 둘 다 지웁니다.
   | 설치 위치 | 모듈 | 들어가는 곳 |
   |---|---|---|
-  | `Plugins/__DwoCanvas` | `DwoCanvasEditor` (가져오기, 커맨드릿, 메뉴, 자동화 테스트) | 에디터만. 패키지에는 들어가지 않음 |
+  | `Plugins/__DwoCanvas` | `DwoCanvasEditor` (가져오기, 커맨드릿, 메뉴, 자동화 테스트) | 에디터만. 코드와 에셋은 패키지에 들어가지 않음(런타임이 패키지에 들어갈 때는 언리얼이 이 플러그인의 `.uplugin`과 설정만 함께 넣어 로그에 `Mounting Project plugin DwoCanvas`가 보이지만, 아무것도 로드하지 않음) |
   | `Plugins/__DwoCanvasRuntime` | `DwoCanvasRuntime` (`UDwoCanvasShape`, `UDwoCanvasFrame`, `FDwoCanvasShapeStyle`, 머티리얼 `/DwoCanvasRuntime/Materials/M_DwoCanvasShape`) | 에디터에서는 항상 로드. 패키지에는 쓰는 곳이 있을 때만 |
 - **런타임은 쓰는 곳이 있을 때만 패키지에 들어갑니다.** `Content`의 에셋(테스트 잔여물 `Content/DwoCanvasTests` 제외)이나 프로젝트 `Build.cs`가 `DwoCanvasRuntime`을 쓰면 `Plugins/__DwoCanvasRuntime/DwoCanvasRuntime.uplugin`의 `EnabledByDefault`를 켜고, 없으면 끕니다. 설치·업데이트 직후, `canvas-import` 뒤, `package` 직전에 다시 정하고 `package`는 결과를 한 줄로 알려 줍니다. 그래서 위젯에 DwoCanvas 위젯을 하나도 쓰지 않는 프로젝트의 패키지는 DwoCanvas를 마운트하지 않습니다. 에디터에서 DwoCanvas 위젯을 직접 넣은 뒤 언리얼 에디터의 플랫폼 메뉴로 패키징한다면, 먼저 `doctor`나 `package`를 한 번 실행해 설정을 갱신하세요.
 - **0.2 이하(플러그인 하나)에서 바뀐 점.** 모듈 이름은 그대로(`/Script/DwoCanvasRuntime`)라서 저장된 위젯 블루프린트는 그대로 열립니다. 모양 머티리얼만 `/DwoCanvas/Materials/M_DwoCanvasShape`에서 `/DwoCanvasRuntime/Materials/M_DwoCanvasShape`로 옮겼고, 런타임 플러그인의 CoreRedirects가 이전 경로를 새 경로로 연결합니다. 다시 가져올 때 이전 경로로 기록된 위젯도 "UE에서 고친 위젯"으로 잘못 보지 않습니다. 예전 설치는 런처에 "런타임 플러그인 분리 → 업데이트"로 표시되고, `tool update canvas`(또는 `모두 업데이트`)가 두 플러그인으로 바꿉니다.
