@@ -344,6 +344,57 @@ bool FDwoCanvasBindingTest::RunTest(const FString& Parameters)
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDwoCanvasReportedMappingTest, "DwoCanvas.Import.ReportedMappings",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDwoCanvasReportedMappingTest::RunTest(const FString& Parameters)
+{
+	DeleteTestAssets(TEXT("Mappings"));
+	{
+		FScopedTestSettings Scoped(TEXT("Mappings"));
+		const FString Parent = UDwoCanvasTestWidget::StaticClass()->GetPathName();
+		// Layer: empty but bound to a CanvasPanel, with a fill (so it gets a background wrapper)
+		// Gap: empty, unbound -> Spacer. Chip: rounded + translucent stroke -> DwoCanvasShape. Label_한글: non-ASCII name.
+		const FString Json = FString::Printf(TEXT(R"({"schema":"designbridge/1","documents":[{"id":"M:1","name":"Mapped","parentClass":"%s","root":
+			{"id":"M:1","name":"Mapped","type":"frame","box":{"x":0,"y":0,"w":300,"h":300},"layout":{"mode":"vertical","gap":0,"padding":[0,0,0,0]},"children":[
+				{"id":"M:2","name":"$Title","type":"text","box":{"x":0,"y":0,"w":100,"h":20},"text":{"content":"T","font":{"family":"Roboto","style":"Regular","size":16}}},
+				{"id":"M:3","name":"Layer","type":"frame","box":{"x":0,"y":20,"w":300,"h":100},"fills":[{"type":"solid","color":[0.1,0.1,0.1,1]}]},
+				{"id":"M:4","name":"Gap","type":"frame","box":{"x":0,"y":120,"w":300,"h":12}},
+				{"id":"M:5","name":"Chip","type":"rectangle","box":{"x":0,"y":132,"w":80,"h":24},"fills":[{"type":"solid","color":[0.2,0.2,0.2,1]}],"radius":[6,6,6,6],
+					"stroke":{"color":[1,1,1,0.1],"width":1,"align":"inside"}},
+				{"id":"M:6","name":"Label_한글","type":"text","box":{"x":0,"y":160,"w":100,"h":20},"text":{"content":"L","font":{"family":"Roboto","style":"Regular","size":12}}}
+			]}}]})"), *Parent);
+
+		FDwoCanvasReport Report;
+		TestTrue(TEXT("import"), Import(Json, Report));
+		TestFalse(TEXT("no errors"), Report.HasErrors());
+		UWidgetBlueprint* Blueprint = LoadWbp(FString(TestRoot) / TEXT("Mappings/WBP_Mapped"));
+		TestTrue(TEXT("compiled"), Blueprint && Blueprint->Status != BS_Error);
+
+		UCanvasPanel* Layer = FindWidget<UCanvasPanel>(Blueprint, TEXT("Layer"));
+		TestNotNull(TEXT("empty layer bound to a CanvasPanel becomes a CanvasPanel"), Layer);
+		TestNotNull(TEXT("unbound empty layer becomes a Spacer"), FindWidget<USpacer>(Blueprint, TEXT("Gap")));
+		TestNotNull(TEXT("translucent stroke on rounded corners -> DwoCanvasShape"), FindWidget<UDwoCanvasShape>(Blueprint, TEXT("Chip")));
+
+		auto Has = [&Report](const TCHAR* Text, EDwoCanvasSeverity Severity)
+		{
+			for (const FDwoCanvasReport::FEntry& Entry : Report.Entries)
+			{
+				if (Entry.Severity == Severity && Entry.Message.Contains(Text)) { return true; }
+			}
+			return false;
+		};
+		TestTrue(TEXT("bound widget inside a generated wrapper is reported"), Layer && Layer->GetParent() ? Has(TEXT("'Layer' sits inside 'Layer_Size'"), EDwoCanvasSeverity::Warning) : true);
+		TestTrue(TEXT("runtime dependency is reported with the reason"), Has(TEXT("Uses DwoCanvasRuntime"), EDwoCanvasSeverity::Warning) && Has(TEXT("translucent stroke"), EDwoCanvasSeverity::Warning));
+		TestTrue(TEXT("non-ASCII layer name is reported"), Has(TEXT("'Label_"), EDwoCanvasSeverity::Warning));
+		TestNotNull(TEXT("non-ASCII letters are dropped the same way in every process"), FindWidget<UTextBlock>(Blueprint, TEXT("Label")));
+	}
+	DeleteTestAssets(TEXT("Mappings"));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDwoCanvasFrameModeTest, "DwoCanvas.Import.DwoCanvasFrameMode",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

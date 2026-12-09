@@ -26,6 +26,7 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/CheckBox.h"
+#include "Components/EditableText.h"
 #include "Components/EditableTextBox.h"
 #include "Components/GridPanel.h"
 #include "Components/GridSlot.h"
@@ -147,12 +148,31 @@ namespace DwoCanvasImport
 		return V.Num() >= 4 ? FMargin(V[0], V[1], V[2], V[3]) : FMargin(0.f);
 	}
 
+	/** Why a style needs the shape material (DwoCanvasShape) instead of a plain UMG brush, in the words of the design. */
+	FString ShapeMaterialReason(const FDwoCanvasShapeStyle& S)
+	{
+		TArray<FString> Why;
+		if (S.FillType != EDwoCanvasFillType::None && S.FillType != EDwoCanvasFillType::Solid) { Why.Add(TEXT("gradient fill")); }
+		if (S.DropShadow.bEnabled) { Why.Add(TEXT("drop shadow")); }
+		if (S.InnerShadow.bEnabled) { Why.Add(TEXT("inner shadow")); }
+		if (S.StrokeWidth > 0.f)
+		{
+			const bool bRounded = FMath::Max(FMath::Max(S.CornerRadii.X, S.CornerRadii.Y), FMath::Max(S.CornerRadii.Z, S.CornerRadii.W)) > 0.f;
+			if (S.DashLength > 0.f) { Why.Add(TEXT("dashed stroke")); }
+			if (S.StrokeAlign != EDwoCanvasStrokeAlign::Inside) { Why.Add(TEXT("stroke not inside")); }
+			if (bRounded && S.StrokeColor.A < 1.f) { Why.Add(FString::Printf(TEXT("translucent stroke (%d%% opacity) on rounded corners"), FMath::RoundToInt(S.StrokeColor.A * 100.f))); }
+		}
+		return Why.Num() ? FString::Join(Why, TEXT(", ")) : TEXT("shape material");
+	}
+
 	FString SanitizeName(const FString& In)
 	{
 		FString Out;
 		for (const TCHAR Char : In)
 		{
-			Out.AppendChar(FChar::IsAlnum(Char) || Char == TEXT('_') ? Char : TEXT('_'));
+			// ASCII only: FChar::IsAlnum follows the C runtime locale, so non-ASCII letters were kept in one process
+			// (editor) and dropped in another (commandlet), giving the same design different widget names.
+			Out.AppendChar((Char < 128 && FChar::IsAlnum(Char)) || Char == TEXT('_') ? Char : TEXT('_'));
 		}
 		while (Out.ReplaceInline(TEXT("__"), TEXT("_")) > 0) {}
 		Out.TrimCharInline(TEXT('_'), nullptr);
@@ -387,6 +407,11 @@ struct FDwoCanvasImporter::FDocContext
 	TSet<FString> NewNodeIds;
 	TMap<FName, UClass*> BindAll;
 	TMap<FName, UClass*> BindRequired;
+
+	/** Widgets that need DwoCanvasRuntime (DwoCanvasShape): "name (why)". Reported once per document. */
+	TArray<FString> RuntimeShapes;
+	/** Layer names that lost non-ASCII characters: "'layer' -> widget". Reported once per document. */
+	TArray<FString> AsciiRenames;
 
 	/** List / tile view name -> texts of each design entry (visual diff fills the preview rows with them). */
 	FDwoCanvasListPreview ListPreview;
@@ -979,7 +1004,8 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 		FDwoCanvasShapeStyle Style = V.Style;
 		if (Style.NeedsMaterial())
 		{
-			Warn(C, N, TEXT("Button state uses a gradient / shadow / complex stroke: approximated with a flat brush (export the states baked for an exact look)"));
+			Warn(C, N, FString::Printf(TEXT("Button state has a %s: approximated with a flat brush (bake the states, or use an opaque inside stroke and no gradient or shadow, for an exact look)"),
+				*ShapeMaterialReason(Style)));
 			if (Style.FillType != EDwoCanvasFillType::None && Style.FillType != EDwoCanvasFillType::Solid && Style.GradientStops.Num() > 0)
 			{
 				Style.FillColor = Style.GradientStops[0].Color;
@@ -1096,6 +1122,14 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 	// Node builders
 
 	/** Returns the outermost widget of the node. bOutSelfSized = it reports its design size on its own. */
+	/** The C++ parent binds this layer's name to a panel (CanvasPanel, Overlay, ...): build a container even when the
+	 *  design layer is empty, so the code can add children at runtime. */
+	static bool BindsPanel(const FDocContext& C, const FNode& N)
+	{
+		UClass* const* Bound = C.BindAll.Find(FName(*N.WidgetName));
+		return Bound && *Bound && (*Bound)->IsChildOf(UPanelWidget::StaticClass());
+	}
+
 	UWidget* BuildNode(FDocContext& C, const FJson& Json, EParentKind ParentKind)
 	{
 		const FNode N = Parse(Json);
@@ -1108,6 +1142,18 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 		{
 			Warn(C, N, FString::Printf(TEXT("Inferred with low confidence (%d%%)%s: check it against the source"), FMath::RoundToInt(N.Confidence * 100.f),
 				N.InferredFields.Num() ? *(TEXT(" - guessed: ") + FString::Join(N.InferredFields, TEXT(", "))) : TEXT("")));
+		}
+
+		if (JStr(Json, TEXT("widgetName")).IsEmpty())
+		{
+			for (const TCHAR Char : N.Name)
+			{
+				if (Char > 127 && !FChar::IsWhitespace(Char))
+				{
+					C.AsciiRenames.AddUnique(FString::Printf(TEXT("'%s' -> %s"), *N.Name, *N.WidgetName));
+					break;
+				}
+			}
 		}
 
 		bool bSelfSized = false;
@@ -1157,7 +1203,7 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 		{
 			Widget = BuildInstance(C, N, Component, bSelfSized);
 		}
-		else if (bHasChildren || N.Role == EDwoCanvasRole::ScrollBox || N.Role == EDwoCanvasRole::Switcher)
+		else if (bHasChildren || N.Role == EDwoCanvasRole::ScrollBox || N.Role == EDwoCanvasRole::Switcher || BindsPanel(C, N))
 		{
 			Widget = BuildContainer(C, N, N.Id, false, bSelfSized);
 		}
@@ -1399,9 +1445,20 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 			return Scale;
 		}
 
+		if (!V.IsVisible() && !C.BindAll.Contains(FName(*N.WidgetName)))
+		{
+			// Nothing to draw (no fill, stroke, shadow or image) and nothing binds it: a gap in the layout. A Spacer
+			// keeps the size without an invisible Image in the tree.
+			USpacer* Spacer = Make<USpacer>(C, N.Id, N.WidgetName, bLocked);
+			if (!bLocked) { Spacer->SetSize(Size); }
+			Info(C, N, TEXT("Empty layer (no fill, stroke, shadow or children): made a Spacer"));
+			return Spacer;
+		}
+
 		if (V.Style.NeedsMaterial())
 		{
 			UDwoCanvasShape* Shape = Make<UDwoCanvasShape>(C, N.Id, N.WidgetName, bLocked);
+			C.RuntimeShapes.Add(FString::Printf(TEXT("%s (%s)"), *Shape->GetName(), *ShapeMaterialReason(V.Style)));
 			if (!bLocked)
 			{
 				Shape->Style = V.Style;
@@ -1458,6 +1515,7 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 					Style.FillType = EDwoCanvasFillType::None; // image is the fill; keep stroke / shadow
 				}
 				UDwoCanvasShape* Shape = Make<UDwoCanvasShape>(C, N.Id + TEXT("#bgshape"), N.WidgetName + TEXT("_BgShape"), bLocked);
+				C.RuntimeShapes.Add(FString::Printf(TEXT("%s (%s)"), *Shape->GetName(), *ShapeMaterialReason(Style)));
 				if (!bLocked)
 				{
 					Shape->Style = Style;
@@ -2835,6 +2893,7 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 				FString::Printf(TEXT("Bindings: %d of %d matched: %s"), Matched.Num(), C.BindAll.Num(), *FString::Join(Matched, TEXT(", "))));
 		}
 
+		TArray<FString> SizedOnly;
 		for (const auto& Pair : C.BindAll)
 		{
 			UWidget** Found = ByName.Find(Pair.Key);
@@ -2848,9 +2907,65 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 			else if (Pair.Value && !(*Found)->IsA(Pair.Value))
 			{
 				Report->Add(EDwoCanvasSeverity::Error, C.DocName, TEXT(""), Pair.Key.ToString(),
-					FString::Printf(TEXT("'%s' is a %s but the parent class binds a %s: change the layer's role"), *Pair.Key.ToString(), *(*Found)->GetClass()->GetName(), *Pair.Value->GetName()));
+					FString::Printf(TEXT("'%s' is a %s but the parent class binds a %s: %s"), *Pair.Key.ToString(), *(*Found)->GetClass()->GetName(), *Pair.Value->GetName(),
+						*BindingHint(Pair.Value)));
+			}
+			else
+			{
+				// The bound widget can sit inside widgets generated for the same layer (background, fit, size box).
+				// A background (Border / Overlay) stays on screen when the code hides or moves only the bound widget.
+				UWidget* Outer = nullptr;
+				bool bDraws = false;
+				const FString Prefix = Pair.Key.ToString() + TEXT("_");
+				for (UPanelWidget* Parent = (*Found)->GetParent(); Parent && Parent->GetName().StartsWith(Prefix) && C.Created.Contains(Parent); Parent = Parent->GetParent())
+				{
+					Outer = Parent;
+					bDraws |= Parent->IsA<UBorder>() || Parent->IsA<UOverlay>();
+				}
+				if (Outer && bDraws)
+				{
+					Report->Add(EDwoCanvasSeverity::Warning, C.DocName, TEXT(""), Pair.Key.ToString(),
+						FString::Printf(TEXT("'%s' sits inside '%s' (%s), the layer's generated background: hiding or moving '%s' alone leaves the background on screen; hide or move '%s'"),
+							*Pair.Key.ToString(), *Outer->GetName(), *Outer->GetClass()->GetName(), *Pair.Key.ToString(), *Outer->GetName()));
+				}
+				else if (Outer)
+				{
+					SizedOnly.Add(FString::Printf(TEXT("%s in %s"), *Pair.Key.ToString(), *Outer->GetName()));
+				}
 			}
 		}
+		if (SizedOnly.Num() > 0)
+		{
+			Report->Add(EDwoCanvasSeverity::Info, C.DocName, TEXT(""), TEXT(""),
+				FString::Printf(TEXT("%d bound widget(s) sit in a generated size box (%s): collapsing the widget keeps the box's size in the layout"),
+					SizedOnly.Num(), *FString::Join(SizedOnly, TEXT(", "))));
+		}
+
+		if (C.RuntimeShapes.Num() > 0)
+		{
+			Report->Add(EDwoCanvasSeverity::Warning, C.DocName, TEXT(""), TEXT(""),
+				FString::Printf(TEXT("Uses DwoCanvasRuntime (DwoCanvasShape) for %d widget(s): %s. Every PC and build that opens or packages this Widget Blueprint needs the DwoCanvas plugin; an opaque inside stroke without gradient, dash or shadow gives plain UMG widgets instead"),
+					C.RuntimeShapes.Num(), *FString::Join(C.RuntimeShapes, TEXT(", "))));
+		}
+		if (C.AsciiRenames.Num() > 0)
+		{
+			Report->Add(EDwoCanvasSeverity::Warning, C.DocName, TEXT(""), TEXT(""),
+				FString::Printf(TEXT("Widget names keep ASCII letters, digits and '_' only: %s. Name these layers in ASCII (or set widgetName) to choose the widget names"),
+					*FString::Join(C.AsciiRenames, TEXT(", "))));
+		}
+	}
+
+	static FString BindingHint(const UClass* Bound)
+	{
+		if (Bound->IsChildOf(UPanelWidget::StaticClass()))
+		{
+			return TEXT("give the layer auto layout (vertical / horizontal) or children, or leave it empty for a CanvasPanel");
+		}
+		if (Bound->IsChildOf(UButton::StaticClass())) { return TEXT("set the layer's role to button"); }
+		if (Bound->IsChildOf(UTextBlock::StaticClass())) { return TEXT("make the layer a text layer"); }
+		if (Bound->IsChildOf(UEditableTextBox::StaticClass()) || Bound->IsChildOf(UEditableText::StaticClass())) { return TEXT("set the layer's role to textInput"); }
+		if (Bound->IsChildOf(UImage::StaticClass())) { return TEXT("give the layer a fill or an image and no children"); }
+		return TEXT("change the layer's role or type");
 	}
 
 	/** Keeps WidgetVariableNameToGuidMap in step with the tree (stable names keep their GUID). */

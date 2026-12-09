@@ -1,6 +1,7 @@
 #include "StateMonitorModel.h"
 
 #include "Components/ActorComponent.h"
+#include "Components/Widget.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
@@ -87,9 +88,29 @@ FString ChildPath(const FString& ParentPath, FString Name)
 
 FString KeyIdentity(const FString& Key)
 {
+	// Short keys stay readable ("key:draft-1", "key:5"); long or unusual ones get a stable hash ("key:#<sha1>").
+	// Keys of one map share a type, so a readable string cannot clash with a number of the same map.
+	FString Readable = Key;
+	if (Readable.Len() >= 2 && Readable.StartsWith(TEXT("\"")) && Readable.EndsWith(TEXT("\"")))
+	{
+		Readable = Readable.Mid(1, Readable.Len() - 2);
+	}
+	bool bReadable = !Readable.IsEmpty() && Readable.Len() <= 64 && !Readable.StartsWith(TEXT("#"));
+	for (const TCHAR Char : Readable)
+	{
+		if (Char < 32 || Char == TEXT('"') || Char == TEXT('\\'))
+		{
+			bReadable = false;
+			break;
+		}
+	}
+	if (bReadable)
+	{
+		return Readable;
+	}
 	uint8 Hash[FSHA1::DigestSize];
 	FSHA1::HashBuffer(*Key, static_cast<uint64>(Key.Len()) * sizeof(TCHAR), Hash);
-	return BytesToHex(Hash, UE_ARRAY_COUNT(Hash));
+	return TEXT("#") + BytesToHex(Hash, UE_ARRAY_COUNT(Hash));
 }
 
 FString JoinJson(const TArray<FString>& Values, bool bObject, int32 Depth)
@@ -227,6 +248,20 @@ FCapturedValue FReflectionCapture::CaptureFields(const UStruct* StructType, cons
 		if (bFilter && !FStateMonitorModel::IsObjectPropertyIncluded(Property, bIncludeEngineProperties))
 		{
 			continue;
+		}
+		if (bFilter && Depth == 0 && Settings.bSkipOwnWidgetReferences && StructType->IsA<UClass>())
+		{
+			// A widget's references to its own child widgets (BindWidget and friends) only say which widget is
+			// which: they never change and bury the state fields of a Widget Blueprint.
+			if (const FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Property))
+			{
+				const UObject* Owner = static_cast<const UObject*>(Data);
+				const UObject* Value = ObjectProperty->GetObjectPropertyValue(ObjectProperty->ContainerPtrToValuePtr<void>(Data));
+				if (Value && Value->IsA<UWidget>() && Value->IsIn(Owner))
+				{
+					continue;
+				}
+			}
 		}
 		const FString PropertyPath = ChildPath(Path, Property->GetName());
 		FCapturedValue Child;

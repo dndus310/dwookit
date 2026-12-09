@@ -92,6 +92,11 @@ def cmd_validate(args) -> int:
         sys.stdout.write(json.dumps(issues, indent=1, ensure_ascii=False) + "\n")
     else:
         print(format_report(args.file, issues, doc.get("schema") if isinstance(doc, dict) else None))
+        parents = sorted({d.get("parentClass") for d in (doc.get("documents") or []) if isinstance(d, dict) and d.get("parentClass")})             if isinstance(doc, dict) else []
+        if parents:
+            # The parent classes live in the Unreal project: only the editor can read their BindWidget properties.
+            print("Not checked here: widget names and types the C++ parent class binds (BindWidget) in "
+                  + ", ".join(parents) + ". canvas-import checks them and lists 'Bindings: N of M matched'.")
     return EXIT_ERRORS if has_errors(issues) else EXIT_OK
 
 

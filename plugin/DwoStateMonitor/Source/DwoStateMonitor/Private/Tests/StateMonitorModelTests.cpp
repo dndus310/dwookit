@@ -227,6 +227,20 @@ bool FStateMonitorOrderingTest::RunTest(const FString& Parameters)
 		                                                                       return Change.Change ==
 		                                                                              EStateMonitorChange::Removed;
 	                                                                       }));
+	// Short keys stay readable in paths ('/' escaped as ~1, '~' as ~0); a long key is hashed with a '#' mark
+	TestTrue(TEXT("Readable map key path"), Current->Changes.ContainsByPredicate(
+	                                            [](const FStateMonitorChange& Change)
+	                                            {
+		                                            return Change.Path == TEXT("$/Counters/key:z~1path~0/Value");
+	                                            }));
+	State.Counters.Add(FString::ChrN(80, TEXT('k')), 4);
+	Model.SubmitSnapshot(TEXT("Current"), FText(), FStateMonitorTestState::StaticStruct(), &State);
+	TestTrue(TEXT("Long map key is hashed"), Model.FindSource(TEXT("Current"))->Changes.ContainsByPredicate(
+	                                             [](const FStateMonitorChange& Change)
+	                                             {
+		                                             return Change.Path.StartsWith(TEXT("$/Counters/key:#")) &&
+		                                                    Change.Change == EStateMonitorChange::Added;
+	                                             }));
 	return true;
 }
 

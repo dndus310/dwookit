@@ -38,6 +38,16 @@ class Cli(unittest.TestCase):
         self.assertIn("(dwocanvas/2)", out)
         self.assertIn("Summary: 0 error(s), 0 warning(s), 0 info", out)
 
+    def test_validate_says_bindings_are_checked_by_import(self):
+        doc = support.v2_doc()
+        code, out, _ = run("validate", self.write("plain.json", doc))
+        self.assertNotIn("BindWidget", out)
+        doc["documents"][0]["parentClass"] = "/Script/MyGame.MyWidget"
+        code, out, _ = run("validate", self.write("bound.json", doc))
+        self.assertEqual(code, 0)
+        self.assertIn("Not checked here", out)
+        self.assertIn("/Script/MyGame.MyWidget", out)
+
     def test_validate_errors_exit_1_grouped(self):
         root = support.node("1", "Screen", children=[support.node("2", "A"), support.node("2", "B", widgetName="1x")])
         code, out, _ = run("validate", self.write("bad.json", support.v2_doc(root, capabilities=["layout.flow"])))

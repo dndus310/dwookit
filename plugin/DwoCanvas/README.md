@@ -85,6 +85,21 @@ FDwoCanvasRoleHandlers::Register(MakeShared<FInventorySlotHandler>());
 - `Context.ResolveColor(Paint)`: 토큰을 반영한 색을 돌려줍니다.
 - `Context.Info` / `Context.Warn`: 리포트에 남깁니다.
 
+## C++ 부모 클래스와 함께 쓸 때
+
+`parentClass`에 C++ 위젯 클래스를 주면, 가져오기가 그 클래스의 `BindWidget` 멤버와 레이어 이름을 맞춥니다.
+
+- 바인딩 이름은 그 이름을 가진 레이어가 가집니다. id가 바뀌어 다시 가져오거나(`--reset` 포함) 레이어를 끼워 넣어도 `_1`이 붙지 않습니다.
+- C++가 패널(CanvasPanel, Overlay 등)로 바인딩하는 레이어는 비어 있어도 패널이 됩니다. 코드가 실행 중에 자식을 넣을 수 있습니다.
+- 바인딩된 위젯이 같은 레이어의 배경(Border, Overlay) 안에 들어가면 리포트가 경고합니다. 바인딩된 위젯만 숨기면 배경이 남으므로 리포트에 적힌 바깥 위젯을 숨깁니다. 크기 상자(SizeBox)만 있는 경우는 한 줄 정보로 알립니다.
+- 바인딩 이름과 타입은 `canvas-validate`가 아니라 `canvas-import`가 검사합니다(엔진이 C++ 클래스를 읽어야 함). 리포트의 `Bindings: N of M matched`를 봅니다.
+
+## 리포트가 알려 주는 것
+
+- **런타임 의존**: 그라데이션, 그림자, 점선, 안쪽이 아닌 선, 둥근 모서리의 반투명 선은 `DwoCanvasShape`(DwoCanvasRuntime)가 됩니다. 리포트가 위젯과 이유를 적습니다. 이런 WBP를 열거나 패키지하는 모든 PC에 DwoCanvas가 있어야 합니다. 불투명한 안쪽 선과 단색만 쓰면 일반 UMG 위젯이 됩니다.
+- **빈 레이어**: 채우기·선·그림자·자식이 없고 바인딩도 없는 레이어는 Spacer가 됩니다(간격용).
+- **위젯 이름**: 위젯 이름은 ASCII 글자·숫자·`_`만 씁니다. 한글 등이 들어간 레이어 이름은 그 글자가 빠지고 리포트가 원래 이름과 함께 알립니다. 이름을 정하려면 ASCII로 짓거나 `widgetName`을 씁니다.
+
 ## 매핑표
 노드 종류별로 어떤 UMG 위젯이 되는지는 [canvas/docs/SchemaFirstArchitecture.md](../../canvas/docs/SchemaFirstArchitecture.md)와 [canvas/docs/MappingTable.md](../../canvas/docs/MappingTable.md)에 있습니다.
 
@@ -96,7 +111,8 @@ UnrealEditor-Cmd.exe <프로젝트> -ExecCmds="Automation RunTests DwoCanvas;Qui
 |---|---|
 | `Import.Sample` / `Render.Sample` / `Import.Fidelity` | 매핑, 렌더, Figma와 맞춘 세부 표현 |
 | `Import.Reimport` / `Import.ExistingContentGuard` | UE 수정 보존, 사용자 추가 위젯, 직접 만든 WBP 보호 |
-| `Import.CppParentBindings` / `Import.DwoCanvasFrameMode` | C++ 부모 바인딩, DwoCanvasFrame 모드 |
+| `Import.CppParentBindings` / `Import.DwoCanvasFrameMode` | C++ 부모 바인딩(id가 바뀐 재임포트, 새 id로 reset 포함), DwoCanvasFrame 모드 |
+| `Import.ReportedMappings` | 바인딩된 빈 패널, 빈 레이어 → Spacer, 배경 안 바인딩·런타임 의존·ASCII 이름 경고 |
 | `Schema.Validation` / `Schema.Migration` | 규격 위반 거부(경로 포함), v1 → v2 변환 |
 | `Import.V2Roles` / `Import.Tokens` / `Import.RoleHandler` / `Import.InferredDraft` | 역할 필드, 토큰과 설정 우선순위, 처리기, 초안 |
 | `Import.AllSamples` / `Conformance` | 모든 예제, 원본 렌더와의 일치도 |

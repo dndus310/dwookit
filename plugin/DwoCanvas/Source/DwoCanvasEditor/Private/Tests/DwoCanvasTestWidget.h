@@ -7,6 +7,7 @@
 #include "DwoCanvasTestWidget.generated.h"
 
 class UButton;
+class UCanvasPanel;
 class UTextBlock;
 
 UCLASS(Abstract, HideDropdown, NotPlaceable)
@@ -20,4 +21,8 @@ public:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> Confirm;
+
+	/** Bound panel: an empty design layer must still become a panel the code can fill. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UCanvasPanel> Layer;
 };

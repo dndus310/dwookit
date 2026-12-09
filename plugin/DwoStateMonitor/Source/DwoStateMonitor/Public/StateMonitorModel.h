@@ -77,6 +77,8 @@ struct DWOSTATEMONITOR_API FStateMonitorSettings
 	int32 MaxChangesPerEntry = 256;
 	int32 MaxTextCharacters = 4096;
 	int32 MaxHistoryCharacters = 1024 * 1024;
+	/** Leave out a widget's references to its own child widgets (BindWidget fields of a Widget Blueprint). */
+	bool bSkipOwnWidgetReferences = true;
 };
 
 /** Game-thread-only, producer-owned model. Only reflected USTRUCT/UPROPERTY fields are inspected. */
