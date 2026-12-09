@@ -344,6 +344,7 @@ static std::string VersionText(const ToolView& v)
 		if (v.reason == "engine-changed") return "UE " + v.installedEngine + "용 → 다시 빌드";
 		if (v.reason == "live-state-missing") return "실행 중 관찰 플러그인 없음 → 설치";
 		if (v.reason == "editor-menu-missing") return "에디터 메뉴 추가 → 업데이트";
+		if (v.reason == "runtime-split") return "런타임 플러그인 분리 → 업데이트";
 		if (v.reason == "unknown-version") return "이전 버전 → " + v.availableVersion;
 		return v.installedVersion + " → " + v.availableVersion;
 	}

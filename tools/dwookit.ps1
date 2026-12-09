@@ -62,7 +62,8 @@ $Markers     = @('.dwookit-managed', '.dwo-forge-managed', '.dwo-lens-managed') 
 $BlockEnd    = '# <<< dwookit managed <<<'
 $SmDest      = Join-Path $Project 'Plugins\__DwoStateMonitor'
 $SmLegacyDest = Join-Path $Project 'Plugins\__StateMonitor'      # dwo-Lens 1.x install location
-$CanvasDest  = Join-Path $Project 'Plugins\__DwoCanvas'
+$CanvasDest  = Join-Path $Project 'Plugins\__DwoCanvas'           # DwoCanvas editor plugin (importer)
+$CanvasRtDest = Join-Path $Project 'Plugins\__DwoCanvasRuntime'   # its runtime widgets, packaged only when used
 $ConvertDest = Join-Path $Project 'Plugins\__DwoConvert'
 $CanvasOldDest = Join-Path $Project 'Plugins\DwoCanvas'           # 2.0.0 installed it here, visible to git
 $CanvasOldMarker = '.dwo-forge-installed'                      # ... with this marker
@@ -70,7 +71,7 @@ $CanvasOldMarker = '.dwo-forge-installed'                      # ... with this m
 # CLAUDE.local.md and the Copilot instructions files point coding agents at __dwookit\context\AGENT.md and the
 # user's own project.instructions.md (tools\lens_agent.py). A file committed to git is never changed or removed.
 $ManagedPaths = @('__dwookit/', '__dwookit.bat', 'Plugins/__DwoLensInspector/', 'Plugins/__DwoStateMonitor/', 'Plugins/__DwoConvert/',
-                  'Plugins/__DwoCanvas/', '__dwo-forge/', '__dwo-forge.bat', '__dwo-lens/', '__dwo-lens.bat', 'Plugins/__StateMonitor/',
+                  'Plugins/__DwoCanvas/', 'Plugins/__DwoCanvasRuntime/', '__dwo-forge/', '__dwo-forge.bat', '__dwo-lens/', '__dwo-lens.bat', 'Plugins/__StateMonitor/',
                   '.github/instructions/dwo-forge.instructions.md',
                   'CLAUDE.local.md', '.github/instructions/dwookit.instructions.md',
                   '.github/instructions/project.instructions.md')
@@ -316,11 +317,39 @@ function Get-PluginSourceHash([string]$Name = 'DwoLensInspector') {
     return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 12)
 }
 
-# Builds plugin\<Name> with BuildPlugin once per engine version and source hash, cached under
-# %LOCALAPPDATA%\dwookit\plugin-cache. $Module is the editor module whose DLL proves the build worked.
+function Get-PluginDeps([string]$Name) {
+    # Other dwookit plugins this one needs (its .uplugin "Plugins" list): DwoCanvas needs DwoCanvasRuntime.
+    $file = Join-Path $SystemDir "plugin\$Name\$Name.uplugin"
+    if (-not (Test-Path $file)) { return @() }
+    $json = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
+    if (-not $json.PSObject.Properties['Plugins']) { return @() }
+    return @($json.Plugins | ForEach-Object { "$($_.Name)" } | Where-Object { Test-Path (Join-Path $SystemDir "plugin\$_\$_.uplugin") })
+}
+
+function Get-PluginBuildHash([string]$Name) {
+    # The source hash, plus the hashes of the dwookit plugins it is built against (their headers are compiled in).
+    $deps = @(Get-PluginDeps $Name)
+    if ($deps.Count -eq 0) { return Get-PluginSourceHash $Name }
+    return Get-TextHash ("$Name=$(Get-PluginSourceHash $Name);" + (($deps | ForEach-Object { "$_=$(Get-PluginSourceHash $_)" }) -join ';'))
+}
+
+function Copy-PluginSource([string]$Src, [string]$Dest) {
+    foreach ($f in (Get-PluginSourceFiles $Src)) {
+        $target = Join-Path $Dest $f.FullName.Substring($Src.Length + 1)
+        New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
+        Copy-Item $f.FullName $target
+    }
+}
+
+# Builds plugin\<Name> once per engine version and source hash, cached under %LOCALAPPDATA%\dwookit\plugin-cache.
+# $Module is the editor module whose DLL proves the build worked. A plugin on its own is built with RunUAT
+# BuildPlugin. BuildPlugin copies only that plugin into its host project, so a plugin that needs another dwookit
+# plugin (DwoCanvas needs DwoCanvasRuntime) is built the same way by hand: a host project holding both, then
+# UnrealBuildTool for the editor (an editor-only plugin has nothing to build for the game).
 function Get-PluginBuild($Engine, [string]$Name = 'DwoLensInspector', [string]$Module = '') {
     if (-not $Module) { $Module = $Name }
-    $hash = Get-PluginSourceHash $Name
+    $deps = @(Get-PluginDeps $Name)
+    $hash = Get-PluginBuildHash $Name
     $cacheRoot = Join-Path $AppDataDir 'plugin-cache'
     $cache = Join-Path $cacheRoot "$($Engine.Version)-$Name-$hash"
     $dll = Join-Path $cache "Binaries\Win64\UnrealEditor-$Module.dll"
@@ -337,21 +366,33 @@ function Get-PluginBuild($Engine, [string]$Name = 'DwoLensInspector', [string]$M
     $src = Join-Path $SystemDir "plugin\$Name"
     $srcCopy = Join-Path $cacheRoot "src-$Name-$hash"
     if (Test-Path $srcCopy) { Remove-Item -Recurse -Force $srcCopy }
-    foreach ($f in (Get-PluginSourceFiles $src)) {
-        $target = Join-Path $srcCopy $f.FullName.Substring($src.Length + 1)
-        New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
-        Copy-Item $f.FullName $target
+    if ($deps.Count -eq 0) {
+        Copy-PluginSource $src $srcCopy
+        $uplugin = Join-Path $srcCopy "$Name.uplugin"
+        $buildCmd = "`"$($Engine.RunUAT)`" BuildPlugin -Plugin=`"$uplugin`" -Package=`"$staging`" -HostPlatforms=Win64 -TargetPlatforms=Win64"
+    } else {
+        $hostProject = Join-Path $srcCopy 'HostProject.uproject'
+        foreach ($p in @($Name) + $deps) { Copy-PluginSource (Join-Path $SystemDir "plugin\$p") (Join-Path $srcCopy "Plugins\$p") }
+        [IO.File]::WriteAllText($hostProject, "{ `"FileVersion`": 3, `"Plugins`": [ { `"Name`": `"$Name`", `"Enabled`": true } ] }", $Utf8)
+        $uplugin = Join-Path $srcCopy "Plugins\$Name\$Name.uplugin"
+        $buildBat = Join-Path $Engine.Root 'Engine\Build\BatchFiles\Build.bat'
+        $buildCmd = "`"$buildBat`" UnrealEditor Win64 Development -Project=`"$hostProject`" -Plugin=`"$uplugin`" -NoUBTMakefiles -NoHotReload"
     }
-    $uplugin = Join-Path $srcCopy "$Name.uplugin"
-    & cmd /c "`"$($Engine.RunUAT)`" BuildPlugin -Plugin=`"$uplugin`" -Package=`"$staging`" -HostPlatforms=Win64 -TargetPlatforms=Win64 > `"$log`" 2>&1"
+    & cmd /c "$buildCmd > `"$log`" 2>&1"
     $code = $LASTEXITCODE
     # Another UnrealBuildTool (an editor, another build) can hold its shared rules assembly for a moment: try once more.
     if ($code -ne 0 -and (Test-Path $log) -and (Select-String -Path $log -Pattern 'being used by another process' -Quiet)) {
         Say "The build tools are busy with another build; trying again in 30 seconds..."
         Start-Sleep -Seconds 30
         Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
-        & cmd /c "`"$($Engine.RunUAT)`" BuildPlugin -Plugin=`"$uplugin`" -Package=`"$staging`" -HostPlatforms=Win64 -TargetPlatforms=Win64 > `"$log`" 2>&1"
+        & cmd /c "$buildCmd > `"$log`" 2>&1"
         $code = $LASTEXITCODE
+    }
+    if ($deps.Count -gt 0 -and $code -eq 0) {
+        # The package is the built plugin folder: source, Binaries, Config and the rest, without Intermediate.
+        $built = Join-Path $srcCopy "Plugins\$Name"
+        New-Item -ItemType Directory -Force $staging | Out-Null
+        Get-ChildItem -Force $built | Where-Object { $_.Name -notin @('Intermediate', 'Saved') } | ForEach-Object { Copy-Item -Recurse $_.FullName $staging }
     }
     Remove-Item -Recurse -Force $srcCopy -ErrorAction SilentlyContinue
     if ($code -ne 0 -or -not (Test-Path (Join-Path $staging "Binaries\Win64\UnrealEditor-$Module.dll"))) {
@@ -601,9 +642,15 @@ function Invoke-SmRemove {
 }
 
 # ---------------------------------------------------------------- DwoCanvas (provided tool)
-# Managed like DwoStateMonitor: the source stays in dwookit, canvas-install copies it to Plugins\__DwoCanvas
-# (git-excluded), and canvas-remove / uninstall delete it. Widget Blueprints made by canvas-import use the
-# DwoCanvasRuntime module, so removal is refused while such assets exist (unless --force).
+# Managed like DwoStateMonitor: the source stays in dwookit and is installed as two plugins, both git-excluded:
+#   Plugins\__DwoCanvas         DwoCanvasEditor: importer, commandlet, menus, tests. Editor only, never packaged.
+#   Plugins\__DwoCanvasRuntime  DwoCanvasRuntime: the widgets (UDwoCanvasShape, UDwoCanvasFrame) and the shape
+#                               material that generated Widget Blueprints use in the game.
+# The editor plugin enables the runtime for the editor (a plugin dependency limited to Editor targets). Packaged
+# games get it only when something in the project uses it: Sync-CanvasRuntime sets its EnabledByDefault from the
+# Content assets (and project code) that name DwoCanvasRuntime, after an install, after canvas-import and before
+# every package. Removal is refused while such assets exist (unless --force). DwoCanvas 0.2 and earlier shipped one
+# plugin with both modules in Plugins\__DwoCanvas; tool update canvas replaces it with the two.
 function Get-CanvasState {
     # none | managed (installed by dwookit) | own (the project's own copy)
     if (Test-Path (Join-Path $CanvasDest 'DwoCanvas.uplugin')) {
@@ -612,18 +659,28 @@ function Get-CanvasState {
     }
     if (Test-Path (Join-Path $CanvasOldDest $CanvasOldMarker)) { return 'managed' }   # 2.0.0 install, not moved yet
     $plugins = Join-Path $Project 'Plugins'
-    if ((Test-Path $plugins) -and (Get-ChildItem -Path $plugins -Recurse -Filter 'DwoCanvas.uplugin' -ErrorAction SilentlyContinue |
+    if ((Test-Path $plugins) -and (Get-ChildItem -Path $plugins -Recurse -Include 'DwoCanvas.uplugin', 'DwoCanvasRuntime.uplugin' -ErrorAction SilentlyContinue |
                                    Where-Object { $_.FullName -notlike '*\Plugins\__*' } | Select-Object -First 1)) { return 'own' }
+    # Only the runtime left (the editor plugin was deleted by hand): still ours to update or remove.
+    if ((Test-Path (Join-Path $CanvasRtDest 'DwoCanvasRuntime.uplugin')) -and (Test-Managed $CanvasRtDest)) { return 'managed' }
     return 'none'
 }
 
-function Get-CanvasUsers {
-    # Assets that reference DwoCanvasRuntime (classes of widgets generated by canvas-import).
+function Test-CanvasSplit {
+    # $true when the managed install has the separate runtime plugin (DwoCanvas 0.3 and later).
+    return (Test-Path (Join-Path $CanvasRtDest 'DwoCanvasRuntime.uplugin')) -and (Test-Managed $CanvasRtDest)
+}
+
+function Get-CanvasUsers([switch]$SkipTests) {
+    # Assets that reference DwoCanvasRuntime: its classes (/Script/DwoCanvasRuntime, widgets generated by canvas-import
+    # or placed by hand) or its content (/DwoCanvasRuntime/Materials). -SkipTests leaves out what the DwoCanvas
+    # automation tests leave in Content\DwoCanvasTests.
     $content = Join-Path $Project 'Content'
     if (-not (Test-Path $content)) { return @() }
     $users = New-Object System.Collections.Generic.List[string]
     $latin1 = [Text.Encoding]::GetEncoding(28591)   # one char per byte
     foreach ($f in (Get-ChildItem -Path $content -Recurse -File -Include *.uasset, *.umap -ErrorAction SilentlyContinue)) {
+        if ($SkipTests -and $f.FullName -match '\\Content\\(DwoCanvasTests|DesignBridgeTests)\\') { continue }
         # Imported class and package names live in the package header (name and import tables) at the start
         # of the file; the first 8 MB cover it for any realistic widget, and the bulk data after it never matters.
         $stream = [IO.File]::OpenRead($f.FullName)
@@ -636,31 +693,75 @@ function Get-CanvasUsers {
     return $users.ToArray()
 }
 
+function Get-CanvasRuntimeNeeds {
+    # Why a packaged game needs DwoCanvasRuntime: assets that use it, or project code that depends on the module.
+    $why = @()
+    $users = @(Get-CanvasUsers -SkipTests)
+    if ($users.Count) { $why += "$($users.Count) asset(s) use it ($(($users | Select-Object -First 3) -join ', ')$(if ($users.Count -gt 3) { ', ...' }))" }
+    foreach ($hit in @(Find-BuildCsDeps @('DwoCanvasRuntime'))) { $why += "$($hit.File) depends on the module" }
+    return $why
+}
+
+function Sync-CanvasRuntime([switch]$Always) {
+    # Packaged games include DwoCanvasRuntime only when the project uses it. The editor always loads it (DwoCanvas
+    # depends on it for Editor targets), so this changes nothing in the editor. Prints a line when the setting
+    # changes, or always with -Always.
+    if (-not (Test-CanvasSplit)) { return }
+    $path = Join-Path $CanvasRtDest 'DwoCanvasRuntime.uplugin'
+    $json = Get-Content -Raw -Encoding UTF8 $path | ConvertFrom-Json
+    $was = $json.PSObject.Properties['EnabledByDefault'] -and [bool]$json.EnabledByDefault
+    $why = @(Get-CanvasRuntimeNeeds)
+    $want = $why.Count -gt 0
+    if ($want -ne $was -or -not $json.PSObject.Properties['EnabledByDefault']) {
+        $json | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue $want -Force
+        [IO.File]::WriteAllText($path, ($json | ConvertTo-Json -Depth 10), $Utf8)
+    }
+    if ($want -eq $was -and -not $Always) { return }
+    if ($want) { Say "DwoCanvasRuntime is packaged with the game: $($why -join '; ')." }
+    else { Say 'DwoCanvasRuntime stays out of packaged games: no asset or project code uses it.' }
+}
+
+function Install-CanvasPlugin($Build, [string]$Name, [string]$Dest, [bool]$EnabledByDefault, [string]$Note) {
+    New-Item -ItemType Directory -Force $Dest | Out-Null
+    Get-ChildItem $Build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $Dest }
+    Copy-PluginExtras $Name $Dest     # Config\ (CoreRedirects), Schema\, Samples\, Tools\, README
+    $upluginPath = Join-Path $Dest "$Name.uplugin"
+    $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
+    $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue $EnabledByDefault -Force
+    $uplugin | Add-Member -NotePropertyName Installed -NotePropertyValue $false -Force
+    [IO.File]::WriteAllText($upluginPath, ($uplugin | ConvertTo-Json -Depth 10), $Utf8)
+    [IO.File]::WriteAllText((Join-Path $Dest $Marker),
+        "$Name $($uplugin.VersionName) installed by dwookit ($(Get-SystemCommit)) as $Note. Removed by '__dwookit.bat canvas-remove' or uninstall.`n", $Utf8)
+}
+
 function Invoke-CanvasInstall {
     if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
     $state = Get-CanvasState
     if ($state -eq 'own') { Fail 'The project already contains its own DwoCanvas plugin. Nothing to install.' }
-    $src = Join-Path $SystemDir 'plugin\DwoCanvas\DwoCanvas.uplugin'
-    if (-not (Test-Path $src)) { Fail "DwoCanvas is not part of this dwookit install ($src missing)." }
+    foreach ($name in @('DwoCanvas', 'DwoCanvasRuntime')) {
+        $src = Join-Path $SystemDir "plugin\$name\$name.uplugin"
+        if (-not (Test-Path $src)) { Fail "DwoCanvas is not part of this dwookit install ($src missing)." }
+    }
     $uproject = Get-UProject
     $engine = Resolve-Engine $uproject.Json.EngineAssociation
-    # Prebuilt editor binaries, like DwoStateMonitor: Blueprint-only projects open without compiling.
-    $build = Get-PluginBuild $engine 'DwoCanvas' 'DwoCanvasEditor'
+    # Prebuilt editor binaries, like DwoStateMonitor: Blueprint-only projects open without compiling. Both are built
+    # before anything is replaced, so a failed build leaves the current install as it was.
+    $runtime = Get-PluginBuild $engine 'DwoCanvasRuntime' 'DwoCanvasRuntime'
+    $editor = Get-PluginBuild $engine 'DwoCanvas' 'DwoCanvasEditor'
     $null = Set-ExcludeBlock
+    $split = Test-CanvasSplit
+    $combined = (Test-Path (Join-Path $CanvasDest 'DwoCanvas.uplugin')) -and -not $split
     if (Test-Path $CanvasDest) { Remove-Folder $CanvasDest 'Plugins\__DwoCanvas' }
-    if (Test-Path (Join-Path $CanvasOldDest $CanvasOldMarker)) { Remove-Folder $CanvasOldDest 'Plugins\DwoCanvas (2.0.0 install)' }
-    New-Item -ItemType Directory -Force $CanvasDest | Out-Null
-    Get-ChildItem $build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $CanvasDest }
-    Copy-PluginExtras 'DwoCanvas' $CanvasDest     # Schema\, Config\, Samples\, README
-    $upluginPath = Join-Path $CanvasDest 'DwoCanvas.uplugin'
-    $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
-    $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue $true -Force
-    $uplugin | Add-Member -NotePropertyName Installed -NotePropertyValue $false -Force
-    [IO.File]::WriteAllText($upluginPath, ($uplugin | ConvertTo-Json -Depth 10), $Utf8)
-    [IO.File]::WriteAllText((Join-Path $CanvasDest $Marker),
-        "DwoCanvas $($uplugin.VersionName) installed by dwookit ($(Get-SystemCommit)). Removed by '__dwookit.bat canvas-remove' or uninstall.`n", $Utf8)
+    if (Test-Path $CanvasRtDest) { Remove-Folder $CanvasRtDest 'Plugins\__DwoCanvasRuntime' }
+    if (Test-Path (Join-Path $CanvasOldDest $CanvasOldMarker)) { Remove-Folder $CanvasOldDest 'Plugins\DwoCanvas (2.0.0 install)'; $combined = $true }
+    Install-CanvasPlugin $runtime 'DwoCanvasRuntime' $CanvasRtDest $false "DwoCanvas's runtime widgets (packaged only when used)"
+    Install-CanvasPlugin $editor 'DwoCanvas' $CanvasDest $true 'DwoCanvas (editor)'
     Set-ToolInstalled 'canvas' @{ engine = $engine.Version }
-    Say "DwoCanvas installed: Plugins\__DwoCanvas (UE $($engine.Version)), hidden from git like the other dwookit plugins."
+    if ($combined) { Say 'The earlier DwoCanvas (one plugin with the runtime inside) was replaced by the editor and runtime plugins.' }
+    Say "DwoCanvas installed (UE $($engine.Version)), hidden from git like the other dwookit plugins:"
+    Say '  Plugins\__DwoCanvas         importer, editor only'
+    Say '  Plugins\__DwoCanvasRuntime  widgets that generated Widget Blueprints use in the game'
+    Sync-CanvasRuntime -Always
     if (-not $uproject.IsCode) { Say 'Blueprint-only project: prebuilt editor binaries are included, so the editor opens without compiling.' }
     Say 'Widget Blueprints made by canvas-import use DwoCanvasRuntime: anyone opening them needs DwoCanvas installed too.'
     Say 'Next: __dwookit.bat canvas-validate <file.dwocanvas.json>, then canvas-import <file>.'
@@ -668,6 +769,7 @@ function Invoke-CanvasInstall {
 
 function Move-OldCanvasInstall {
     # 2.0.0 installed DwoCanvas visibly as Plugins\DwoCanvas; move it to the managed, git-excluded location.
+    # It is still the one-plugin layout: tool update canvas splits it.
     if (-not (Test-Path (Join-Path $CanvasOldDest $CanvasOldMarker))) { return }
     if (Test-Path $CanvasDest) { return }
     try { Move-Item $CanvasOldDest $CanvasDest -ErrorAction Stop }
@@ -676,11 +778,17 @@ function Move-OldCanvasInstall {
     [IO.File]::WriteAllText((Join-Path $CanvasDest $Marker), "DwoCanvas installed by dwookit. Removed by '__dwookit.bat canvas-remove' or uninstall.`n", $Utf8)
     $null = Set-ExcludeBlock
     Say 'Moved Plugins\DwoCanvas to Plugins\__DwoCanvas (managed by dwookit, hidden from git).'
+    Say 'Run __dwookit.bat tool update canvas to move its runtime widgets into their own plugin (Plugins\__DwoCanvasRuntime).'
+}
+
+function Get-CanvasDirs {
+    # Every managed DwoCanvas folder: editor, runtime and a 2.0.0 install not moved yet. Never the project's own.
+    return @(@($CanvasDest, $CanvasRtDest, $CanvasOldDest) | Where-Object { (Test-Path $_) -and ((Test-Managed $_) -or (Test-Path (Join-Path $_ $CanvasOldMarker))) })
 }
 
 function Remove-Canvas([bool]$Force) {
     # $true when nothing managed is left. The project's own DwoCanvas is never touched.
-    $dirs = @(@($CanvasDest, $CanvasOldDest) | Where-Object { (Test-Path $_) -and ((Test-Managed $_) -or (Test-Path (Join-Path $_ $CanvasOldMarker))) })
+    $dirs = @(Get-CanvasDirs)
     if ($dirs.Count -eq 0) { return $true }
     $users = @(Get-CanvasUsers)
     if ($users.Count -gt 0 -and -not $Force) {
@@ -692,7 +800,7 @@ function Remove-Canvas([bool]$Force) {
     foreach ($dir in $dirs) { Remove-Folder $dir (Split-Path -Leaf $dir) }
     Remove-EmptyPluginsFolder
     Save-ToolRecord 'canvas' $null
-    Say 'DwoCanvas removed.'
+    Say "DwoCanvas removed ($(($dirs | ForEach-Object { 'Plugins\' + (Split-Path -Leaf $_) }) -join ', '))."
     if ($Command -ne 'uninstall') { Say 'Generated widgets, import records (DwoCanvas\Records) and reports (Saved\DwoCanvas) stay; uninstall removes them on request.' }
     return $true
 }
@@ -802,6 +910,7 @@ function Invoke-CanvasImport {
         Say "Engine log: $log"
     }
     if ($report) { Say "Report: $report" } else { Say "No report was written. Engine log: $log" }
+    Sync-CanvasRuntime   # the import may have made the first (or removed the last) widget that uses DwoCanvasRuntime
     if ($code -ne 0) { exit $code }
 }
 
@@ -1102,7 +1211,7 @@ function Get-ToolSourceHash([string]$Id) {
     switch ($Id) {
         'lens'         { return Get-TextHash "lens=$(Get-PluginSourceHash 'DwoLensInspector');live=$(Get-PluginSourceHash 'DwoStateMonitor')" }
         'statemonitor' { return Get-PluginSourceHash 'DwoStateMonitor' }
-        'canvas'       { return Get-PluginSourceHash 'DwoCanvas' }
+        'canvas'       { return Get-TextHash "canvas=$(Get-PluginSourceHash 'DwoCanvas');runtime=$(Get-PluginSourceHash 'DwoCanvasRuntime')" }
         'convert'      { return Get-PluginSourceHash 'DwoConvert' }
         'builder'      { return Get-CiSourceHash }
     }
@@ -1112,7 +1221,7 @@ function Test-ToolSource([string]$Id) {
     switch ($Id) {
         'lens'         { return Test-Path (Join-Path $SystemDir 'plugin\DwoLensInspector\DwoLensInspector.uplugin') }
         'statemonitor' { return Test-Path (Join-Path $SystemDir 'plugin\DwoStateMonitor\DwoStateMonitor.uplugin') }
-        'canvas'       { return Test-Path (Join-Path $SystemDir 'plugin\DwoCanvas\DwoCanvas.uplugin') }
+        'canvas'       { return (Test-Path (Join-Path $SystemDir 'plugin\DwoCanvas\DwoCanvas.uplugin')) -and (Test-Path (Join-Path $SystemDir 'plugin\DwoCanvasRuntime\DwoCanvasRuntime.uplugin')) }
         'convert'      { return Test-Path (Join-Path $SystemDir 'plugin\DwoConvert\DwoConvert.uplugin') }
         'builder'      { return Test-Path (Join-Path $SystemDir 'tools\ci.ps1') }
     }
@@ -1195,6 +1304,10 @@ function Get-ToolStatus([string]$Id, $EngineVersion) {
         }
         'canvas' {
             switch (Get-CanvasState) { 'managed' { $state = 'installed' } 'own' { $state = 'own' } }
+            if ($state -eq 'installed' -and (Test-CanvasSplit)) {
+                $rt = Get-Content -Raw -Encoding UTF8 (Join-Path $CanvasRtDest 'DwoCanvasRuntime.uplugin') | ConvertFrom-Json
+                $detail = "runtime in packaged games: $(if ($rt.PSObject.Properties['EnabledByDefault'] -and [bool]$rt.EnabledByDefault) { 'yes' } else { 'no (nothing uses it)' })"
+            }
         }
         'convert' {
             if (Test-Path (Join-Path $ConvertDest 'DwoConvert.uplugin')) {
@@ -1225,6 +1338,8 @@ function Get-ToolStatus([string]$Id, $EngineVersion) {
     # (another reason to update, such as an older release, is reported first: the update adds the menu all the same)
     if ($Id -eq 'lens' -and $state -eq 'installed' -and -not (Test-Path (Join-Path $PluginDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
     if ($Id -eq 'convert' -and $state -eq 'installed' -and -not (Test-Path (Join-Path $ConvertDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
+    # DwoCanvas 0.2 and earlier: one plugin with the runtime inside, so packaged games always mounted it. Update splits it.
+    if ($Id -eq 'canvas' -and $state -eq 'installed' -and -not (Test-CanvasSplit)) { $state = 'update'; $reason = 'runtime-split' }
     # DwoLens installed before it carried its live state (or the dwo-Lens 1.x copy): update installs it
     if ($Id -eq 'lens' -and $state -eq 'installed' -and -not (Find-OwnStateMonitor)) {
         $sm = Get-InstalledStateMonitor
@@ -1460,7 +1575,7 @@ function Get-ToolSummary {
               elseif (Find-OwnStateMonitor) { 'part of the project itself' }
               else { 'not installed (installed with DwoLens: tool install lens)' }
     $canvasText = switch (Get-CanvasState) {
-        'managed' { 'installed (Plugins\__DwoCanvas)' }
+        'managed' { if (Test-CanvasSplit) { 'installed (Plugins\__DwoCanvas, runtime Plugins\__DwoCanvasRuntime)' } else { 'installed as one plugin (Plugins\__DwoCanvas): tool update canvas splits off its runtime' } }
         'own'     { 'part of the project itself' }
         default   { 'not installed (optional: tool install canvas)' }
     }
@@ -1508,7 +1623,7 @@ function Invoke-Doctor {
         if ($vcs.Kind -eq 'parent') { Write-Host "  [info] inside the git repository $($vcs.Top) (entries prefixed /$($vcs.Prefix))" }
         Check 'exclude block present' (Test-BlockPresent) 'run: __dwookit.bat connect'
         Check 'no exclude block of an earlier name left (dwo-Forge, dwo-Lens)' (-not (Test-BlockPresent -Legacy)) 'run update'
-        $leaks = Invoke-Git @('status', '--porcelain', '--untracked-files=all', '--', '__dwookit', '__dwookit.bat', 'Plugins/__DwoLensInspector', 'Plugins/__DwoStateMonitor', 'Plugins/__DwoCanvas', 'Plugins/__DwoConvert', '__dwo-forge', '__dwo-forge.bat', '__dwo-lens', '__dwo-lens.bat', 'Plugins/__StateMonitor')
+        $leaks = Invoke-Git @('status', '--porcelain', '--untracked-files=all', '--', '__dwookit', '__dwookit.bat', 'Plugins/__DwoLensInspector', 'Plugins/__DwoStateMonitor', 'Plugins/__DwoCanvas', 'Plugins/__DwoCanvasRuntime', 'Plugins/__DwoConvert', '__dwo-forge', '__dwo-forge.bat', '__dwo-lens', '__dwo-lens.bat', 'Plugins/__StateMonitor')
         Check 'dwookit files hidden from git' (-not $leaks) "visible to git: $leaks"
     }
     if (Test-Path $PluginDest) { Check 'DwoLens inspector complete' (Test-Path (Join-Path $PluginDest 'Binaries\Win64\UnrealEditor-DwoLensInspector.dll')) 'run: tool update lens' }
@@ -1525,6 +1640,10 @@ function Invoke-Doctor {
     Write-Host "  [info] DwoCanvas: $($tools.Canvas)"
     if ((Get-CanvasState) -ne 'none') {
         Check 'DwoCanvas validator available' (Test-Path (Join-Path $SystemDir 'canvas\python\dwocanvas')) 'canvas\python missing from the dwookit install'
+        if ((Get-CanvasState) -eq 'managed') {
+            Check 'DwoCanvas runtime in its own plugin (packaged only when used)' (Test-CanvasSplit) 'run: tool update canvas'
+            if (Test-CanvasSplit) { Sync-CanvasRuntime -Always }
+        }
     }
     return (-not $script:doctorFailed)
 }
@@ -1746,6 +1865,11 @@ function Invoke-Package {
     $config = [string](Get-ConfigValue $cfg.build 'configuration' 'Development')
     $timeout = [int](Get-ConfigValue $cfg.build 'packageTimeoutMinutes' 180)
     Clear-SpaceForPackage $cfg.retention
+    if ((Get-CanvasState) -eq 'managed') {
+        # Packaged games include DwoCanvasRuntime only when an asset or project code uses it (decided now, before UBT reads it).
+        if (Test-CanvasSplit) { Sync-CanvasRuntime -Always }
+        else { Say 'DwoCanvas is installed as one plugin, so the game includes it even when nothing uses it. tool update canvas splits it.' }
+    }
     $run = New-RunDir 'package'
     $raw = Join-Path $run.Dir 'raw'
     $archive = Join-Path $run.Dir 'build'
@@ -3010,7 +3134,7 @@ function Invoke-LiveIngest {
 # the GUI dialog.
 
 # Plugin and module names dwookit provides now or provided before (dwo-Lens 1.x, DesignBridge).
-$OurPlugins = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvas', 'DesignBridge', 'DwoLensInspector', 'DwoConvert')
+$OurPlugins = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvas', 'DwoCanvasRuntime', 'DesignBridge', 'DwoLensInspector', 'DwoConvert')
 $OurModules = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvasRuntime', 'DwoCanvasEditor', 'DesignBridgeRuntime', 'DesignBridgeEditor', 'DwoLensInspector', 'DwoConvert')
 # Folders only dwookit tools write: reports, logs and test leftovers. Removed with the run history choice.
 $OurArtifacts = @('Saved\DwoCanvas', 'Saved\DwoCanvasTests', 'Saved\DesignBridge', 'Saved\DesignBridgeTests',
@@ -3163,7 +3287,7 @@ function Get-UninstallScan {
     }
     $canvas = Get-CanvasState
     $installed = @(@($PluginDest, $SmDest, $SmLegacyDest) | Where-Object { Test-Path $_ })
-    if ($canvas -eq 'managed') { $installed += @(@($CanvasDest, $CanvasOldDest) | Where-Object { Test-Path $_ }) }
+    if ($canvas -eq 'managed') { $installed += @(Get-CanvasDirs) }
     return [pscustomobject]@{
         Plugins     = @($installed | ForEach-Object { $_.Substring($Project.Length + 1) })
         Launchers   = @(@(@($LauncherPath) + @($LegacyGens | ForEach-Object { $_.Launcher })) | Where-Object { Test-Path $_ } | ForEach-Object { Split-Path -Leaf $_ })

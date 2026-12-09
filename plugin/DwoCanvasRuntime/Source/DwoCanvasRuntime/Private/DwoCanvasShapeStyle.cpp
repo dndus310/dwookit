@@ -7,7 +7,7 @@
 
 namespace DwoCanvas
 {
-	const TCHAR* DefaultShapeMaterialPath = TEXT("/DwoCanvas/Materials/M_DwoCanvasShape.M_DwoCanvasShape");
+	const TCHAR* DefaultShapeMaterialPath = TEXT("/DwoCanvasRuntime/Materials/M_DwoCanvasShape.M_DwoCanvasShape");
 
 	UMaterialInterface* GetDefaultShapeMaterial()
 	{

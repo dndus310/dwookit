@@ -1,4 +1,4 @@
-// DwoCanvas - runtime widgets (packaged with the game)
+// DwoCanvasRuntime - runtime widgets (packaged with the game when a widget uses them)
 
 using UnrealBuildTool;
 

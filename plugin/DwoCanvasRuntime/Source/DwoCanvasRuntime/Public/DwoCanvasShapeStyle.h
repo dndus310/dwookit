@@ -141,7 +141,7 @@ struct DWOCANVASRUNTIME_API FDwoCanvasShapeStyle
 
 namespace DwoCanvas
 {
-	/** /DwoCanvas/Materials/M_DwoCanvasShape - the SDF shape material shipped with the plugin. */
+	/** /DwoCanvasRuntime/Materials/M_DwoCanvasShape - the SDF shape material shipped with the plugin. */
 	DWOCANVASRUNTIME_API UMaterialInterface* GetDefaultShapeMaterial();
 
 	DWOCANVASRUNTIME_API extern const TCHAR* DefaultShapeMaterialPath;
