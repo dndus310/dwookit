@@ -854,6 +854,18 @@ class SmokeTests(TempDir):
         self.assertTrue(r["maps"][0]["fatal"])
         self.assertEqual(r["verdict"], "fail")
 
+    def test_start_up_errors_before_the_map_loads_warn_instead_of_failing_every_map(self):
+        # Geosync: a CesiumForUnreal module error at engine start failed all four maps
+        log = ("LogClass: Error: EnumProperty FCesium::Semantic is not initialized properly.\n"
+               "LogLoad: LoadMap: /Game/M?Name=Player\n")
+        r = self.run_smoke(log)
+        self.assertEqual((r["verdict"], r["maps"][0]["errors"], r["maps"][0]["startupErrors"]), ("warn", 0, 1))
+        r = self.run_smoke(log + "LogTemp: Error: the map's own\n")
+        self.assertEqual((r["verdict"], r["maps"][0]["errors"]), ("fail", 1))
+        log2 = write(self.tmp / "run/raw/smoke-1.log", log)
+        strict = runtime.smoke(self.tmp / "run", self.tmp / "proj", {"smoke": {"maxErrors": 0, "maxWarnings": 1, "failOnStartupErrors": True}})
+        self.assertEqual(strict["verdict"], "fail", log2)
+
     def test_verdict_rules(self):
         base = {"errors": 0, "warnings": 0, "ensures": 0, "fatal": False, "killed": True, "exitCode": None}
         self.assertEqual(runtime.smoke_verdict(base, 0, 10)[0], "pass")
@@ -1109,6 +1121,77 @@ class NativeMigrationTests(TempDir):
         summary = lens_native.write(plan, out)
         files = {f: (out / f).read_text(encoding="utf-8") for f in summary["files"]}
         return plan, summary, files
+
+    def flow_lines(self, edges, kinds=None):
+        """Translates a small exec graph: E -> ...; nodes named by one letter; 'S' sequences, 'I' branches
+        (then/else), 'L' loops (LoopBody/Completed), others are calls X(). edges: {node: {out pin: target}}."""
+        import convert_native as cn
+        from types import SimpleNamespace as NS
+        def pin(n, d, to=None):
+            return {"name": n, "dir": d, "type": {"category": "exec"}, "links": [{"node": to * 8, "pin": "execute"}] if to else []}
+        nodes = []
+        for name, outs in edges.items():
+            pins = [] if name == "E" else [pin("execute", "in")]
+            pins += [pin(o, "out", t) for o, t in outs.items()]
+            cls = {"E": "K2Node_Event", "S": "K2Node_ExecutionSequence"}.get(name[0], "T")
+            nodes.append({"id": name * 8, "class": cls, "pins": pins})
+        for n in nodes:
+            n["_pins"] = {p["name"]: p for p in n["pins"]}
+
+        class F(cn.Fn):
+            def statement(self, node):
+                tag = node["id"][0]
+                if node["class"] != "T":
+                    return super().statement(node)
+                if tag == "I":
+                    self.say("if (c)")
+                    self.block(self.exec_target(node, "then"))
+                    self.say("else")
+                    self.block(self.exec_target(node, "else"))
+                    return None
+                if tag == "L":
+                    self.say("for (int32 i = 0; i < 2; ++i)")
+                    self.block(self.exec_target(node, "LoopBody"), "loop")
+                    return self.exec_target(node, "Completed")
+                self.say(f"{tag}();")
+                return self.exec_target(node, "then")
+        f = F(NS(ex=NS(nodes={n["id"]: n for n in nodes}), types=None, literals=None), {"nodes": nodes}, nodes[0], "event", {})
+        f.translate(f.exec_target(nodes[0], "then"))
+        return [l.strip() for l in f.lines]
+
+    def test_a_tail_shared_by_sequence_steps_runs_once_per_step(self):
+        # Sequence then_0 -> A -> C, then_1 -> B -> C became { A(); L_C: C(); } { B(); goto L_C; }: the goto ran C and
+        # fell into step 1 again, an endless loop (Blueprint runs A C B C).
+        lines = self.flow_lines({"E": {"then": "S"}, "S": {"then_0": "A", "then_1": "B"}, "A": {"then": "C"}, "B": {"then": "C"}, "C": {}})
+        self.assertEqual([l for l in lines if l not in "{}"], ["A();", "C();", "B();", "C();"])
+        self.assertFalse(any("goto" in l for l in lines))
+
+    def test_a_branch_merge_keeps_its_goto(self):
+        lines = self.flow_lines({"E": {"then": "I"}, "I": {"then": "A", "else": "B"}, "A": {"then": "C"}, "B": {"then": "C"}, "C": {"then": "D"}, "D": {}})
+        self.assertIn("goto L_CCCCCCCC;", lines)
+        self.assertEqual(lines.count("C();"), 1)
+
+    def test_a_tail_shared_by_a_loop_body_and_completed_is_not_jumped_into(self):
+        # a goto into the for body skips its initialisation (compile error) and loops back
+        lines = self.flow_lines({"E": {"then": "L"}, "L": {"LoopBody": "A", "Completed": "C"}, "A": {"then": "C"}, "C": {}})
+        self.assertFalse(any("goto" in l for l in lines), lines)
+        self.assertEqual(lines.count("C();"), 2)
+
+    def test_a_value_the_migration_lost_makes_the_runs_different(self):
+        import convert_native as cn
+        def run(props):
+            return {"ok": True, "steps": [{"name": "spawn", "subject": {"props": props}}]}
+        same = cn.compare_traces(run({"Health": 10, "K2Node_Temp": 1}), run({"Health": 10, "NativeLiteral_0": "x"}))
+        self.assertEqual(same["verdict"], "same", same)   # a node temporary gone, a generated literal added
+        lost = cn.compare_traces(run({"Health": 10, "Ammo": 3}), run({"Health": 10}))
+        self.assertEqual(lost["verdict"], "different")
+        self.assertEqual(lost["onlyBefore"], ["actor.Ammo"])
+
+    def test_string_switch_case_sensitivity_and_enum_select_follow_the_node(self):
+        import convert_native as cn
+        src = Path(cn.__file__).read_text(encoding="utf-8")
+        self.assertIn('prop_bool(node.get("props"), "bIsCaseSensitive")', src)
+        self.assertIn("self.lit.enum(enum_path, o['name'])", src)
 
     def test_every_sample_writes_with_the_literal_helpers(self):
         # A Blueprint with functions that take parameters and an asset literal (a material, a class) failed in write():
@@ -2414,9 +2497,9 @@ class CatalogAndConfigTests(unittest.TestCase):
             self.assertIn(t["kind"], ("build", "wrap", "ai"))
             self.assertIn(t["status"], ("ready", "planned"))
             self.assertRegex(t["station"], r"^(ST-[1-5]|BUILD|OPS|UI)$")
-            self.assertIn(t["tool"], ("lens", "canvas", "convert", "builder", "forge"))
+            self.assertIn(t["tool"], ("lens", "canvas", "convert", "assist", "builder", "forge"))
         tools = {t["tool"] for t in catalog["tools"]}
-        self.assertEqual(tools, {"lens", "canvas", "convert", "builder", "forge"}, "every dwookit tool group has catalog entries")
+        self.assertEqual(tools, {"lens", "canvas", "convert", "assist", "builder", "forge"}, "every dwookit tool group has catalog entries")
         commands = " ".join(t["command"] for t in catalog["tools"])
         for command in ("canvas-install", "canvas-remove", "canvas-import", "canvas-validate", "sm-install", "sm-remove"):
             self.assertIn(command, commands)

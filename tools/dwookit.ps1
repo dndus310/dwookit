@@ -70,7 +70,7 @@ $CanvasOldMarker = '.dwo-forge-installed'                      # ... with this m
 # Legacy names stay listed so leftovers of a migration in progress never show up in git.
 # CLAUDE.local.md and the Copilot instructions files point coding agents at __dwookit\context\AGENT.md and the
 # user's own project.instructions.md (tools\lens_agent.py). A file committed to git is never changed or removed.
-$ManagedPaths = @('__dwookit/', '__dwookit.bat', 'Plugins/__DwoLensInspector/', 'Plugins/__DwoStateMonitor/', 'Plugins/__DwoConvert/',
+$ManagedPaths = @('__dwookit/', '__dwookit.bat', 'Plugins/__DwoLensInspector/', 'Plugins/__DwoStateMonitor/', 'Plugins/__DwoConvert/', 'Plugins/__DwoAssist/', 'Plugins/__BlueprintAssist/',
                   'Plugins/__DwoCanvas/', 'Plugins/__DwoCanvasRuntime/', '__dwo-forge/', '__dwo-forge.bat', '__dwo-lens/', '__dwo-lens.bat', 'Plugins/__StateMonitor/',
                   '.github/instructions/dwo-forge.instructions.md',
                   'CLAUDE.local.md', '.github/instructions/dwookit.instructions.md',
@@ -78,6 +78,9 @@ $ManagedPaths = @('__dwookit/', '__dwookit.bat', 'Plugins/__DwoLensInspector/', 
 $LauncherPath = Join-Path $Project '__dwookit.bat'
 $LedgerPath  = Join-Path $ForgeDir 'created-files.txt'   # files dwookit caused outside __dwookit (removed by uninstall)
 $AppDataDir  = Join-Path $env:LOCALAPPDATA 'dwookit'
+. (Join-Path $PSScriptRoot 'dwookit_tools.ps1')    # tool registry: Register-Tool, status, install/update/remove
+. (Join-Path $PSScriptRoot 'dwookit_plugins.ps1')  # plugin builds: source hashes, the build cache
+. (Join-Path $PSScriptRoot 'dwookit_assist.ps1')   # DwoAssist (Blueprint Assist formatting)
 # Earlier names, migrated on the first command run against the project: dwo-Forge 2.x, then dwo-Lens 1.x.
 # FromBat: that version's launcher is the one running this command (it cannot be deleted while cmd reads it).
 $LegacyGens = @(
@@ -100,8 +103,32 @@ function Write-Json($Path, $Object) {
 }
 
 function Read-State {
-    if (Test-Path $StatePath) { return Get-Content -Raw -Encoding UTF8 $StatePath | ConvertFrom-Json }
-    return $null
+    if (-not (Test-Path $StatePath)) { return $null }
+    $s = Get-Content -Raw -Encoding UTF8 $StatePath | ConvertFrom-Json
+    if (-not $script:StateChecked) {
+        $script:StateChecked = $true
+        $s = Repair-MovedState $s
+    }
+    return $s
+}
+
+# The project folder was moved or renamed (GeoSync50 -> Geosync, 2026-12-11) or the .uproject renamed: state.json
+# kept the old name, repository root and exclude file, so new exclude entries went to a file that no longer existed
+# (installed tools showed up in git) and uninstall would clean the wrong file. Refreshed on the first read.
+function Repair-MovedState($s) {
+    $files = @(Get-ChildItem -Path $Project -Filter *.uproject -File -ErrorAction SilentlyContinue)
+    if ($files.Count -ne 1) { return $s }
+    $name = $files[0].BaseName
+    $rootGone = $s.vcs -and $s.vcs -ne 'none' -and $s.vcsRoot -and -not (Test-Path -LiteralPath "$($s.vcsRoot)")
+    if ($s.project -eq $name -and -not $rootGone) { return $s }
+    $was = "$($s.project) at $($s.vcsRoot)"
+    $vcs = Set-ExcludeBlock
+    $set = @{ project = $name; vcs = $vcs.Kind; vcsRoot = $vcs.Top; excludeFile = $vcs.Exclude; updatedAt = (Get-Date).ToString('o') }
+    foreach ($k in $set.Keys) { $s | Add-Member -NotePropertyName $k -NotePropertyValue $set[$k] -Force }
+    Write-Json $StatePath $s
+    # stderr: commands with --json print only JSON on stdout
+    [Console]::Error.WriteLine("[dwookit] The project moved or was renamed (was $was): connection refreshed for $name$(if ($vcs.Top) { " in $($vcs.Top)" }).")
+    return $s
 }
 
 # ---------------------------------------------------------------- project / engine
@@ -291,137 +318,6 @@ function Get-ProjectStatus {
         -not ($VolatileDirs | Where-Object { $path.StartsWith($_) })
     }
     return (@($kept) -join "`n")
-}
-
-# ---------------------------------------------------------------- plugin builds (shared by every provided tool)
-# Build products a developer may have next to the plugin source; never part of the hash or the build input.
-$PluginBuildDirs = @('Binaries', 'Intermediate', 'Saved', '__pycache__')
-
-function Get-PluginSourceFiles([string]$Src) {
-    return Get-ChildItem -Recurse -File $Src | Where-Object {
-        $rel = $_.FullName.Substring($Src.Length + 1)
-        -not ($PluginBuildDirs | Where-Object { $rel -like "$_\*" -or $rel -like "*\$_\*" })
-    }
-}
-
-function Get-PluginSourceHash([string]$Name = 'DwoLensInspector') {
-    $src = Join-Path $SystemDir "plugin\$Name"
-    $sha = [Security.Cryptography.SHA256]::Create()
-    $sb = New-Object System.Text.StringBuilder
-    Get-PluginSourceFiles $src | Sort-Object FullName | ForEach-Object {
-        $rel = $_.FullName.Substring($src.Length)
-        $h = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash
-        [void]$sb.Append("$rel=$h;")
-    }
-    $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sb.ToString()))
-    return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 12)
-}
-
-function Get-PluginDeps([string]$Name) {
-    # Other dwookit plugins this one needs (its .uplugin "Plugins" list): DwoCanvas needs DwoCanvasRuntime.
-    $file = Join-Path $SystemDir "plugin\$Name\$Name.uplugin"
-    if (-not (Test-Path $file)) { return @() }
-    $json = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
-    if (-not $json.PSObject.Properties['Plugins']) { return @() }
-    return @($json.Plugins | ForEach-Object { "$($_.Name)" } | Where-Object { Test-Path (Join-Path $SystemDir "plugin\$_\$_.uplugin") })
-}
-
-function Get-PluginBuildHash([string]$Name) {
-    # The source hash, plus the hashes of the dwookit plugins it is built against (their headers are compiled in).
-    $deps = @(Get-PluginDeps $Name)
-    if ($deps.Count -eq 0) { return Get-PluginSourceHash $Name }
-    return Get-TextHash ("$Name=$(Get-PluginSourceHash $Name);" + (($deps | ForEach-Object { "$_=$(Get-PluginSourceHash $_)" }) -join ';'))
-}
-
-function Copy-PluginSource([string]$Src, [string]$Dest) {
-    foreach ($f in (Get-PluginSourceFiles $Src)) {
-        $target = Join-Path $Dest $f.FullName.Substring($Src.Length + 1)
-        New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
-        Copy-Item $f.FullName $target
-    }
-}
-
-# Builds plugin\<Name> once per engine version and source hash, cached under %LOCALAPPDATA%\dwookit\plugin-cache.
-# $Module is the editor module whose DLL proves the build worked. A plugin on its own is built with RunUAT
-# BuildPlugin. BuildPlugin copies only that plugin into its host project, so a plugin that needs another dwookit
-# plugin (DwoCanvas needs DwoCanvasRuntime) is built the same way by hand: a host project holding both, then
-# UnrealBuildTool for the editor (an editor-only plugin has nothing to build for the game).
-function Get-PluginBuild($Engine, [string]$Name = 'DwoLensInspector', [string]$Module = '') {
-    if (-not $Module) { $Module = $Name }
-    $deps = @(Get-PluginDeps $Name)
-    $hash = Get-PluginBuildHash $Name
-    $cacheRoot = Join-Path $AppDataDir 'plugin-cache'
-    $cache = Join-Path $cacheRoot "$($Engine.Version)-$Name-$hash"
-    $dll = Join-Path $cache "Binaries\Win64\UnrealEditor-$Module.dll"
-    if (Test-Path $dll) { return [pscustomobject]@{ Dir = $cache; Hash = $hash } }
-
-    Say "Building $Name for UE $($Engine.Version) (first time for this engine/plugin version, takes a few minutes)..."
-    $staging = Join-Path $cacheRoot "staging-$Name-$hash"
-    if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
-    $logDir = if (Test-Path $ForgeDir) { Join-Path $DataDir 'logs' } else { Join-Path $cacheRoot 'logs' }
-    $log = Join-Path $logDir "build-$Name.log"
-    New-Item -ItemType Directory -Force $logDir | Out-Null
-    # Build from a copy: BuildPlugin writes files (Config/FilterPlugin.ini) into the plugin folder,
-    # and the install folder must stay as shipped.
-    $src = Join-Path $SystemDir "plugin\$Name"
-    $srcCopy = Join-Path $cacheRoot "src-$Name-$hash"
-    if (Test-Path $srcCopy) { Remove-Item -Recurse -Force $srcCopy }
-    if ($deps.Count -eq 0) {
-        Copy-PluginSource $src $srcCopy
-        $uplugin = Join-Path $srcCopy "$Name.uplugin"
-        $buildCmd = "`"$($Engine.RunUAT)`" BuildPlugin -Plugin=`"$uplugin`" -Package=`"$staging`" -HostPlatforms=Win64 -TargetPlatforms=Win64"
-    } else {
-        $hostProject = Join-Path $srcCopy 'HostProject.uproject'
-        foreach ($p in @($Name) + $deps) { Copy-PluginSource (Join-Path $SystemDir "plugin\$p") (Join-Path $srcCopy "Plugins\$p") }
-        [IO.File]::WriteAllText($hostProject, "{ `"FileVersion`": 3, `"Plugins`": [ { `"Name`": `"$Name`", `"Enabled`": true } ] }", $Utf8)
-        $uplugin = Join-Path $srcCopy "Plugins\$Name\$Name.uplugin"
-        $buildBat = Join-Path $Engine.Root 'Engine\Build\BatchFiles\Build.bat'
-        $buildCmd = "`"$buildBat`" UnrealEditor Win64 Development -Project=`"$hostProject`" -Plugin=`"$uplugin`" -NoUBTMakefiles -NoHotReload"
-    }
-    & cmd /c "$buildCmd > `"$log`" 2>&1"
-    $code = $LASTEXITCODE
-    # Another UnrealBuildTool (an editor, another build) can hold its shared rules assembly for a moment: try once more.
-    if ($code -ne 0 -and (Test-Path $log) -and (Select-String -Path $log -Pattern 'being used by another process' -Quiet)) {
-        Say "The build tools are busy with another build; trying again in 30 seconds..."
-        Start-Sleep -Seconds 30
-        Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
-        & cmd /c "$buildCmd > `"$log`" 2>&1"
-        $code = $LASTEXITCODE
-    }
-    if ($deps.Count -gt 0 -and $code -eq 0) {
-        # The package is the built plugin folder: source, Binaries, Config and the rest, without Intermediate.
-        $built = Join-Path $srcCopy "Plugins\$Name"
-        New-Item -ItemType Directory -Force $staging | Out-Null
-        Get-ChildItem -Force $built | Where-Object { $_.Name -notin @('Intermediate', 'Saved') } | ForEach-Object { Copy-Item -Recurse $_.FullName $staging }
-    }
-    Remove-Item -Recurse -Force $srcCopy -ErrorAction SilentlyContinue
-    if ($code -ne 0 -or -not (Test-Path (Join-Path $staging "Binaries\Win64\UnrealEditor-$Module.dll"))) {
-        if (Test-Path $log) { Select-String -Path $log -Pattern ': (fatal )?error ' | Select-Object -First 5 | ForEach-Object { Write-Host "    $($_.Line.Trim())" -ForegroundColor Red } }
-        Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
-        Fail "Plugin build failed. See $log"
-    }
-    if (Test-Path $cache) { Remove-Item -Recurse -Force $cache }
-    Move-Item $staging $cache
-    return [pscustomobject]@{ Dir = $cache; Hash = $hash }
-}
-
-function Copy-PluginExtras([string]$Name, [string]$Dest) {
-    # BuildPlugin packages only Binaries, Source, Content, Resources and what FilterPlugin.ini lists. Everything else
-    # the plugin ships next to them is needed at run time too: Config\Engine.ini carries [CoreRedirects],
-    # DwoCanvas reads Schema\*.json while importing, and README/Samples belong with the plugin. Copy whatever the
-    # build output lacks from the shipped source (never overwriting built files).
-    $src = Join-Path $SystemDir "plugin\$Name"
-    foreach ($item in (Get-ChildItem -Force $src)) {
-        if ($PluginBuildDirs -contains $item.Name) { continue }
-        $target = Join-Path $Dest $item.Name
-        if (-not $item.PSIsContainer) { if (-not (Test-Path $target)) { Copy-Item $item.FullName $target }; continue }
-        foreach ($f in (Get-PluginSourceFiles $item.FullName)) {
-            $t = Join-Path $target $f.FullName.Substring($item.FullName.Length + 1)
-            if (Test-Path $t) { continue }
-            New-Item -ItemType Directory -Force (Split-Path -Parent $t) | Out-Null
-            Copy-Item $f.FullName $t
-        }
-    }
 }
 
 function Read-SharedText([string]$Path) {
@@ -1194,11 +1090,93 @@ function Invoke-Attach([string]$Mode) {
 # Each tool is installed, updated and removed on its own. state.json 'tools' records, per tool, the dwookit
 # version, the source hash and the engine it was installed from; a different hash or engine means "update".
 # DwoBuilder keeps its record in __dwookit\ci.json (written by ci.ps1).
-$ToolDefs = [ordered]@{
-    lens         = @{ Name = 'DwoLens';            Scope = 'project' }
-    canvas       = @{ Name = 'DwoCanvas';       Scope = 'project' }
-    convert      = @{ Name = 'DwoConvert';      Scope = 'project' }
-    builder      = @{ Name = 'DwoBuilder';        Scope = 'project+pc' }
+Register-Tool 'lens' @{
+    Name = 'DwoLens'; Order = 10; Aliases = @('dwolens')
+    Hash = { Get-TextHash "lens=$(Get-PluginSourceHash 'DwoLensInspector');live=$(Get-PluginSourceHash 'DwoStateMonitor')" }
+    HasSource = { Test-Path (Join-Path $SystemDir 'plugin\DwoLensInspector\DwoLensInspector.uplugin') }
+    Detect = {
+        $state = 'none'
+        if (Test-Path (Join-Path $PluginDest 'DwoLensInspector.uplugin')) { $state = $(if (Test-Managed $PluginDest) { 'installed' } else { 'own' }) }
+        $sm = Get-InstalledStateMonitor
+        $detail = if (Find-OwnStateMonitor) { "live state: the project's own plugin" } elseif ($sm -and -not $sm.Legacy) { "live state: $(if (Test-RuntimeMode $sm.Uplugin) { 'runtime' } else { 'editor and PIE' })" } else { '' }
+        if ($state -ne 'none') { $detail = (@($detail, "editor menu: $(if (Test-LensMenu) { 'on' } else { 'off' })") | Where-Object { $_ }) -join '; ' }
+        @{ State = $state; Detail = $detail }
+    }
+    UpdateReason = {
+        # installed before its editor menu (binary-only copy), or before it carried its live state (or the dwo-Lens 1.x copy)
+        if (-not (Test-Path (Join-Path $PluginDest 'Source'))) { return 'editor-menu-missing' }
+        if (-not (Find-OwnStateMonitor)) { $sm = Get-InstalledStateMonitor; if (-not $sm -or $sm.Legacy) { return 'live-state-missing' } }
+        ''
+    }
+    Invoke = { param($Action) Invoke-LensAction $Action }
+}
+# DwoLens's live state: the DwoStateMonitor plugin, recorded on its own (mode, engine) but installed with DwoLens
+Register-Tool 'statemonitor' @{
+    Name = 'DwoStateMonitor'; Hidden = $true; PartOf = 'lens'; Aliases = @('dwostatemonitor')
+    Hash = { Get-PluginSourceHash 'DwoStateMonitor' }
+    HasSource = { Test-Path (Join-Path $SystemDir 'plugin\DwoStateMonitor\DwoStateMonitor.uplugin') }
+    Detect = {
+        $sm = Get-InstalledStateMonitor
+        if ($sm -and $sm.Legacy) { return @{ State = 'legacy' } }
+        if ($sm) { return @{ State = 'installed'; Detail = $(if (Test-RuntimeMode $sm.Uplugin) { 'runtime' } else { 'editor' }) } }
+        if (Find-OwnStateMonitor) { return @{ State = 'own' } }
+        @{ State = 'none' }
+    }
+    Invoke = {
+        param($Action)
+        switch ($Action) {
+            'install' { Invoke-SmInstall }
+            'update'  { $null = Set-ExcludeBlock; Update-StateMonitor (Resolve-Engine (Get-UProject).Json.EngineAssociation) }
+            'remove'  { Invoke-SmRemove }
+        }
+    }
+}
+Register-Tool 'canvas' @{
+    Name = 'DwoCanvas'; Order = 20
+    Hash = { Get-TextHash "canvas=$(Get-PluginSourceHash 'DwoCanvas');runtime=$(Get-PluginSourceHash 'DwoCanvasRuntime')" }
+    HasSource = { (Test-Path (Join-Path $SystemDir 'plugin\DwoCanvas\DwoCanvas.uplugin')) -and (Test-Path (Join-Path $SystemDir 'plugin\DwoCanvasRuntime\DwoCanvasRuntime.uplugin')) }
+    Detect = {
+        $state = switch (Get-CanvasState) { 'managed' { 'installed' } 'own' { 'own' } default { 'none' } }
+        $detail = ''
+        if ($state -eq 'installed' -and (Test-CanvasSplit)) {
+            $rt = Get-Content -Raw -Encoding UTF8 (Join-Path $CanvasRtDest 'DwoCanvasRuntime.uplugin') | ConvertFrom-Json
+            $detail = "runtime in packaged games: $(if ($rt.PSObject.Properties['EnabledByDefault'] -and [bool]$rt.EnabledByDefault) { 'yes' } else { 'no (nothing uses it)' })"
+        }
+        @{ State = $state; Detail = $detail }
+    }
+    # DwoCanvas 0.2 and earlier: one plugin with the runtime inside, so packaged games always mounted it. Update splits it.
+    UpdateReason = { if (-not (Test-CanvasSplit)) { 'runtime-split' } else { '' } }
+    Invoke = { param($Action) if ($Action -eq 'remove') { Invoke-CanvasRemove } else { Invoke-CanvasInstall } }
+}
+Register-Tool 'convert' @{
+    Name = 'DwoConvert'; Order = 30
+    Hash = { Get-PluginSourceHash 'DwoConvert' }
+    HasSource = { Test-Path (Join-Path $SystemDir 'plugin\DwoConvert\DwoConvert.uplugin') }
+    Detect = {
+        if (-not (Test-Path (Join-Path $ConvertDest 'DwoConvert.uplugin'))) { return @{ State = 'none' } }
+        @{ State = $(if (Test-Managed $ConvertDest) { 'installed' } else { 'own' }); Detail = $(if (Test-ConvertMenu) { 'editor menu: on' } else { 'editor menu: off' }) }
+    }
+    # installed before its editor menu (binary-only copy): update installs the source plugin
+    UpdateReason = { if (-not (Test-Path (Join-Path $ConvertDest 'Source'))) { 'editor-menu-missing' } else { '' } }
+    Invoke = {
+        param($Action)
+        if ($Action -eq 'remove') { Remove-Convert; return }
+        $null = Set-ExcludeBlock
+        Install-Convert (Resolve-Engine (Get-UProject).Json.EngineAssociation)
+    }
+}
+# DwoBuilder keeps its record in __dwookit\ci.json (written by ci.ps1)
+Register-Tool 'builder' @{
+    Name = 'DwoBuilder'; Scope = 'project+pc'; Order = 90; Aliases = @('ci')
+    Hash = { Get-CiSourceHash }
+    HasSource = { Test-Path (Join-Path $SystemDir 'tools\ci.ps1') }
+    Detect = {
+        $ciFile = Join-Path $ForgeDir 'ci.json'
+        if (-not (Test-Path $ciFile)) { return @{ State = 'none' } }
+        $ci = Get-Content -Raw -Encoding UTF8 $ciFile | ConvertFrom-Json
+        @{ State = 'installed'; Detail = "$($ci.job)"; Rec = $ci }
+    }
+    Invoke = { param($Action) Invoke-CiTool $Action }
 }
 
 function Get-SystemVersion {
@@ -1217,27 +1195,6 @@ function Get-CiSourceHash {
     $sb = New-Object System.Text.StringBuilder
     foreach ($f in @('tools\dwookit_ci.py', 'tools\ci.ps1')) { [void]$sb.Append("$f=$((Get-FileHash -Algorithm SHA256 (Join-Path $SystemDir $f)).Hash);") }
     return Get-TextHash $sb.ToString()
-}
-
-function Get-ToolSourceHash([string]$Id) {
-    switch ($Id) {
-        'lens'         { return Get-TextHash "lens=$(Get-PluginSourceHash 'DwoLensInspector');live=$(Get-PluginSourceHash 'DwoStateMonitor')" }
-        'statemonitor' { return Get-PluginSourceHash 'DwoStateMonitor' }
-        'canvas'       { return Get-TextHash "canvas=$(Get-PluginSourceHash 'DwoCanvas');runtime=$(Get-PluginSourceHash 'DwoCanvasRuntime')" }
-        'convert'      { return Get-PluginSourceHash 'DwoConvert' }
-        'builder'      { return Get-CiSourceHash }
-    }
-}
-
-function Test-ToolSource([string]$Id) {
-    switch ($Id) {
-        'lens'         { return Test-Path (Join-Path $SystemDir 'plugin\DwoLensInspector\DwoLensInspector.uplugin') }
-        'statemonitor' { return Test-Path (Join-Path $SystemDir 'plugin\DwoStateMonitor\DwoStateMonitor.uplugin') }
-        'canvas'       { return (Test-Path (Join-Path $SystemDir 'plugin\DwoCanvas\DwoCanvas.uplugin')) -and (Test-Path (Join-Path $SystemDir 'plugin\DwoCanvasRuntime\DwoCanvasRuntime.uplugin')) }
-        'convert'      { return Test-Path (Join-Path $SystemDir 'plugin\DwoConvert\DwoConvert.uplugin') }
-        'builder'      { return Test-Path (Join-Path $SystemDir 'tools\ci.ps1') }
-    }
-    return $false
 }
 
 function Get-ToolRecords {
@@ -1295,81 +1252,6 @@ function Get-PcStatus {
     }
 }
 
-function Get-ToolStatus([string]$Id, $EngineVersion) {
-    # state: none | installed (up to date) | update | own (part of the project, never touched) | legacy (dwo-Lens 1.x install)
-    $records = Get-ToolRecords
-    $rec = $records[$Id]
-    $state = 'none'
-    $detail = ''
-    switch ($Id) {
-        'lens' {
-            if (Test-Path (Join-Path $PluginDest 'DwoLensInspector.uplugin')) { $state = $(if (Test-Managed $PluginDest) { 'installed' } else { 'own' }) }
-            $sm = Get-InstalledStateMonitor
-            $detail = if (Find-OwnStateMonitor) { "live state: the project's own plugin" } elseif ($sm -and -not $sm.Legacy) { "live state: $(if (Test-RuntimeMode $sm.Uplugin) { 'runtime' } else { 'editor and PIE' })" } else { '' }
-            if ($state -ne 'none') { $detail = (@($detail, "editor menu: $(if (Test-LensMenu) { 'on' } else { 'off' })") | Where-Object { $_ }) -join '; ' }
-        }
-        'statemonitor' {
-            $sm = Get-InstalledStateMonitor
-            if ($sm -and $sm.Legacy) { $state = 'legacy' }
-            elseif ($sm) { $state = 'installed'; $detail = $(if (Test-RuntimeMode $sm.Uplugin) { 'runtime' } else { 'editor' }) }
-            elseif (Find-OwnStateMonitor) { $state = 'own' }
-        }
-        'canvas' {
-            switch (Get-CanvasState) { 'managed' { $state = 'installed' } 'own' { $state = 'own' } }
-            if ($state -eq 'installed' -and (Test-CanvasSplit)) {
-                $rt = Get-Content -Raw -Encoding UTF8 (Join-Path $CanvasRtDest 'DwoCanvasRuntime.uplugin') | ConvertFrom-Json
-                $detail = "runtime in packaged games: $(if ($rt.PSObject.Properties['EnabledByDefault'] -and [bool]$rt.EnabledByDefault) { 'yes' } else { 'no (nothing uses it)' })"
-            }
-        }
-        'convert' {
-            if (Test-Path (Join-Path $ConvertDest 'DwoConvert.uplugin')) {
-                $state = $(if (Test-Managed $ConvertDest) { 'installed' } else { 'own' })
-                $detail = if (Test-ConvertMenu) { 'editor menu: on' } else { 'editor menu: off' }
-            }
-        }
-        'builder' {
-            $ciFile = Join-Path $ForgeDir 'ci.json'
-            if (Test-Path $ciFile) { $state = 'installed'; $rec = Get-Content -Raw -Encoding UTF8 $ciFile | ConvertFrom-Json; $detail = "$($rec.job)" }
-        }
-    }
-    $source = Test-ToolSource $Id
-    $availableHash = if ($source) { Get-ToolSourceHash $Id } else { '' }
-    $reason = ''
-    if ($state -eq 'installed') {
-        $hash = if ($rec -and $rec.PSObject.Properties['hash']) { "$($rec.hash)" } else { '' }
-        $engine = if ($rec -and $rec.PSObject.Properties['engine']) { "$($rec.engine)" } else { '' }
-        $version = if ($rec -and $rec.PSObject.Properties['version']) { "$($rec.version)".Split('+')[0] } else { '' }
-        if (-not $hash) { $state = 'update'; $reason = 'unknown-version' }
-        elseif ($source -and $hash -ne $availableHash) { $state = 'update'; $reason = 'new-version' }
-        # Installed by an older release: same plugin source, but its files (descriptor, marker, record) are
-        # rewritten so the project carries nothing from the old version.
-        elseif ($version -and $version -ne (Get-SystemVersion)) { $state = 'update'; $reason = 'older-release' }
-        elseif ($engine -and $EngineVersion -and $engine -ne $EngineVersion) { $state = 'update'; $reason = 'engine-changed' }
-    }
-    # DwoLens or DwoConvert installed before their editor menu (binary-only copy): update installs the source plugin
-    # (another reason to update, such as an older release, is reported first: the update adds the menu all the same)
-    if ($Id -eq 'lens' -and $state -eq 'installed' -and -not (Test-Path (Join-Path $PluginDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
-    if ($Id -eq 'convert' -and $state -eq 'installed' -and -not (Test-Path (Join-Path $ConvertDest 'Source'))) { $state = 'update'; $reason = 'editor-menu-missing' }
-    # DwoCanvas 0.2 and earlier: one plugin with the runtime inside, so packaged games always mounted it. Update splits it.
-    if ($Id -eq 'canvas' -and $state -eq 'installed' -and -not (Test-CanvasSplit)) { $state = 'update'; $reason = 'runtime-split' }
-    # DwoLens installed before it carried its live state (or the dwo-Lens 1.x copy): update installs it
-    if ($Id -eq 'lens' -and $state -eq 'installed' -and -not (Find-OwnStateMonitor)) {
-        $sm = Get-InstalledStateMonitor
-        if (-not $sm -or $sm.Legacy) { $state = 'update'; $reason = 'live-state-missing' }
-    }
-    return [ordered]@{
-        id = $Id; name = $ToolDefs[$Id].Name; scope = $ToolDefs[$Id].Scope; state = $state; reason = $reason; detail = $detail
-        partOf = "$($ToolDefs[$Id].PartOf)"; feature = "$($ToolDefs[$Id].Feature)"
-        installedVersion = $(if ($rec -and $rec.PSObject.Properties['version']) { "$($rec.version)" } else { '' })
-        availableVersion = Get-SystemVersion
-        availableHash = $availableHash
-        installedHash = $(if ($rec -and $rec.PSObject.Properties['hash']) { "$($rec.hash)" } else { '' })
-        installedEngine = $(if ($rec -and $rec.PSObject.Properties['engine']) { "$($rec.engine)" } else { '' })
-        installedAt = $(if ($rec -and $rec.PSObject.Properties['installedAt']) { "$($rec.installedAt)" } elseif ($rec -and $rec.PSObject.Properties['registeredAt']) { "$($rec.registeredAt)" } else { '' })
-        available = $source
-    }
-}
-
 function Get-ToolsDocument {
     $state = Read-State
     $files = @(Get-ChildItem -Path $Project -Filter *.uproject -File -ErrorAction SilentlyContinue)
@@ -1391,7 +1273,7 @@ function Get-ToolsDocument {
             connectedWith = $(if ($state) { "$($state.systemCommit)" } else { '' })
             launcherOutdated = [bool]($state -and (Test-LauncherOutdated))
         }
-        tools   = @($ToolDefs.Keys | ForEach-Object { Get-ToolStatus $_ $engineVersion })
+        tools   = @(Get-ToolIds | ForEach-Object { Get-ToolStatus $_ $engineVersion })
         pc      = Get-PcStatus
     }
 }
@@ -1487,47 +1369,26 @@ function Invoke-CiTool([string]$Action) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-function Invoke-ToolAction([string]$Action, [string]$Id) {
-    if ($Action -ne 'remove' -and -not (Test-ToolSource $Id)) { Fail "$($ToolDefs[$Id].Name) is not part of this dwookit install." }
-    switch ($Id) {
-        'lens' {
-            if ($Action -eq 'remove') {
-                if (-not (Test-Path $PluginDest)) { Say 'DwoLens is not installed.'; Save-ToolRecord 'lens' $null; return }
-                # its live state goes with it (refused while project code still uses that plugin)
-                if (-not (Remove-StateMonitor ($Rest -contains '--force'))) { exit 1 }
-                Remove-Plugin
-                Save-ToolRecord 'lens' $null
-                Say 'DwoLens removed (Plugins\__DwoLensInspector). Run history in __dwookit\data stays; uninstall removes it.'
-                return
-            }
-            $engine = Resolve-Engine (Get-UProject).Json.EngineAssociation
-            $null = Set-ExcludeBlock
-            Install-Lens $engine
-            Install-LensLiveState $engine
-        }
-        'statemonitor' {
-            switch ($Action) {
-                'install' { Invoke-SmInstall }
-                'update'  { $null = Set-ExcludeBlock; Update-StateMonitor (Resolve-Engine (Get-UProject).Json.EngineAssociation) }
-                'remove'  { Invoke-SmRemove }
-            }
-        }
-        'canvas' {
-            if ($Action -eq 'remove') { Invoke-CanvasRemove } else { Invoke-CanvasInstall }
-        }
-        'convert' {
-            if ($Action -eq 'remove') { Remove-Convert; return }
-            $null = Set-ExcludeBlock
-            Install-Convert (Resolve-Engine (Get-UProject).Json.EngineAssociation)
-        }
-        'builder' { Invoke-CiTool $Action }
+function Invoke-LensAction([string]$Action) {
+    if ($Action -eq 'remove') {
+        if (-not (Test-Path $PluginDest)) { Say 'DwoLens is not installed.'; Save-ToolRecord 'lens' $null; return }
+        # its live state goes with it (refused while project code still uses that plugin)
+        if (-not (Remove-StateMonitor ($Rest -contains '--force'))) { exit 1 }
+        Remove-Plugin
+        Save-ToolRecord 'lens' $null
+        Say 'DwoLens removed (Plugins\__DwoLensInspector). Run history in __dwookit\data stays; uninstall removes it.'
+        return
     }
+    $engine = Resolve-Engine (Get-UProject).Json.EngineAssociation
+    $null = Set-ExcludeBlock
+    Install-Lens $engine
+    Install-LensLiveState $engine
 }
 
 function Update-AllTools {
     $engine = Find-Engine (Get-UProject).Json.EngineAssociation
     $done = 0
-    foreach ($id in $ToolDefs.Keys) {
+    foreach ($id in Get-ToolIds) {
         $s = Get-ToolStatus $id $(if ($engine) { $engine.Version } else { '' })
         if ($s.state -in @('update', 'legacy')) { Say "updating $($s.name) ..."; Invoke-ToolAction 'update' $id; $done++ }
         elseif ($s.state -eq 'installed') { Say "$($s.name): up to date" }
@@ -1539,16 +1400,15 @@ function Update-AllTools {
 function Invoke-Tool {
     $a = @($Rest)
     $action = if ($a.Count) { $a[0] } else { '' }
-    $id = if ($a.Count -gt 1) { "$($a[1])".ToLowerInvariant() } else { '' }
-    # Tool names work too: DwoLens, DwoStateMonitor, DwoCanvas, DwoBuilder ('ci' is DwoBuilder's id before 3.x).
-    # DwoStateMonitor became DwoLens's live state (installed, updated and removed with DwoLens)
-    $aliases = @{ dwolens = 'lens'; statemonitor = 'lens'; dwostatemonitor = 'lens'; dwocanvas = 'canvas'; dwobuilder = 'builder'; ci = 'builder'; dwoconvert = 'convert' }
-    if ($aliases.ContainsKey($id)) { $id = $aliases[$id] }
-    $usage = 'Usage: __dwookit.bat tool install|update|remove <lens|canvas|convert|builder> [--runtime: lens live state also in packaged games]   or   tool update --all'
+    $name = if ($a.Count -gt 1) { "$($a[1])" } else { '' }
+    # Tool names and aliases work too (Resolve-ToolId): DwoLens, DwoCanvas, 'ci' for DwoBuilder. DwoStateMonitor became
+    # DwoLens's live state (installed, updated and removed with DwoLens)
+    $usage = Get-ToolUsage
     if ($action -notin @('install', 'update', 'remove')) { Fail $usage }
     if (-not (Read-State)) { Fail 'This project is not connected. Connect it first: __dwookit.bat connect' }
-    if ($action -eq 'update' -and $id -eq '--all') { Update-AllTools; return }
-    if (-not $ToolDefs.Contains($id)) { Fail "Unknown tool '$id'. $usage" }
+    if ($action -eq 'update' -and $name -eq '--all') { Update-AllTools; return }
+    $id = Resolve-ToolId $name
+    if (-not $id) { Fail "Unknown tool '$name'. $usage" }
     Invoke-ToolAction $action $id
 }
 
@@ -1613,6 +1473,7 @@ function Invoke-Status {
     Say "  live state   : $($tools.StateMonitor)"
     Say "DwoCanvas      : $($tools.Canvas)"
     Say "DwoConvert     : $(if (Test-Path $ConvertDest) { 'installed (Plugins\__DwoConvert)' } else { 'not installed (optional: tool install convert)' })"
+    Say "DwoAssist      : $(if (Test-Path $AssistDest) { 'installed (Plugins\__DwoAssist)' } else { 'not installed (optional: tool install assist --from <your Blueprint Assist>)' })"
     Say "DwoBuilder     : $(if (Test-Path (Join-Path $ForgeDir 'ci.json')) { 'installed' } else { 'not installed (optional: tool install builder)' })"
     Say 'Versions and updates: __dwookit.bat tools'
     $null = Write-StaleDepsWarning
@@ -1633,7 +1494,7 @@ function Invoke-Doctor {
         if ($vcs.Kind -eq 'parent') { Write-Host "  [info] inside the git repository $($vcs.Top) (entries prefixed /$($vcs.Prefix))" }
         Check 'exclude block present' (Test-BlockPresent) 'run: __dwookit.bat connect'
         Check 'no exclude block of an earlier name left (dwo-Forge, dwo-Lens)' (-not (Test-BlockPresent -Legacy)) 'run update'
-        $leaks = Invoke-Git @('status', '--porcelain', '--untracked-files=all', '--', '__dwookit', '__dwookit.bat', 'Plugins/__DwoLensInspector', 'Plugins/__DwoStateMonitor', 'Plugins/__DwoCanvas', 'Plugins/__DwoCanvasRuntime', 'Plugins/__DwoConvert', '__dwo-forge', '__dwo-forge.bat', '__dwo-lens', '__dwo-lens.bat', 'Plugins/__StateMonitor')
+        $leaks = Invoke-Git @('status', '--porcelain', '--untracked-files=all', '--', '__dwookit', '__dwookit.bat', 'Plugins/__DwoLensInspector', 'Plugins/__DwoStateMonitor', 'Plugins/__DwoCanvas', 'Plugins/__DwoCanvasRuntime', 'Plugins/__DwoConvert', 'Plugins/__DwoAssist', 'Plugins/__BlueprintAssist', '__dwo-forge', '__dwo-forge.bat', '__dwo-lens', '__dwo-lens.bat', 'Plugins/__StateMonitor')
         Check 'dwookit files hidden from git' (-not $leaks) "visible to git: $leaks"
     }
     if (Test-Path $PluginDest) { Check 'DwoLens inspector complete' (Test-Path (Join-Path $PluginDest 'Binaries\Win64\UnrealEditor-DwoLensInspector.dll')) 'run: tool update lens' }
@@ -2889,12 +2750,24 @@ function Get-NativeArg([string]$Name, [string]$Default = '') {
     return $Default
 }
 
-function Get-GameModule($UProject) {
+function Get-GameModule($UProject, $Target = $null) {
+    # The module the generated class goes into: --module, else the project module that declares the Blueprint's
+    # nearest C++ parent (the generated header includes the parent's, and a module cannot include from a module that
+    # depends on it: Geosync's widgets derive from Geosync classes, and its first module GeoMgrs is a math library),
+    # else the module named like the project, else the first runtime module.
     $chosen = Get-NativeArg '--module'
     if ($chosen) { return $chosen }
-    $m = @($UProject.Json.Modules | Where-Object { "$($_.Type)" -eq 'Runtime' } | Select-Object -First 1)
-    if (-not $m.Count) { Fail 'This project has no runtime C++ module. Add C++ to it first (File > New C++ Class in the editor), then try again.' }
-    return $m[0].Name
+    $runtime = @($UProject.Json.Modules | Where-Object { "$($_.Type)" -eq 'Runtime' } | ForEach-Object { "$($_.Name)" })
+    if (-not $runtime.Count) { Fail 'This project has no runtime C++ module. Add C++ to it first (File > New C++ Class in the editor), then try again.' }
+    if ($Target -and (Test-Path $Target.Export)) {
+        $doc = Get-Content -Raw -Encoding UTF8 $Target.Export | ConvertFrom-Json
+        foreach ($path in @($doc.parentChain) + @($doc.parent)) {
+            if ("$path" -match '^/Script/([^.]+)\.' -and $runtime -contains $Matches[1]) { return $Matches[1] }
+        }
+    }
+    $named = $runtime | Where-Object { $_ -eq $UProject.Name }
+    if ($named) { return @($named)[0] }
+    return $runtime[0]
 }
 
 function Get-NativeTarget([string]$Arg) {
@@ -3153,12 +3026,12 @@ function Invoke-Native {
     switch ($action) {
         'plan' {
             Update-NativeExport $target
-            & python $py plan $target.Export --module (Get-GameModule $uproject)
+            & python $py plan $target.Export --module (Get-GameModule $uproject $target)
         }
         'generate' {
             # --no-export: use the current export (after one bp export of everything, for several Blueprints in a row)
             if ($Rest -notcontains '--no-export' -or -not (Test-Path $target.Export)) { Update-NativeExport $target }
-            $module = Get-GameModule $uproject
+            $module = Get-GameModule $uproject $target
             $out = Join-Path $Project "Source\$module\DwoNative\$($target.Name)"
             $pyArgs = @($py, 'generate', $target.Export, '--module', $module, '--out', $out)
             $cls = Get-NativeArg '--class-name'
@@ -3792,6 +3665,7 @@ function Invoke-Uninstall {
     $null = Remove-StateMonitor $true
     if ((Get-CanvasState) -eq 'managed') { $null = Remove-Canvas $true }
     if ((Test-Path $ConvertDest) -and (Test-Managed $ConvertDest)) { Remove-Folder $ConvertDest 'Plugins\__DwoConvert' }
+    foreach ($d in @($AssistDest, $BaDest)) { if ((Test-Path $d) -and (Test-Managed $d)) { Remove-Folder $d (Split-Path -Leaf $d) } }
     Remove-Plugin
 
     # 3. Generated widgets and their import records.

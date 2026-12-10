@@ -26,9 +26,11 @@ static const ToolMeta kToolMeta[] = {
 	{ "canvas", "DwoCanvas", "Cv", ICON_CANVAS, col::Purple, "디자인 파일(*.dwocanvas.json)을 UMG 위젯 블루프린트로 가져오기", Activity::Canvas, "Plugins/__DwoCanvas" },
 	// DwoConvert has no screen of its own yet: its row opens the launcher (the command line runs it: convert ...)
 	{ "convert", "DwoConvert", "Cn", ICON_CODE, col::Warn, "블루프린트를 C++로 옮기고 전환 전후 동작 비교 (프로젝트를 바꿈: 블루프린트·Source·Build.cs)", Activity::Launcher, "Plugins/__DwoConvert (편집기 전용, 기본 꺼짐)" },
+	// DwoAssist uses the user's own Blueprint Assist (a Fab plugin dwookit does not ship): install asks for its folder
+	{ "assist", "DwoAssist", "As", ICON_GRAPH, col::Info, "Blueprint Assist로 블루프린트 그래프 정리, 정리 안 된 그래프 검사 (정리는 블루프린트를 저장함)", Activity::Launcher, "Plugins/__DwoAssist (편집기 전용), Plugins/__BlueprintAssist (가지고 계신 Blueprint Assist 사본)" },
 	{ "builder", "DwoBuilder", "Bd", ICON_PACKAGE, col::Teal, "C++ 컴파일·패키지 빌드, push·merge·커밋 때 자동 빌드(Jenkins)", Activity::Ci, "Jenkins 작업, .git/hooks (Jenkins는 PC에 하나)" },
 };
-static const int kToolCount = 4;
+static const int kToolCount = 5;
 
 static const ToolMeta* ToolMetaOf(const std::string& id)
 {
@@ -157,7 +159,8 @@ static std::vector<ToolView> ToolViews(App& app)
 			std::string id = m.id;
 			std::error_code ec;
 			bool installed = id == "lens" ? app.lensInstalled : id == "statemonitor" ? app.stateMonitor == 1 : id == "canvas" ? app.canvas == 1
-			               : id == "convert" ? fs::exists(app.project / "Plugins" / "__DwoConvert" / "DwoConvert.uplugin", ec) : app.ciInstalled;
+			               : id == "convert" ? fs::exists(app.project / "Plugins" / "__DwoConvert" / "DwoConvert.uplugin", ec)
+			               : id == "assist" ? fs::exists(app.project / "Plugins" / "__DwoAssist" / "DwoAssist.uplugin", ec) : app.ciInstalled;
 			bool own = id == "statemonitor" ? app.stateMonitor == 2 : id == "canvas" ? app.canvas == 2 : false;
 			v.state = own ? "own" : id == "statemonitor" && app.stateMonitorLegacy ? "legacy" : installed ? "installed" : "none";
 		}
@@ -369,6 +372,7 @@ static std::string TagLine(App& app, const ToolMeta& m, const ToolView& v)
 	}
 	else if (id == "convert" && v.detail == "editor menu: on") t += "  ·  블루프린트 편집기에 dwookit 메뉴";
 	else if (id == "convert" && v.detail == "editor menu: off") t += "  ·  에디터 메뉴 끔";
+	else if (id == "assist" && !v.detail.empty()) t += "  ·  " + v.detail;
 	else if (id == "canvas" && !app.canvasVersion.empty()) t += "  ·  플러그인 " + app.canvasVersion;
 	else if (id == "builder")
 	{
@@ -396,6 +400,15 @@ static void RunToolCommand(App& app, const std::string& command)
 	app.Run(command);
 }
 
+// DwoAssist installs with the user's own Blueprint Assist: pick the folder that holds BlueprintAssist.uplugin (or the
+// unpacked Fab download around it). The command remembers it for later updates.
+static void InstallAssist(App& app)
+{
+	fs::path p;
+	if (PickOpen(g_hwnd, true, L"Blueprint Assist 폴더 선택 (BlueprintAssist.uplugin이 있는 폴더)", p))
+		RunToolCommand(app, "tool install assist --from \"" + PathUtf8(p) + "\"");
+}
+
 static void DrawToolDetails(App& app, const ToolMeta& m, const ToolView& v)
 {
 	KeyValue("상태", StateLabel(v), 90);
@@ -421,7 +434,12 @@ static void DrawToolDetails(App& app, const ToolMeta& m, const ToolView& v)
 		std::string feature = Str(t, "feature");
 		ImGui::TextUnformatted(((feature.empty() ? "" : feature + " > ") + Str(t, "name", Str(t, "id"))).c_str());
 		std::string where = Str(t, "command");
-		if (!where.empty()) { ImGui::SameLine(); TextDim(where.rfind("gui", 0) == 0 ? "(창)" : "(명령줄: " + where + ")"); }
+		if (!where.empty())
+		{
+			ImGui::SameLine();
+			// "(editor) dwookit > ..." runs from the Unreal Editor's dwookit menu
+			TextDim(where.rfind("gui", 0) == 0 ? "(창)" : where.rfind("(editor) ", 0) == 0 ? "(언리얼 편집기: " + where.substr(9) + ")" : "(명령줄: " + where + ")");
+		}
 		if (!Str(t, "output").empty()) { ImGui::Indent(S(12)); TextDim("결과: " + Str(t, "output")); ImGui::Unindent(S(12)); }
 		ImGui::PopID();
 	}
@@ -527,8 +545,11 @@ static void DrawToolItem(App& app, const ToolMeta& m, const ToolView& v, const j
 	else if (primary == "설치" && !app.attached) Tooltip("프로젝트를 dwookit에 연결한 뒤 설치합니다.");
 	if (clicked)
 	{
-		if (primary == "설치") RunToolCommand(app, "tool install " + id);
+		if (primary == "설치" && id == "assist") InstallAssist(app);
+		else if (primary == "설치") RunToolCommand(app, "tool install " + id);
 		else if (primary == "업데이트" || primary == "옮기기") app.Run("tool update " + id);
+		// a tool without a screen of its own (DwoConvert, DwoAssist: they run in the Unreal Editor) opens its details
+		else if (m.open == Activity::Launcher) u.details = id;
 		else app.requestActivity = m.open;
 	}
 	ImGui::SameLine();
@@ -544,6 +565,7 @@ static void DrawToolItem(App& app, const ToolMeta& m, const ToolView& v, const j
 			if (ImGui::MenuItem("에디터 메뉴 켜기", nullptr, false, idle && !menuOn)) RunToolCommand(app, "tool install " + id + " --editor-menu");
 			if (ImGui::MenuItem("에디터 메뉴 끄기", nullptr, false, idle && menuOn)) RunToolCommand(app, "tool install " + id + " --no-editor-menu");
 		}
+		if (id == "assist" && ImGui::MenuItem("다른 Blueprint Assist 폴더로 다시 설치...", nullptr, false, idle)) InstallAssist(app);
 		if (ImGui::MenuItem("업데이트", nullptr, false, idle && managed)) app.Run("tool update " + id);
 		if (ImGui::MenuItem("제거...", nullptr, false, idle && managed)) u.confirmRemove = id;
 		ImGui::Separator();

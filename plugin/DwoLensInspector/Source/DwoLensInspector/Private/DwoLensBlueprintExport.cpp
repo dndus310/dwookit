@@ -412,10 +412,12 @@ namespace DwoLensInspector::BpExport
 
 		Out->SetStringField(TEXT("role"), Role);
 		Out->SetStringField(TEXT("kind"), Kind);
-		// Settings of input event and timeline nodes (action name, consume input, chord keys, the Enhanced Input
-		// action asset ...): the properties the node class itself declares, as text.
+		// Settings of input event, timeline, switch and select nodes (action name, consume input, chord keys, the
+		// Enhanced Input action asset, a string switch's case sensitivity, a select's enum ...): the properties the
+		// node class itself declares, as text. DwoConvert reads them to translate the node as Blueprint runs it.
 		const FString NodeClass = Node->GetClass()->GetName();
-		if (NodeClass.StartsWith(TEXT("K2Node_Input")) || NodeClass.StartsWith(TEXT("K2Node_EnhancedInput")) || NodeClass == TEXT("K2Node_Timeline"))
+		if (NodeClass.StartsWith(TEXT("K2Node_Input")) || NodeClass.StartsWith(TEXT("K2Node_EnhancedInput")) || NodeClass == TEXT("K2Node_Timeline") ||
+			NodeClass.StartsWith(TEXT("K2Node_Switch")) || NodeClass == TEXT("K2Node_Select"))
 		{
 			FJsonRef Props = MakeShared<FJsonObject>();
 			for (TFieldIterator<FProperty> It(Node->GetClass()); It; ++It)

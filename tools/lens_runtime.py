@@ -12,6 +12,7 @@ and writes out/<line>.json plus out/report.html. Standard library only.
 from __future__ import annotations
 
 import argparse
+import re
 import csv
 import fnmatch
 import html
@@ -28,7 +29,8 @@ from lens_quality import load_config  # noqa: E402
 from lens_verify import ORDER, log_groups_html, page, worst  # noqa: E402
 
 DEFAULTS = {
-    "smoke": {"maps": [], "exclude": [], "maxMaps": 20, "seconds": 15, "maxErrors": 0, "maxWarnings": 200},
+    "smoke": {"maps": [], "exclude": [], "maxMaps": 20, "seconds": 15, "maxErrors": 0, "maxWarnings": 200,
+              "failOnStartupErrors": False},
     "perf": {"map": "", "frames": 600, "warmupFrames": 60, "budgetMs": 33.3, "hitchMs": 100.0,
              "nullrhi": False, "resX": 960, "resY": 540, "timeoutSeconds": 600},
     "sizes": {"warnAssetMB": 100, "top": 50},
@@ -103,26 +105,51 @@ def smoke_verdict(m: dict, max_errors: int, max_warnings: int) -> tuple[str, lis
         reasons.append("제한 시간 전에 스스로 종료")
     if m["errors"]:
         reasons.append(f"Error {m['errors']}")
+    if m.get("startupErrors"):
+        reasons.append(f"엔진·플러그인 시작 Error {m['startupErrors']} (맵을 불러오기 전)")
     if m["warnings"] > max_warnings:
         reasons.append(f"Warning {m['warnings']} > {max_warnings}")
     return ("warn" if reasons else "pass"), reasons
 
 
+MAP_LOAD = re.compile(r"LogLoad: LoadMap: |UEngine::LoadMap|LogWorld: Bringing World ")
+
+
+def startup_errors(log: Path, ignore: set[str]) -> int:
+    """Errors logged before the map starts loading: engine and plugin start-up (a third-party plugin's module
+    load, for one), the same in every map's boot. Geosync (2026-12-11): one CesiumForUnreal start-up error failed
+    all four maps although no map had an error of its own."""
+    if not log.exists():
+        return 0
+    start = None
+    for i, line in enumerate(log.read_text(encoding="utf-8", errors="replace").splitlines()):
+        if MAP_LOAD.search(line):
+            start = i + 1
+            break
+    if start is None:
+        return 0
+    return sum(1 for e in lens_logs.parse_file(log, ignore) if e["severity"] == "Error" and e["line"] < start)
+
+
 def smoke_map(entry: dict, crashes: list[dict], ignore: set[str], s: dict) -> dict:
     log = Path(entry["log"])
     summary = lens_logs.run([log], None, ignore, None)
+    early = startup_errors(log, ignore)
     ensures = sum(g["count"] for g in summary["groups"] if "Ensure condition failed" in g["sample"] or g["category"] == "Ensure")
     # "LogWindows: Error: === Critical error: ===" parses as an Error; for a boot it means the game died.
     crash_lines = any(any(marker in g["sample"] for marker in CRASH_MARKERS) for g in summary["groups"])
     mine = [c for c in crashes if entry.get("startedAt", 0) - 1 <= c["time"] <= entry.get("endedAt", float("inf")) + 5]
     m = {
         "map": entry["map"], "verdict": None, "exitCode": entry.get("exitCode"),
-        "seconds": round(float(entry.get("seconds", 0)), 1), "errors": summary["counts"]["Error"],
+        "seconds": round(float(entry.get("seconds", 0)), 1), "errors": summary["counts"]["Error"] - early,
+        "startupErrors": early,
         "warnings": summary["counts"]["Warning"], "ensures": ensures,
         "fatal": bool(summary["counts"]["Fatal"]) or crash_lines or bool(mine), "log": str(log),
         "killed": bool(entry.get("killed")), "logFound": log.exists(), "crashed": bool(mine),
         "crashes": mine, "groups": summary["groups"][:20],
     }
+    if s.get("failOnStartupErrors"):          # count them as the map's own errors
+        m["errors"], m["startupErrors"] = m["errors"] + early, 0
     m["verdict"], m["reasons"] = smoke_verdict(m, int(s["maxErrors"]), int(s["maxWarnings"]))
     return m
 

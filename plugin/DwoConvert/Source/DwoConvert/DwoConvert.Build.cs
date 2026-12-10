@@ -23,6 +23,7 @@ public class DwoConvert : ModuleRules
 			"AIModule",
 			"GameplayTasks",
 			"ToolMenus",
+			"ContentBrowser",
 			"MainFrame"
 		});
 	}

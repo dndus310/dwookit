@@ -26,6 +26,15 @@ UWidgetBlueprint* FDwoCanvasWidgetWriter::LoadOrCreate(const FString& PackagePat
 	if (FPackageName::DoesPackageExist(PackagePath))
 	{
 		UWidgetBlueprint* Existing = LoadObject<UWidgetBlueprint>(nullptr, *ObjectPath);
+		if (Existing)
+		{
+			// Detach the package from its file before the tree is rebuilt and compiled. Otherwise the compile can bring
+			// back the generated class's widget template from the file's exports (loaded, marked transient), the save
+			// drops it, and the next import writes it again: the asset alternated between two versions on every import.
+			UPackage* Package = Existing->GetPackage();
+			Package->FullyLoad();
+			ResetLoaders(Package);
+		}
 		if (!Existing)
 		{
 			OutError = FString::Printf(TEXT("%s exists but is not a Widget Blueprint"), *PackagePath);

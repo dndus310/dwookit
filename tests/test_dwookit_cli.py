@@ -54,13 +54,16 @@ def plugin_build_hash(name: str) -> str:
     """The plugin-cache key dwookit.ps1 computes (Get-PluginBuildHash), taken from the script itself so the test
     follows its rules: the functions and $PluginBuildDirs are read from the script's syntax tree and run."""
     script = r"""
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
 $want = @('Get-PluginSourceFiles', 'Get-PluginSourceHash', 'Get-PluginDeps', 'Get-PluginBuildHash', 'Get-TextHash')
-foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
-    if ($want -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)) }
-}
-foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $false)) {
-    if ($a.Left.Extent.Text -eq '$PluginBuildDirs') { . ([scriptblock]::Create($a.Extent.Text)) }
+# dwookit.ps1 and the files it dot-sources (the plugin build functions live in dwookit_plugins.ps1)
+foreach ($file in @($args[0]) + @(Get-ChildItem (Split-Path -Parent $args[0]) -Filter 'dwookit_*.ps1' | ForEach-Object FullName)) {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+    foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+        if ($want -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)) }
+    }
+    foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $false)) {
+        if ($a.Left.Extent.Text -eq '$PluginBuildDirs') { . ([scriptblock]::Create($a.Extent.Text)) }
+    }
 }
 $SystemDir = $args[1]
 Get-PluginBuildHash $args[2]
@@ -588,6 +591,24 @@ class ForgeCliTests(unittest.TestCase):
         doc.update(state)
         write(self.project / "__dwookit" / "state.json", json.dumps(doc))
 
+    @unittest.skipUnless(HAS_GIT, "git not installed")
+    def test_a_renamed_project_folder_refreshes_the_connection(self):
+        # Geosync (2026-12-11): the folder was GeoSync50 when connected; state.json kept the old root and exclude file,
+        # so exclude entries went to a file that no longer existed and run records named the old project.
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        old = self.tmp / "OldName"
+        self.connect_fake(project="OldName", vcs="own", vcsRoot=str(old).replace("\\", "/"),
+                          excludeFile=str(old / ".git" / "info" / "exclude"))
+        code, out = self.forge("status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("moved or was renamed", out)
+        state = json.loads((self.project / "__dwookit" / "state.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(state["project"], "Game")
+        self.assertEqual(Path(state["vcsRoot"]).resolve(), self.project.resolve())
+        self.assertIn("dwookit managed", (self.project / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+        code, out = self.forge("status")
+        self.assertNotIn("moved or was renamed", out, "refreshed once")
+
     def test_library_selection_is_hidden_from_git_and_removed_by_uninstall(self):
         lib = self.tmp / "library"
         rules = write(self.tmp / "rules.md", "# Rules\nUse UPROPERTY for every UObject pointer.\n")
@@ -626,10 +647,54 @@ class ForgeCliTests(unittest.TestCase):
         doc, tools = self.tools()
         self.assertEqual(doc["schema"], "forge.tools/1")
         self.assertFalse(doc["project"]["connected"])
-        self.assertEqual(list(tools), ["lens", "canvas", "convert", "builder"])
+        self.assertEqual(list(tools), ["lens", "canvas", "convert", "assist", "builder"])
         self.assertTrue(all(t["state"] == "none" for t in tools.values()))
         self.assertFalse((self.project / "__dwookit").exists(), "tools never writes into the project")
         self.assertIn("jenkins", doc["pc"])
+
+    def test_assist_needs_your_own_blueprint_assist(self):
+        # Blueprint Assist is a paid Fab plugin: dwookit never ships it and asks for the user's copy
+        self.connect_fake()
+        empty = self.tmp / "no-ba"
+        empty.mkdir()
+        code, out = self.forge("tool", "install", "assist", "--from", str(empty))
+        self.assertNotEqual(code, 0)
+        self.assertIn("--from", out)
+        self.assertIn("has no BlueprintAssist.uplugin", out)
+        old = self.tmp / "ba-old" / "BlueprintAssist"
+        write(old / "BlueprintAssist.uplugin", json.dumps({"VersionName": "4.0.0", "EngineVersion": "5.3.0"}))
+        code, out = self.forge("tool", "install", "assist", "--from", str(old.parent))
+        self.assertNotEqual(code, 0)
+        self.assertIn("built for UE 5.3.0", out, "a Fab build for another engine is refused before anything is built")
+        self.assertFalse((self.project / "Plugins" / "__BlueprintAssist").exists())
+        self.assertFalse((self.project / "Plugins" / "__DwoAssist").exists())
+
+    def test_assist_status_and_removal(self):
+        assist, ba = self.project / "Plugins" / "__DwoAssist", self.project / "Plugins" / "__BlueprintAssist"
+        write(assist / "DwoAssist.uplugin", "{}")
+        write(assist / ".dwookit-managed", "x")
+        write(ba / "BlueprintAssist.uplugin", json.dumps({"VersionName": "4.7.4", "EngineVersion": "5.7.0"}))
+        write(ba / ".dwookit-managed", "x")
+        _, tools = self.tools()
+        self.connect_fake(tools={"assist": {"version": tools["assist"]["availableVersion"], "hash": tools["assist"]["availableHash"],
+                                            "blueprintAssist": "4.7.4", "blueprintAssistAt": "dwookit"}})
+        _, tools = self.tools()
+        self.assertEqual(tools["assist"]["state"], "installed")
+        self.assertEqual(tools["assist"]["detail"], "Blueprint Assist 4.7.4 (dwookit copy)")
+        code, out = self.forge("tool", "remove", "dwoassist")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(assist.exists())
+        self.assertFalse(ba.exists(), "dwookit's copy of Blueprint Assist goes with it")
+        _, tools = self.tools()
+        self.assertEqual(tools["assist"]["state"], "none")
+        # Blueprint Assist the project has of its own is never touched
+        own = self.project / "Plugins" / "BlueprintAssist"
+        write(own / "BlueprintAssist.uplugin", "{}")
+        write(assist / "DwoAssist.uplugin", "{}")
+        write(assist / ".dwookit-managed", "x")
+        code, out = self.forge("tool", "remove", "assist")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(own.exists())
 
     def test_tool_commands_need_a_connected_project(self):
         code, out = self.forge("tool", "install", "canvas")

@@ -306,6 +306,9 @@ namespace DwoConvert::Rebase
 				Candidates.Add(Node);
 			}
 		}
+		// membership in a set: the loops below ask it for every pin link (thousands of nodes made this O(n^3))
+		TSet<const UEdGraphNode*> InCandidates;
+		for (const UEdGraphNode* Node : Candidates) { InCandidates.Add(Node); }
 		bool bChanged = true;
 		while (bChanged)            // shared pure data nodes stay, and so do pure nodes only they read
 		{
@@ -314,20 +317,26 @@ namespace DwoConvert::Rebase
 			{
 				const UEdGraphNode* Node = Candidates[Index];
 				if (!IsPure(Node)) { continue; }
+				bool bReadOutside = false;
 				for (const UEdGraphPin* Pin : Node->Pins)
 				{
 					if (Pin->Direction != EGPD_Output) { continue; }
 					for (const UEdGraphPin* Linked : Pin->LinkedTo)
 					{
-						if (Linked && !Candidates.Contains(Linked->GetOwningNode()) && !(bKeepResults && Cast<UK2Node_FunctionResult>(Linked->GetOwningNode())) && !bChanged)
+						if (Linked && !InCandidates.Contains(Linked->GetOwningNode()) && !(bKeepResults && Cast<UK2Node_FunctionResult>(Linked->GetOwningNode())))
 						{
-							Candidates.RemoveAt(Index);
-							bChanged = true;
+							bReadOutside = true;
+							break;
 						}
 					}
-					if (bChanged) { break; }
+					if (bReadOutside) { break; }
 				}
-				if (bChanged) { break; }
+				if (bReadOutside)
+				{
+					InCandidates.Remove(Node);
+					Candidates.RemoveAt(Index);
+					bChanged = true;
+				}
 			}
 		}
 		for (const UEdGraphNode* Node : Candidates)
@@ -338,7 +347,7 @@ namespace DwoConvert::Rebase
 				if (Pin->Direction != EGPD_Output || Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec) { continue; }
 				for (const UEdGraphPin* Linked : Pin->LinkedTo)
 				{
-					if (Linked && !Candidates.Contains(Linked->GetOwningNode()) && !(bKeepResults && Cast<UK2Node_FunctionResult>(Linked->GetOwningNode())))
+					if (Linked && !InCandidates.Contains(Linked->GetOwningNode()) && !(bKeepResults && Cast<UK2Node_FunctionResult>(Linked->GetOwningNode())))
 					{
 						Problems.Add(FString::Printf(TEXT("kept Blueprint code reads '%s' from '%s', which moved to C++"),
 							*Pin->PinName.ToString(), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
@@ -351,14 +360,14 @@ namespace DwoConvert::Rebase
 		{
 			for (const UEdGraphNode* Node : Graph->Nodes)
 			{
-				if (!Node || Candidates.Contains(Node) || KeptRoots.Contains(Id(Node))) { continue; }
+				if (!Node || InCandidates.Contains(Node) || KeptRoots.Contains(Id(Node))) { continue; }
 				if (Cast<UK2Node_FunctionEntry>(Node) && bKeepResults) { continue; }
 				for (const UEdGraphPin* Pin : Node->Pins)
 				{
 					if (Pin->Direction != EGPD_Output || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec) { continue; }
 					for (const UEdGraphPin* Linked : Pin->LinkedTo)
 					{
-						if (Linked && Candidates.Contains(Linked->GetOwningNode()) && !Cast<UK2Node_FunctionEntry>(Linked->GetOwningNode()))
+						if (Linked && InCandidates.Contains(Linked->GetOwningNode()) && !Cast<UK2Node_FunctionEntry>(Linked->GetOwningNode()))
 						{
 							Problems.Add(FString::Printf(TEXT("kept Blueprint code '%s' runs into '%s', which moved to C++"),
 								*Node->GetNodeTitle(ENodeTitleType::ListView).ToString(), *Linked->GetOwningNode()->GetNodeTitle(ENodeTitleType::ListView).ToString()));

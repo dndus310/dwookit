@@ -1,0 +1,25 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "DwoAssist",
+	"Description": "dwookit tool (DwoAssist): formats every graph of Blueprints with Blueprint Assist (the user's own licensed copy, installed next to it) and checks which graphs are not formatted. Formatting saves the Blueprints; the check changes nothing. Never referenced by project code.",
+	"Category": "dwookit",
+	"CreatedBy": "dwookit",
+	"CanContainContent": false,
+	"EnabledByDefault": true,
+	"IsBetaVersion": true,
+	"Modules": [
+		{
+			"Name": "DwoAssist",
+			"Type": "EditorNoCommandlet",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "BlueprintAssist",
+			"Enabled": true
+		}
+	]
+}

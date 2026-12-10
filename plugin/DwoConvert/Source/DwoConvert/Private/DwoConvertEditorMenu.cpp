@@ -3,6 +3,7 @@
 #include "DwoConvertEditorMenu.h"
 
 #include "BlueprintEditorContext.h"
+#include "ContentBrowserMenuContexts.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
@@ -276,6 +277,76 @@ namespace
 			FString());
 	}
 
+	/**
+	 * Several Blueprints picked in the Content Browser: one editor task that generates each, compiles once, then
+	 * rebases and compares each. Blueprints already converted, outside /Game or with nothing to move are skipped.
+	 */
+	void MigrateSelected(const TArray<FAssetData>& Assets)
+	{
+		TArray<FState> Ready;
+		TArray<FString> Skipped;
+		for (const FAssetData& Asset : Assets)
+		{
+			const UBlueprint* Blueprint = Cast<UBlueprint>(Asset.GetAsset());   // loaded only now, on the click
+			if (!Blueprint)
+			{
+				continue;
+			}
+			const FState S = ReadState(Blueprint);
+			if (!S.bConnected || !S.bInGame || S.bRebased || (S.bAnalysed && S.Nodes == 0))
+			{
+				Skipped.Add(S.Name + TEXT(": ") + StateText(S).ToString());
+				continue;
+			}
+			Ready.Add(S);
+		}
+		if (Ready.IsEmpty())
+		{
+			FMessageDialog::Open(EAppMsgType::Ok, FText::Format(LOCTEXT("NothingSelected", "전환할 블루프린트가 없습니다.\n\n{0}"),
+				FText::FromString(FString::Join(Skipped, TEXT("\n")))));
+			return;
+		}
+		TArray<TArray<FString>> Steps;
+		TArray<FString> Names;
+		for (const FState& S : Ready) { Steps.Add({ TEXT("convert"), TEXT("generate"), S.Entry }); Names.Add(S.Name); }
+		Steps.Add({ TEXT("compile") });
+		for (const FState& S : Ready) { Steps.Add({ TEXT("convert"), TEXT("rebase"), S.Entry }); }
+		for (const FState& S : Ready) { Steps.Add({ TEXT("convert"), TEXT("verify"), S.Entry, TEXT("--last") }); }
+		const FString Skip = Skipped.IsEmpty() ? FString() : TEXT("\n\n건너뜀:\n") + FString::Join(Skipped, TEXT("\n"));
+		StartTask(LOCTEXT("MigrateManyTitle", "C++로 전환 (여러 블루프린트)"),
+			FText::Format(LOCTEXT("MigrateManyConfirm",
+				"블루프린트 {0}개를 C++로 전환합니다: {1}\n\n"
+				"에디터를 닫은 뒤 블루프린트마다 C++를 생성하고, 한 번 빌드하고, 블루프린트마다 전환과 동작 비교를 한 뒤 에디터를 다시 엽니다.\n"
+				"한 단계가 실패하면 거기서 멈춥니다 (마지막 작업 기록에 남음).{2}"),
+				Ready.Num(), FText::FromString(FString::Join(Names, TEXT(", "))), FText::FromString(Skip)),
+			Steps, Ready.Num() == 1 ? Ready[0].BehaviourReport : FString());
+	}
+
+	void FillAssetEntry(FToolMenuSection& Section)
+	{
+		const UContentBrowserAssetContextMenuContext* Context = Section.FindContext<UContentBrowserAssetContextMenuContext>();
+		if (!Context || Context->SelectedAssets.IsEmpty() || !FPaths::FileExists(DwookitBat()))
+		{
+			return;
+		}
+		TArray<FAssetData> Assets;
+		for (const FAssetData& Asset : Context->SelectedAssets)
+		{
+			if (Asset.PackageName.ToString().StartsWith(TEXT("/Game/"))) { Assets.Add(Asset); }
+		}
+		if (Assets.IsEmpty())
+		{
+			return;
+		}
+		Section.AddMenuEntry(TEXT("DwoConvertSelected"),
+			Assets.Num() == 1 ? LOCTEXT("MigrateOne", "C++로 전환 (DwoConvert)...")
+				: FText::Format(LOCTEXT("MigrateMany", "C++로 전환 (DwoConvert, {0}개)..."), Assets.Num()),
+			LOCTEXT("MigrateSelectedTip", "에디터를 닫고 고른 블루프린트마다 C++ 생성, 한 번 빌드, 전환, 전환 전후 동작 비교를 한 뒤 에디터를 다시 엽니다. 이미 전환한 것은 건너뜁니다.\n"
+				"__dwookit.bat convert generate · compile · convert rebase · convert verify"),
+			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Convert")),
+			FUIAction(FExecuteAction::CreateLambda([Assets]() { MigrateSelected(Assets); })));
+	}
+
 	const UBlueprint* EditedBlueprint(const UToolMenu* Menu)
 	{
 		if (!Menu)
@@ -415,6 +486,12 @@ namespace
 				? UToolMenus::Get()->ExtendMenu(ContentName)
 				: UToolMenus::Get()->RegisterMenu(ContentName, NAME_None, EMultiBoxType::Menu, false);
 			Content->AddDynamicSection(TEXT("DwoConvertDynamic"), FNewToolMenuDelegate::CreateStatic(&FillSection));
+		}
+		// the Content Browser's right-click menu of Blueprint assets (widget and animation Blueprints inherit it)
+		if (UToolMenu* Assets = UToolMenus::Get()->ExtendMenu(TEXT("ContentBrowser.AssetContextMenu.Blueprint")))
+		{
+			Assets->FindOrAddSection(TEXT("GetAssetActions")).AddDynamicEntry(TEXT("DwoConvertSelected"),
+				FNewToolMenuSectionDelegate::CreateStatic(&FillAssetEntry));
 		}
 		// the result of a task that ran while the editor was closed: shown once the editor is up
 		ResultTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float)

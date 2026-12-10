@@ -78,13 +78,14 @@
   },
 
   "smoke": {
-    "_comment": "Map boot smoke test. maps empty = every .umap under Content minus exclude (globs on /Game paths), capped by maxMaps. fail: Fatal, crash, ensure, abnormal exit or errors > maxErrors. warn: any error, warnings > maxWarnings, or the game quit on its own before 'seconds'.",
+    "_comment": "Map boot smoke test. maps empty = every .umap under Content minus exclude (globs on /Game paths), capped by maxMaps. fail: Fatal, crash, ensure, abnormal exit or errors > maxErrors. Errors logged before the map loads (engine and plugin start-up) only warn unless failOnStartupErrors. warn: any error, warnings > maxWarnings, or the game quit on its own before 'seconds'.",
     "maps": [],
     "exclude": ["/Game/Developers/*"],
     "maxMaps": 20,
     "seconds": 15,
     "maxErrors": 0,
-    "maxWarnings": 200
+    "maxWarnings": 200,
+    "failOnStartupErrors": false
   },
 
   "perf": {

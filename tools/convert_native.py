@@ -518,6 +518,14 @@ class Fn:
         self.incoming = self._incoming()
         self.labels: dict[str, str] = {}
         self.emitted: set[str] = set()
+        # open blocks, innermost last: ("if" | "seq" | "loop", id). Falling off the end of an "if" block (branch,
+        # switch case, cast, validity check) continues where its statement would: the end of the enclosing flow.
+        # A sequence step continues with the next step and a loop body with the next iteration.
+        self.frames: list[tuple[str, int]] = []
+        self.frame_ids = 0
+        self.label_frames: dict[str, list[tuple[str, int]]] = {}
+        self.dup_emitted: set[str] | None = None   # nodes of the shared tail being emitted again (None: not doing so)
+        self.dup_budget = 400                      # nodes a function may emit again before giving up
         self.used_nodes: set[str] = {root["id"]}
         self.loop_vars: dict[tuple[str, str], str] = {}
         self.depth = 1
@@ -986,6 +994,12 @@ class Fn:
             # a bool index picks Option 0 for false and Option 1 for true
             when_false, when_true = options
             return f"(({idx}) ? {self.input(node, when_true['name'])} : {self.input(node, when_false['name'])})"
+        index_type = node["_pins"]["Index"]["type"]
+        enum_path = index_type.get("object", "") if index_type.get("category") in ("byte", "enum") else ""
+        if enum_path:
+            # an enum index: the option pins are named after the enumerators (values need not be 0, 1, 2 ...)
+            parts = [f"(({idx}) == {self.lit.enum(enum_path, o['name'])}) ? {self.input(node, o['name'])} :" for o in options[:-1]]
+            return "(" + " ".join(parts) + f" {self.input(node, options[-1]['name'])})"
         parts = [f"(({idx}) == {i}) ? {self.input(node, o['name'])} :" for i, o in enumerate(options[:-1])]
         return "(" + " ".join(parts) + f" {self.input(node, options[-1]['name'])})"
 
@@ -1010,27 +1024,69 @@ class Fn:
                 self.guarded = None
                 node = self.statement(node)
                 continue
-            if nid in self.emitted:
+            if self.dup_emitted is not None and nid in self.dup_emitted:
+                raise Unsupported("execution loops back into a running block (unstructured loop)", node)
+            if nid in self.emitted and self.dup_emitted is None:
                 if nid not in self.labels:
                     raise Unsupported("execution loops back into a running block (unstructured loop)", node)
-                self.say(f"goto {self.labels[nid]};")
+                if self.can_goto(nid):
+                    self.say(f"goto {self.labels[nid]};")
+                    return
+                # a tail shared across sequence steps or a loop body: Blueprint runs it again on this path
+                self.emit_again(node)
                 return
-            self.emitted.add(nid)
+            if self.dup_emitted is not None:
+                if nid in self.labels and self.can_goto(nid):
+                    self.say(f"goto {self.labels[nid]};")
+                    return
+                self.dup_emitted.add(nid)
+                self.dup_budget -= 1
+                if self.dup_budget < 0:
+                    raise Unsupported("a shared execution tail is too large to repeat in each path", node)
+            else:
+                self.emitted.add(nid)
             self.used_nodes.add(nid)
-            if self.incoming.get(nid, 0) > 1:
+            if self.dup_emitted is None and self.incoming.get(nid, 0) > 1:
                 label = f"L_{nid[:8]}"
                 self.labels[nid] = label
+                self.label_frames[nid] = list(self.frames)
                 self.lines.append(f"{label}:")
             self.pure_done = set()
             self.guarded = None
             node = self.statement(node)
 
-    def block(self, node: dict | None):
+    def block(self, node: dict | None, kind: str = "if"):
+        self.frame_ids += 1
+        self.frames.append((kind, self.frame_ids))
         self.say("{")
         self.depth += 1
-        self.flow(node)
-        self.depth -= 1
+        try:
+            self.flow(node)
+        finally:
+            self.depth -= 1
+            self.frames.pop()
         self.say("}")
+
+    def can_goto(self, nid: str) -> bool:
+        """A goto to a merge point is right only when running the labelled tail and then falling off its blocks
+        ends where this path would end: every block between the two points (on either side of their common
+        enclosing block) is an "if" block. Into a later sequence step or a loop body it would run other steps
+        again (an endless loop) or skip a loop's initialisation."""
+        target = self.label_frames.get(nid)
+        if target is None:
+            return False
+        here = self.frames
+        k = 0
+        while k < len(target) and k < len(here) and target[k] == here[k]:
+            k += 1
+        return all(kind == "if" for kind, _ in target[k:]) and all(kind == "if" for kind, _ in here[k:])
+
+    def emit_again(self, node: dict):
+        self.dup_emitted = set()
+        try:
+            self.flow(node)
+        finally:
+            self.dup_emitted = None
 
     def set_other(self, node: dict, value_pin: dict):
         """Set on another object: a native property, through its BlueprintSetter when it has one (as Blueprint
@@ -1204,7 +1260,7 @@ class Fn:
             for name in outs:
                 target = self.exec_target(node, name)
                 if target:
-                    self.block(target)
+                    self.block(target, "seq")
             return None
         if cls in ("K2Node_SwitchInteger", "K2Node_SwitchEnum", "K2Node_SwitchString", "K2Node_SwitchName"):
             return self.switch(node)
@@ -1374,7 +1430,9 @@ class Fn:
         first = True
         for c in cases:
             lit = cpp_string(c["name"])
-            cmp = f"({sel}).Equals({lit}, ESearchCase::IgnoreCase)" if cls == "K2Node_SwitchString" else f"({sel}) == FName({lit})"
+            # Switch on String compares ignoring case unless the node's Case Sensitive is on (exported in props)
+            case = "CaseSensitive" if prop_bool(node.get("props"), "bIsCaseSensitive") else "IgnoreCase"
+            cmp = f"({sel}).Equals({lit}, ESearchCase::{case})" if cls == "K2Node_SwitchString" else f"({sel}) == FName({lit})"
             self.say(("if" if first else "else if") + f" ({cmp})")
             self.block(self.exec_target(node, c["name"]))
             first = False
@@ -1395,7 +1453,7 @@ class Fn:
             self.loop_vars[(node["id"], "Index")] = var
             self.say(f"for (int32 {var} = {self.input(node, 'FirstIndex')}; {var} <= {self.input(node, 'LastIndex')}; ++{var})")
             self.loop_depth += 1
-            self.block(self.exec_target(node, "LoopBody"))
+            self.block(self.exec_target(node, "LoopBody"), "loop")
             self.loop_depth -= 1
             return self.exec_target(node, "Completed")
         if name in ("ForLoopWithBreak", "ForEachLoopWithBreak", "ReverseForEachLoop") and self.entered == "Break":
@@ -1412,7 +1470,7 @@ class Fn:
             self.say("{")
             self.depth += 1
             self.loop_depth += 1
-            self.block(self.exec_target(node, "LoopBody"))
+            self.block(self.exec_target(node, "LoopBody"), "loop")
             self.loop_depth -= 1
             self.say(f"if ({flag}) {{ break; }}")
             self.depth -= 1
@@ -1428,14 +1486,14 @@ class Fn:
             if reverse:
                 self.say(f"for (int32 {var} = ({arr}).Num() - 1; {var} >= 0; --{var})")
                 self.loop_depth += 1
-                self.block(self.exec_target(node, "LoopBody"))
+                self.block(self.exec_target(node, "LoopBody"), "loop")
                 self.loop_depth -= 1
                 return self.exec_target(node, "Completed")
             flag = self.break_flag(node)
             self.say(f"{flag} = false;")
             self.say(f"for (int32 {var} = 0; !{flag} && {var} < ({arr}).Num(); ++{var})")
             self.loop_depth += 1
-            self.block(self.exec_target(node, "LoopBody"))
+            self.block(self.exec_target(node, "LoopBody"), "loop")
             self.loop_depth -= 1
             return self.exec_target(node, "Completed")
         if name == "Gate":
@@ -1478,13 +1536,13 @@ class Fn:
             self.loop_vars[(node["id"], "Array Element")] = f"({arr})[{var}]"
             self.say(f"for (int32 {var} = 0; {var} < ({arr}).Num(); ++{var})")
             self.loop_depth += 1
-            self.block(self.exec_target(node, "LoopBody"))
+            self.block(self.exec_target(node, "LoopBody"), "loop")
             self.loop_depth -= 1
             return self.exec_target(node, "Completed")
         if name == "WhileLoop":
             self.say(f"while ({self.input(node, 'Condition')})")
             self.loop_depth += 1
-            self.block(self.exec_target(node, "LoopBody"))
+            self.block(self.exec_target(node, "LoopBody"), "loop")
             self.loop_depth -= 1
             return self.exec_target(node, "Completed")
         if name == "IsValid":
@@ -3617,7 +3675,7 @@ def compare_traces(before: dict, after: dict, renames: dict | None = None, ignor
     ignore = (ignore or set()) | PER_SPAWN
     if not before.get("ok") or not after.get("ok"):
         return {"verdict": "error", "error": before.get("error") or after.get("error"), "differences": [], "onlyOneSide": []}
-    diffs, one_side = [], set()
+    diffs, one_side, only_before = [], set(), set()
     steps_a, steps_b = before.get("steps", []), after.get("steps", [])
     if [s["name"] for s in steps_a] != [s["name"] for s in steps_b]:
         diffs.append({"step": "-", "value": "steps", "before": [s["name"] for s in steps_a], "after": [s["name"] for s in steps_b]})
@@ -3629,6 +3687,8 @@ def compare_traces(before: dict, after: dict, renames: dict | None = None, ignor
                 continue
             if key not in fa or key not in fb:
                 one_side.add(key)
+                if key in fa and not _temporary(key):
+                    only_before.add(key)
                 continue
             compared += 1
             va, vb = fa[key], fb[key]
@@ -3636,8 +3696,18 @@ def compare_traces(before: dict, after: dict, renames: dict | None = None, ignor
                 va, vb = _bindings(va, handlers), _bindings(vb, handlers)
             if not same_value(va, vb):
                 diffs.append({"step": sa["name"], "value": key, "before": str(fa[key])[:300], "after": str(fb[key])[:300]})
+    # a value the Blueprint run had and the migrated run lacks is state the migration lost (a variable that was not
+    # carried over or renamed), not an addition: it makes the runs different
+    for key in sorted(only_before):
+        diffs.append({"step": "*", "value": key, "before": "present", "after": "missing after the migration"})
     return {"verdict": "same" if not diffs else "different", "compared": compared, "differences": diffs,
-            "onlyOneSide": sorted(one_side)}
+            "onlyOneSide": sorted(one_side), "onlyBefore": sorted(only_before)}
+
+
+def _temporary(key: str) -> bool:
+    """Compiler-made members of a Blueprint run (event graph frame, node temporaries) that C++ has no use for."""
+    leaf = key.rsplit(".", 1)[-1]
+    return leaf.startswith(("K2Node_", "CallFunc_", "Temp_", "UberGraphFrame", "LatentActionInfo")) or leaf == "subjectAlive"
 
 
 def behaviour_md(name: str, result: dict) -> str:

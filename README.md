@@ -7,11 +7,12 @@
 | **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
 | **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas`, `Plugins/__DwoCanvasRuntime` (숨김) |
 | **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs` |
+| **DwoAssist** | 가지고 계신 **Blueprint Assist**(fpwong의 Fab 유료 플러그인, dwookit에 들어 있지 않음)로 블루프린트의 모든 그래프를 정리하거나, 정리 안 된 그래프를 찾음(바꾸지 않음). 블루프린트 편집기의 dwookit 메뉴, 콘텐츠 브라우저 우클릭(여러 개), 에디터 콘솔 `DwoAssist.Format`·`DwoAssist.Check` | `Plugins/__DwoAssist` (숨김, 에디터 전용), 프로젝트·엔진에 Blueprint Assist가 없으면 `Plugins/__BlueprintAssist` (사용자 사본, 숨김). **프로젝트를 바꿈**: 정리를 실행한 블루프린트(저장) |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
 
 모든 도구는 선택 설치입니다. 프로젝트 연결은 도구와 별개로, `__dwookit` 폴더와 실행 파일을 만들고 git에서 숨기는 일만 합니다.
 
-DwoLens와 DwoStateMonitor는 프로젝트를 읽기만 하며, 언제 떼어 내도 프로젝트는 그대로 동작합니다. 프로젝트를 바꾸는 도구는 DwoConvert뿐이고, 사용자가 블루프린트 하나씩 실행할 때만 바꿉니다(제거해도 생성된 C++와 전환한 블루프린트는 프로젝트 코드로 남음). DwoCanvas도 같은 방식으로 숨겨 설치하고 떼어 낼 수 있습니다. 다만 DwoCanvas로 만든 위젯은 DwoCanvas 없이 열면 깨지므로, DwoCanvas만 지울 때(`tool remove canvas`)는 그런 위젯이 남아 있으면 멈추고 목록을 보여 주며, 연결 해제(`uninstall`)는 위젯을 지울지 남길지 묻습니다(아래 [제거](#제거-uninstall), [DwoCanvas](#제공-도구-dwocanvas)).
+DwoLens와 DwoStateMonitor는 프로젝트를 읽기만 하며, 언제 떼어 내도 프로젝트는 그대로 동작합니다. 프로젝트를 바꾸는 도구는 DwoConvert와 DwoAssist이고, 사용자가 고른 블루프린트에 실행할 때만 바꿉니다(제거해도 생성된 C++, 전환하거나 정리한 블루프린트는 프로젝트 것으로 남음). DwoCanvas도 같은 방식으로 숨겨 설치하고 떼어 낼 수 있습니다. 다만 DwoCanvas로 만든 위젯은 DwoCanvas 없이 열면 깨지므로, DwoCanvas만 지울 때(`tool remove canvas`)는 그런 위젯이 남아 있으면 멈추고 목록을 보여 주며, 연결 해제(`uninstall`)는 위젯을 지울지 남길지 묻습니다(아래 [제거](#제거-uninstall), [DwoCanvas](#제공-도구-dwocanvas)).
 
 > 이전 이름은 dwo-Forge(그 전에는 dwo-Lens)입니다. 이전 이름으로 연결한 프로젝트는 dwookit 명령을 처음 실행할 때(창에서 열 때 포함) 자동으로 옮겨집니다. 아래 [이전 이름에서 옮기기](#이전-이름에서-옮기기-dwo-forge-dwo-lens-1x)를 보세요.
 
@@ -54,7 +55,7 @@ dwookit.bat connect "C:\Projects\MyGame"  :: 프로젝트 연결 (도구는 설�
 __dwookit.bat                     :: 창 열기 (연결 전이면 연결)
 __dwookit.bat help                :: 모든 명령을 도구별로 한 줄 설명과 함께 (-h, --help도 됨)
 
-:: 도구 (lens, canvas, convert, builder = DwoLens, DwoCanvas, DwoConvert, DwoBuilder. 전체 이름도 됨. statemonitor는 lens와 같음). 플러그인 도구는 엔진 버전별 첫 설치 때만 빌드로 몇 분 걸림
+:: 도구 (lens, canvas, convert, assist, builder = DwoLens, DwoCanvas, DwoConvert, DwoAssist, DwoBuilder. 전체 이름도 됨. statemonitor는 lens와 같음). 플러그인 도구는 엔진 버전별 첫 설치 때만 빌드로 몇 분 걸림
 __dwookit.bat tools [--json]      :: 도구별 상태: 설치 안 됨 / 최신 / 업데이트 있음 / 프로젝트 자체 포함 / 이전 형식, PC 구성요소
 __dwookit.bat tool install lens   :: 설치 (--runtime: DwoLens의 실행 중 관찰을 패키지 게임에도 포함)
 __dwookit.bat tool update builder :: 업데이트.  tool update --all = 업데이트가 있는 도구 모두
@@ -338,6 +339,7 @@ A/
 │  ├─ ci.json                     # (DwoBuilder 설치 시) Jenkins 작업, 훅, 설치 버전
 │  ├─ data/runs/<id>/             # DwoLens 실행별 raw · out · run.json · 로그
 │  ├─ data/canvas/                # canvas-import 엔진 로그, 마지막 가져오기 (last.json)
+│  ├─ data/assist/                # (DwoAssist) 그래프 정리·검사 결과 (check-<시각>.md/.json, latest-*.json)
 │  ├─ bp-track.txt                # (bp add) 추적 중인 블루프린트 목록
 │  ├─ blueprints/                 # (bp export) 블루프린트별 폴더: <이름>.md 의사코드, <이름>.json 전체, 큰 것은 parts/,
 │  │                              #   <이름>.html·.explain.json 사람이 읽는 설명, index.html
@@ -359,7 +361,10 @@ A/
 ├─ Plugins/__DwoLensInspector/    # (DwoLens) 미리 빌드된 에디터 전용 플러그인 (Source 없음, 기본 비활성)
 ├─ Plugins/__DwoStateMonitor/     # (DwoStateMonitor) 숨김
 ├─ Plugins/__DwoCanvas/           # (DwoCanvas) 에디터 플러그인, 숨김
-└─ Plugins/__DwoCanvasRuntime/    # (DwoCanvas) 런타임 플러그인, 쓰는 곳이 있을 때만 패키지에 포함, 숨김
+├─ Plugins/__DwoCanvasRuntime/    # (DwoCanvas) 런타임 플러그인, 쓰는 곳이 있을 때만 패키지에 포함, 숨김
+├─ Plugins/__DwoConvert/          # (DwoConvert) 에디터 플러그인, 숨김
+├─ Plugins/__DwoAssist/           # (DwoAssist) 에디터 플러그인, 숨김
+└─ Plugins/__BlueprintAssist/     # (DwoAssist) 사용자의 Blueprint Assist 사본 (프로젝트·엔진에 없을 때만), 숨김
 ```
 
 `state.json`의 `tools`에는 도구마다 설치한 dwookit 버전, 소스 해시, 빌드한 엔진 버전이 기록됩니다. dwookit 폴더를 새 버전으로 바꿨을 때 소스 해시가 다르거나, 이전 릴리스(`VERSION`)가 설치했거나, 프로젝트 엔진이 바뀐 도구가 "업데이트 있음"으로 표시됩니다. 업데이트(`모두 업데이트`, `tool update --all`, `update`)는 플러그인 파일·설명 파일·관리 표시·기록을 지금 버전으로 다시 씁니다. 플러그인 소스가 같으면 빌드 캐시를 써서 다시 빌드하지 않습니다. 기록이 없는 DwoStateMonitor·DwoCanvas(3.0 이전 설치)도 업데이트를 권합니다.
@@ -367,6 +372,8 @@ A/
 연결이 프로젝트에 두는 작은 파일(`__dwookit.bat`, `__dwookit/home.txt`)은 어떤 명령이든 실행할 때 지금 dwookit에 맞게 바로 교체됩니다(`tools`처럼 읽기만 하는 명령 제외). 도구 플러그인은 에디터가 DLL을 쥐고 있을 수 있어 자동으로 바꾸지 않고 업데이트로 표시합니다.
 
 도구 자체는 프로젝트에 복사하지 않고 dwookit 설치 폴더에서 실행합니다. `.uproject`, `Build.cs`, 기존 파일은 건드리지 않습니다. 이전 버전처럼 `__dwookit/system` 복사본이 있으면 `update`나 연결 때 지웁니다.
+
+프로젝트 폴더를 옮기거나 이름을 바꾸면(예: `GeoSync50` → `Geosync`) 다음 명령이 이를 알아채고 연결 정보(프로젝트 이름, git 저장소 위치, exclude 파일)를 고친 뒤 알려 줍니다. 그 전에는 git 숨김 목록이 없는 파일에 쓰이고 실행 기록에 옛 이름이 남았습니다.
 
 ## DwoLens 검사와 도구
 
@@ -389,7 +396,7 @@ A/
 | | ST-4 연계 | DwoStateMonitor 어댑터: 프로젝트에 있으면 제출 지점·Source ID 수집 |
 | `verify` | ST-3 검증 | `CompileAllBlueprints`, `DataValidation`, `Automation RunTests` (DwoStateMonitor가 있으면 `StateMonitor.*` 추가) |
 | `logs` | ST-4 로그 | 구조화 로그 파서 (심각도·카테고리·지문 그룹, 이전 실행 대비 새 오류), 크래시 수집 |
-| `smoke` | 맵 부팅 | `UnrealEditor-Cmd <맵> -game -nullrhi`를 `smoke.seconds`초 실행 후 종료, 로그 파서로 결과 판정. fail: Fatal·크래시·ensure·비정상 종료·Error > `smoke.maxErrors` |
+| `smoke` | 맵 부팅 | `UnrealEditor-Cmd <맵> -game -nullrhi`를 `smoke.seconds`초 실행 후 종료, 로그 파서로 결과 판정. fail: Fatal·크래시·ensure·비정상 종료·Error > `smoke.maxErrors`. 첫 맵을 불러오기 전의 Error(엔진·플러그인 시작, 예: CesiumForUnreal의 enum 초기화 오류)는 `startupErrors`로 따로 세어 warn만 합니다(`smoke.failOnStartupErrors: true`면 fail) |
 | `perf` | 성능 캡처 | `-ExecCmds="csvprofile frames=N"` + `-ExitAfterCsvProfiling` (CSV 프로파일러, `Saved/Profiling/CSV`), FrameTime·GameThread·RenderThread·RHIThread p50/p95/p99, 히치. fail: p95 > `perf.budgetMs` |
 | `sizes` | 용량 | `.uasset/.umap/.uexp/.ubulk` 합계, 최신 `analyze`의 `graph.json`으로 하드 참조 폐포 용량. warn: 에셋 > `sizes.warnAssetMB` |
 | `trace` | 트레이스 | `-trace=<trace.channels> -tracefile=<run>/out/trace.utrace`, `trace.seconds`초 후 창을 닫음. Unreal Insights로 열기 |
@@ -525,6 +532,7 @@ __dwookit.bat live off | status | rebuild
 | 항목 | 하는 일 |
 |---|---|
 | (상태 줄) | 결과 파일로 본 이 블루프린트의 상태: 분석 전, 옮길 노드 수, C++ 생성됨, 전환됨·동작 비교 결과 |
+| (콘텐츠 브라우저) C++로 전환 (DwoConvert, N개)... | 블루프린트 여러 개를 골라 우클릭: 전환할 수 있는 것마다 `convert generate`, 한 번의 `compile`, 각각 `convert rebase`·`convert verify --last` (전환할 수 없는 것은 이유와 함께 건너뜀) |
 | C++로 전환... | 에디터를 닫고 `convert generate` → `compile` → `convert rebase` → `convert verify --last`를 차례로 실행한 뒤 에디터를 다시 엽니다 |
 | 동작 비교... | 에디터를 닫고 `convert verify --last`(지난번과 같은 조건) 후 다시 엽니다 |
 | 전환 되돌리기... | 에디터를 닫고 `convert restore` 후 다시 엽니다 (생성한 C++는 남음) |
@@ -639,7 +647,29 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 - 같은 이름의 폴더·파일이 이미 있고 dwookit 표식(`.dwookit-managed`, 관리 주석)이 없거나 git에 커밋되어 있으면 건드리지 않고 알려 줍니다. 넣은 경로는 `__dwookit/context/installed.json`에 적어 git exclude에 더하므로 `git status`에 보이지 않습니다.
 - `DWOOKIT_LIBRARY` 환경 변수로 library 위치를 바꿀 수 있습니다(팀 공유 폴더 등).
 
-전체 목록과 계획 중인 도구(Insights 내보내기, PerfReportTool 리포트, 정적 분석 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
+전체 목록과 계획 중인 도구(Insights 내보내기, PerfReportTool 리포트, 정적 분석 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, assist, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
+
+## DwoAssist: 블루프린트 그래프 정리 (Blueprint Assist)
+
+Blueprint Assist는 fpwong이 만든 Fab 유료 플러그인입니다. dwookit는 이를 포함하거나 배포하지 않고, **가지고 계신 사본**을 씁니다.
+
+설치: `__dwookit.bat tool install assist --from <BlueprintAssist.uplugin이 있는 폴더>` (창: 도구 목록 › DwoAssist › 설치가 폴더를 묻습니다).
+- 프로젝트 `Plugins`나 엔진 `Plugins`에 Blueprint Assist가 이미 있으면 그것을 쓰고, 없으면 지정한 폴더를 `Plugins/__BlueprintAssist`로 복사합니다(git에서 숨김). 폴더는 PC마다 `%LOCALAPPDATA%\dwookit\assist.json`에 기억해 다음 업데이트는 `--from` 없이 됩니다.
+- 사본이 다른 엔진용(예: `EngineVersion` 5.3)이면 설치 전에 멈춥니다.
+- dwookit의 `DwoAssist` 플러그인(에디터 전용)을 그 Blueprint Assist에 맞춰 빌드해 `Plugins/__DwoAssist`에 넣습니다. Blueprint Assist의 공개 API(`FBATabHandler`, `FBAGraphHandler::FormatAllEvents`)만 부르고, 그 소스는 dwookit 저장소에 없습니다.
+- 제거(`tool remove assist`)는 `__DwoAssist`와 dwookit가 복사한 `__BlueprintAssist`만 지웁니다. 프로젝트나 엔진에 원래 있던 Blueprint Assist와 정리된 블루프린트는 그대로입니다.
+
+| 실행하는 곳 | 모든 그래프 정리 (저장) | 정리 검사 (바꾸지 않음) |
+|---|---|---|
+| 블루프린트 편집기 | dwookit 메뉴 › 그래프 정리 (DwoAssist) › 모든 그래프 정리 | … › 정리 검사 |
+| 콘텐츠 브라우저 | 블루프린트 여러 개 우클릭 › 그래프 정리 (DwoAssist) › 모든 그래프 정리 | … › 정리 검사 |
+| 에디터 콘솔 | `DwoAssist.Format /Game/경로/BP_A /Game/폴더` | `DwoAssist.Check /Game/폴더` |
+
+- 정리: 이벤트 그래프·함수·매크로를 하나씩 열어 Blueprint Assist로 정리하고 블루프린트를 저장합니다. 그래프를 열지 않았던 블루프린트는 끝나면 닫습니다.
+- 검사: 같은 정리를 해 보고 노드가 얼마나 움직였는지 잰 뒤 되돌립니다. 노드가 움직이는 그래프가 "정리 안 된 그래프"입니다. 블루프린트는 저장되지 않습니다.
+- 데이터 전용 블루프린트와 블루프린트 인터페이스는 정리할 그래프가 없어 건너뜁니다.
+- 자동 실행: `UnrealEditor <uproject> -DwoAssistQuit -ExecCmds="DwoAssist.Check /Game/폴더"`는 검사 뒤 에디터를 닫습니다(CI, 에이전트용). 그래프를 그려야 하므로 창이 있는 에디터가 필요합니다(`-nullrhi` 불가).
+- 결과: `__dwookit/data/assist/check-<시각>.md`(사람·AI가 먼저 읽는 요약: 움직인 노드가 많은 그래프 순)와 `.json`(`dwookit.assist/1`: 그래프마다 상태, 노드 수, 움직인 노드 수, 최대·평균 이동), `latest-check.json`·`latest-format.json`.
 
 ## DwoBuilder (Jenkins, 폐쇄망 지원)
 
@@ -718,11 +748,12 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 | `tools/lens_export.py` | 실행 결과 → JUnit, SARIF 2.1.0 (이전 실행 대비 new/unchanged) |
 | `tools/ci.ps1`, `tools/dwookit_ci.py` | DwoBuilder: 오프라인 번들, Jenkins 설치·실행, 프로젝트 작업, git 훅과 트리거 판단, 보관 개수 |
 | `tools/vendor/mermaid.min.js` | 리포트 다이어그램용 Mermaid 10.9.1 (MIT). 리포트가 인터넷 없이 그려지도록 실행 기록 폴더로 복사 |
-| `tools/catalog.json` | 도구 레지스트리: 기능마다 소속 도구(lens, canvas, convert, builder, forge), 단계, 명령, 결과 파일 |
+| `tools/catalog.json` | 도구 레지스트리: 기능마다 소속 도구(lens, canvas, convert, assist, builder, forge), 단계, 명령, 결과 파일 |
 | `gui/`, `tools/gui.ps1` | ImGui 제어판 (Dear ImGui 1.91.9b docking, nlohmann/json 3.11.3, MIT). DwoStateMonitor 뷰어, DwoCanvas 화면 포함 |
 | `config/default.json` | DwoLens 규칙과 기준값 |
 | `plugin/DwoLensInspector` | DwoLens 추출 Commandlet (읽기 전용, 패키지를 저장하지 않음) |
 | `plugin/DwoConvert`, `tools/convert_native.py` | DwoConvert: 블루프린트 → C++ 변환기(Python), rebase·동작 비교·네트워크 검사(플러그인). rebase는 백업 뒤 에셋을 저장 |
+| `plugin/DwoAssist`, `tools/dwookit_assist.ps1` | DwoAssist: 사용자의 Blueprint Assist로 그래프 정리·검사(에디터 플러그인), 설치·제거(사용자 사본 찾기·복사) |
 | `tests/qa-plugin/DwoQA`, `tests/qa-lab.ps1` | dwookit 자체 QA 전용: JSON 명세로 테스트 블루프린트를 만드는 플러그인(사용자 프로젝트에는 설치하지 않음) |
 | `plugin/DwoStateMonitor` | DwoStateMonitor 런타임 플러그인 |
 | `plugin/DwoCanvas`, `plugin/DwoCanvasRuntime`, `canvas/` | DwoCanvas 에디터·런타임 플러그인, 검사기(`canvas/python`), 어댑터, 설계 문서 |

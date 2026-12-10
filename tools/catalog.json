@@ -1,6 +1,6 @@
 {
   "schema": "forge.catalog/0.2",
-  "_comment": "Tool registry of dwookit. tool: lens (DwoLens analysis lines; feature 'live state' = the DwoStateMonitor runtime plugin), canvas (DwoCanvas), convert (DwoConvert: Blueprint -> C++ migration; changes the project), builder (DwoBuilder: compile, package, local Jenkins), forge (shared operations). kind: build = implemented by dwookit, wrap = Epic/engine tool driven headless, ai = interpretation. status: ready | planned. commands: every command of dwookit.ps1 for 'help' (usage, one line, the tool it belongs to); surface: where a feature is used when it is not a window (명령줄 전용 = command line only).",
+  "_comment": "Tool registry of dwookit. tool: lens (DwoLens analysis lines; feature 'live state' = the DwoStateMonitor runtime plugin), canvas (DwoCanvas), convert (DwoConvert: Blueprint -> C++ migration; changes the project), assist (DwoAssist: formats Blueprint graphs with the user's own Blueprint Assist; formatting saves Blueprints, the check changes nothing), builder (DwoBuilder: compile, package, local Jenkins), forge (shared operations). kind: build = implemented by dwookit, wrap = Epic/engine tool driven headless, ai = interpretation. status: ready | planned. commands: every command of dwookit.ps1 for 'help' (usage, one line, the tool it belongs to); surface: where a feature is used when it is not a window (명령줄 전용 = command line only).",
   "tools": [
     {
       "id": "reflection-dump",
@@ -271,7 +271,7 @@
       "status": "ready",
       "category": "runtime",
       "command": "smoke",
-      "description": "Boots every map (or config smoke.maps) in -game -nullrhi for a fixed time and gates on fatal, crash, ensure and error counts.",
+      "description": "Boots every map (or config smoke.maps) in -game -nullrhi for a fixed time and gates on fatal, crash, ensure and error counts. Error lines before the first map load (engine and plugin start-up) are counted apart as startupErrors and only warn, unless smoke.failOnStartupErrors is true.",
       "invocation": "UnrealEditor-Cmd <uproject> <map> -game -nullrhi -nosound -unattended -log -ABSLOG=<file>, stopped after smoke.seconds; logs parsed by lens_logs",
       "output": "smoke.json"
     },
@@ -635,8 +635,38 @@
       "kind": "build",
       "status": "ready",
       "command": "(editor) dwookit > C++ 전환",
-      "invocation": "DwoConvert's section of the 'dwookit' toolbar menu in the Blueprint, Widget Blueprint and Animation Blueprint editors (on by default; tool install convert --no-editor-menu turns it off). Shows the Blueprint's state from the result files; C++로 전환, 동작 비교 and 되돌리기 close the editor, run editor-task and reopen it",
+      "invocation": "DwoConvert's section of the 'dwookit' toolbar menu in the Blueprint, Widget Blueprint and Animation Blueprint editors (on by default; tool install convert --no-editor-menu turns it off). Shows the Blueprint's state from the result files; C++로 전환, 동작 비교 and 되돌리기 close the editor, run editor-task and reopen it. Content Browser: right-click one or more Blueprints > C++로 전환 (DwoConvert) runs generate, one compile, rebase and verify for every eligible one",
       "output": "__dwookit/data/editor-task.json, editor-task.result.json (shown in the editor on its next start), logs/editor-task-*.log"
+    },
+    {
+      "id": "assist-install",
+      "tool": "assist",
+      "station": "OPS",
+      "kind": "wrap",
+      "status": "ready",
+      "command": "tool install assist --from <folder>",
+      "invocation": "Uses Blueprint Assist the project or engine already has; otherwise copies the user's own copy (a Fab plugin, never part of dwookit) into Plugins/__BlueprintAssist (git-hidden; the folder is remembered per PC in %LOCALAPPDATA%/dwookit/assist.json). Builds dwookit's DwoAssist plugin against it into Plugins/__DwoAssist",
+      "output": "Plugins/__DwoAssist, Plugins/__BlueprintAssist"
+    },
+    {
+      "id": "assist-format",
+      "tool": "assist",
+      "station": "ST-2",
+      "kind": "wrap",
+      "status": "ready",
+      "command": "(editor) dwookit > 그래프 정리 > 모든 그래프 정리",
+      "invocation": "Blueprint editor 'dwookit' menu, Content Browser right-click on Blueprints (several at once), or the editor console command DwoAssist.Format <paths or folders>. Opens each event graph, function and macro, runs Blueprint Assist's format-all, saves the Blueprint. Changes the project: Blueprint assets are saved",
+      "output": "__dwookit/data/assist/format-<time>.json (dwookit.assist/1) and .md, latest-format.json"
+    },
+    {
+      "id": "assist-check",
+      "tool": "assist",
+      "station": "ST-2",
+      "kind": "wrap",
+      "status": "ready",
+      "command": "(editor) dwookit > 그래프 정리 > 정리 검사",
+      "invocation": "Same entry points (console: DwoAssist.Check <paths or folders>; -DwoAssistQuit closes the editor when done). Formats each graph, measures how far nodes moved, undoes it: nothing is saved or changed. A graph whose nodes move is not formatted",
+      "output": "__dwookit/data/assist/check-<time>.json (dwookit.assist/1: per graph status, nodes, moved, maxMove) and .md, latest-check.json"
     },
     {
       "id": "editor-task",
