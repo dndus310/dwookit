@@ -69,7 +69,8 @@ __dwookit.bat smoke               :: 맵마다 -game -nullrhi로 띄워 Fatal·�
 __dwookit.bat perf [맵]           :: CSV 프로파일러로 프레임 캡처, p95·히치를 예산과 비교
 __dwookit.bat sizes               :: Content 용량, 하드 참조로 함께 로드되는 용량 (엔진 불필요)
 __dwookit.bat trace [맵]          :: Unreal Insights 트레이스(.utrace) 기록
-__dwookit.bat play [맵] [-- 게임 인자]   :: 게임 창 실행 (DwoStateMonitor 연결용). -- 뒤는 입력한 그대로 게임에 넘김
+__dwookit.bat play [맵] [--mode standalone|pie|package] [--config Development|DebugGame|Debug|Shipping] [--build] [-- 게임 인자]   :: 게임 실행 (DwoStateMonitor 연결용). -- 뒤는 입력한 그대로 게임에 넘김
+__dwookit.bat play --modes             :: 실행 방식마다 지금 실행할 수 있는지, 컴파일이 필요한지, 실행 중 관찰이 연결되는지 (--json)
 __dwookit.bat sm-record [--port N] [--out 파일] [--seconds S]   :: 창 없이 실행 중인 게임의 상태를 JSON Lines로 녹화 (명령줄 전용)
 __dwookit.bat bp add <경로> [...]  :: 블루프린트 추적 시작 (Content\...\BP_X.uasset, /Game/.../BP_X, 폴더: /Game/UI 또는 /Game/UI/)
 __dwookit.bat bp remove <경로>     :: 추적 중지 (파일은 다음 export 때 지워짐)
@@ -91,7 +92,7 @@ __dwookit.bat canvas-import <파일> [--reset] [--doc 이름]  :: 위젯 블루�
 
 :: DwoBuilder (아래 'DwoBuilder')
 __dwookit.bat compile            :: C++ 컴파일 (UnrealBuildTool, 에디터 대상). 에디터를 닫고 실행. 설치 불필요
-__dwookit.bat package            :: 패키지 빌드 (RunUAT BuildCookRun). 결과물은 최근 3개만 보관. 설치 불필요
+__dwookit.bat package [--config DebugGame|Shipping]   :: 패키지 빌드 (RunUAT BuildCookRun). 구성 기본은 설정 build.configuration. 결과물은 최근 3개만 보관. 설치 불필요
 dwookit.bat ci-bundle                     :: (인터넷 PC) Jenkins·Java·플러그인 오프라인 번들 만들기
 dwookit.bat ci-install [--bundle <zip>] [--port N]   :: 번들로 설치 (네트워크 불필요). ci-start / ci-stop / ci-status / ci-remove
 __dwookit.bat ci-job [--remove]           :: 이 프로젝트의 CI 작업과 git 훅 등록 (해제) = tool install|remove ci
@@ -203,14 +204,29 @@ DwoLens의 세부 기능입니다. 실행 중인 게임의 상태를 dwookit 창
 
 ```bat
 __dwookit.bat tool install lens            :: 실행 중 관찰은 에디터·PIE 전용 (기본). 패키지 빌드에 영향 없음
-__dwookit.bat tool install lens --runtime  :: 패키지 게임에도 포함. .uproject(BP 전용) 또는 Build.cs(C++)에 DwoStateMonitor 등록 필요
+__dwookit.bat tool install lens --runtime  :: 패키지 게임에도 포함. C++ 프로젝트는 다음 패키지부터 들어감(프로젝트 파일 수정 없음), BP 전용은 .uproject 등록 필요
 __dwookit.bat tool remove lens             :: 함께 제거. 프로젝트 코드가 DwoStateMonitor를 참조 중이면 거부 (--force로 강제)
-__dwookit.bat play [맵]              :: 게임 창을 띄움 (DwoStateMonitor가 자동 연결)
+__dwookit.bat play [맵]              :: 독립형 게임 창을 띄움 (DwoStateMonitor가 자동 연결)
+__dwookit.bat play --mode pie        :: 에디터를 열고 준비되면 Play(PIE)를 누름
+__dwookit.bat play --mode standalone --config DebugGame --build   :: DebugGame으로 컴파일한 뒤 독립형 실행
+__dwookit.bat play --mode package --config Shipping              :: 패키지 게임 실행 (Shipping은 -StateMonitorLive=1을 붙임)
 __dwookit.bat play /Game/Maps/L_X -- -StateMonitorPort=47740 -ResX=1920 -ResY=1080   :: -- 뒤 인자는 그대로 게임에
 __dwookit.bat sm-record --port 47740 --seconds 30   :: 창 없이 녹화 (명령줄 전용)
 ```
 
-- `play`는 창 크기 인자(`-ResX`, `-ResY`, `-fullscreen`)가 없으면 1280×720으로 띄웁니다. 시작하기 전에 상태 모니터 포트(기본 47731, `-StateMonitorPort=N`)를 어느 프로세스가 듣고 있는지 알려 줍니다. dwookit 창이 열려 있으면 창이 47731을 잡고 있어서 나중에 시작한 게임의 상태도 창으로 갑니다.
+- **실행 방식(`--mode`)과 구성(`--config`)**: 창에서는 `게임 실행` 버튼 옆 화살표(또는 `실행 › 게임 실행 방식`)에서 고르고, 고른 방식은 프로젝트마다 기억합니다. 메뉴는 방식마다 지금 실행할 수 있는지와 실행 중 관찰이 연결되는지 보여 주고, 연결되지 않으면 이유와 고치는 버튼(패키지용으로 설치, 패키지 빌드)을 보여 줍니다.
+
+  | 방식 | 실행하는 것 | 구성 | 실행 중 관찰 |
+  |---|---|---|---|
+  | 독립형 (`standalone`, 기본) | 에디터 실행 파일로 게임만 띄움(`-game`) | Development, DebugGame, Debug | 기본 설치로 연결 |
+  | PIE (`pie`) | 에디터가 프로젝트(와 맵)를 열고 준비되면 Play를 누름. 이번 실행에만 Python 플러그인을 켜고(`-EnablePlugins`) `__dwookit/play/pie.py`를 실행. 프로젝트 파일은 그대로 | Development, DebugGame, Debug | 기본 설치로 연결 |
+  | 패키지 게임 (`package`) | 가장 최근 패키지(dwookit `package` 결과, `Packaged\Windows`, `Saved\StagedBuilds\Windows`, 설정 `play.packageDirs`) | Development, DebugGame, Shipping | `tool install lens --runtime` 뒤 다시 패키징해야 연결. Shipping은 `-StateMonitorLive=1`을 자동으로 붙임 |
+
+  - **DebugGame**은 프로젝트 코드만 디버그 빌드입니다(엔진은 최적화). 에디터 대상(`<프로젝트>Editor`)을 그 구성으로 컴파일한 적이 없으면 `--build`로 먼저 컴파일합니다(창에서는 `컴파일 후 실행`). 블루프린트 전용 프로젝트에는 디버그할 코드가 없어 Development만 씁니다.
+  - **Debug**는 엔진까지 디버그 빌드라, 소스로 빌드한 엔진에서만 됩니다. 런처로 설치한 엔진에는 Debug 실행 파일이 없어 `사용 불가`로 표시합니다.
+  - **PIE**는 이 프로젝트를 연 에디터가 이미 있으면 실행하지 않습니다(같은 에셋을 두 에디터가 열게 되므로). 그 에디터에서 Play를 누르세요.
+  - **패키지 게임**이 없으면 `package --config <구성>`으로 만들라고 알려 줍니다(창에서는 `패키지 빌드`). 패키지가 DwoStateMonitor 설치보다 오래됐으면 들어 있지 않을 수 있다고 알립니다.
+- `play`는 창 크기 인자(`-ResX`, `-ResY`, `-fullscreen`)가 없으면 1280×720으로 띄웁니다(PIE 제외). 시작하기 전에 상태 모니터 포트(기본 47731, `-StateMonitorPort=N`)를 어느 프로세스가 듣고 있는지 알려 줍니다. dwookit 창이 열려 있으면 창이 47731을 잡고 있어서 나중에 시작한 게임의 상태도 창으로 갑니다.
 - **`sm-record`(명령줄 전용)**: 창 없이 실행 중인 게임의 상태를 JSON Lines로 저장합니다(창의 녹화와 같은 형식, 창의 '녹화 열기'로 다시 봄). `--seconds`는 게임이 연결된 뒤 녹화할 시간(기본 30, 0이면 게임을 닫을 때까지), `--wait`는 연결을 기다리는 시간(기본 120)입니다. 결과는 `__dwookit/data/statemonitor/state-<시각>.jsonl`(또는 `--out`). 포트를 다른 프로세스가 잡고 있으면 이름과 pid, 다른 포트를 쓰는 방법을 알려 주고 종료 코드 3, 게임이 연결되지 않으면 2로 끝납니다.
 - **보내는 값**: 맵(TMap)의 키는 경로에 읽을 수 있는 그대로 들어갑니다(`$/Counters/key:Gold/Value`, `/`는 `~1`, `~`는 `~0`). 64자를 넘거나 제어 문자가 든 키만 해시(`key:#...`)로 바꿉니다. 위젯이 가진 자기 자식 위젯 참조(BindWidget 멤버)는 보내지 않습니다(위젯 트리 전체가 상태에 섞이던 문제).
 
@@ -218,7 +234,7 @@ __dwookit.bat sm-record --port 47740 --seconds 30   :: 창 없이 녹화 (명령
 
 1. 런처의 도구 목록에서 DwoLens를 설치하거나 업데이트합니다(`tool install lens`, 예전에 설치한 DwoLens는 `tool update lens`). `.uproject`는 수정하지 않으며 `Plugins/__DwoStateMonitor`는 git에서 숨겨집니다.
 2. dwookit 창을 열고 DwoLens의 **실행 중 관찰** 화면(Ctrl+7)으로 갑니다. 창은 `127.0.0.1:47731`에서 기다립니다.
-3. 에디터에서 **Play(PIE)** 하거나, `게임 실행` 버튼(`play`)으로 게임을 띄웁니다. 게임이 시작되면 자동으로 연결됩니다(PIE 클라이언트가 여럿이면 각각 세션으로 표시).
+3. 에디터에서 **Play(PIE)** 하거나, `게임 실행` 버튼(`play`)으로 게임을 띄웁니다. 버튼 옆 화살표에서 독립형·PIE·패키지 게임과 Development·DebugGame 등을 고릅니다. 게임이 시작되면 자동으로 연결됩니다(PIE 클라이언트가 여럿이면 각각 세션으로 표시).
 4. GameInstance, GameMode, GameState, PlayerController, PlayerState, Pawn과 컴포넌트, HUD가 노드로 나타나고, 값이 바뀌면 깜빡입니다. 기본은 프로젝트(BP·C++)가 선언한 프로퍼티만 보내며, `엔진 프로퍼티 포함`을 켜면 전체를 보냅니다.
 5. 그 밖에 볼 객체는 왼쪽 **관찰할 클래스 › 목록에서 고르기**로 고릅니다. 프로젝트의 블루프린트·위젯·C++ 클래스가 폴더 트리로 나오고, 체크한 클래스의 객체(액터, 컴포넌트, 위젯, 런타임에 만든 UObject)를 최대 16개씩 관찰합니다. 목록은 프로젝트의 `__dwookit/sm-watch.txt`에 저장되고, 게임이 시작할 때 플러그인이 직접 읽으므로 창을 나중에 열어도, 게임 화면의 모니터만 켜도 적용됩니다.
 6. **참조 깊이**(0~4, 기본 1): 관찰한 객체가 프로퍼티로 가리키는 런타임 객체(무기, 타깃, 인벤토리 항목, 위젯 ...)를 그 깊이만큼 따라가 함께 관찰합니다. 에셋·클래스는 따라가지 않습니다. 소스 이름은 `PC0.Pawn.CurrentWeapon`처럼 따라간 경로입니다.
@@ -377,7 +393,7 @@ A/
 | `perf` | 성능 캡처 | `-ExecCmds="csvprofile frames=N"` + `-ExitAfterCsvProfiling` (CSV 프로파일러, `Saved/Profiling/CSV`), FrameTime·GameThread·RenderThread·RHIThread p50/p95/p99, 히치. fail: p95 > `perf.budgetMs` |
 | `sizes` | 용량 | `.uasset/.umap/.uexp/.ubulk` 합계, 최신 `analyze`의 `graph.json`으로 하드 참조 폐포 용량. warn: 에셋 > `sizes.warnAssetMB` |
 | `trace` | 트레이스 | `-trace=<trace.channels> -tracefile=<run>/out/trace.utrace`, `trace.seconds`초 후 창을 닫음. Unreal Insights로 열기 |
-| `play` | (실행 아님) | `UnrealEditor <맵> -game -windowed 1280x720` 분리 실행. GUI에서 DwoStateMonitor 뷰어로 상태를 받을 게임을 띄울 때 사용 |
+| `play` | (실행 아님) | 분리 실행. 독립형 `UnrealEditor[-Win64-<구성>] <맵> -game -windowed 1280x720`, PIE `UnrealEditor <맵> -EnablePlugins=PythonScriptPlugin -ExecutePythonScript=...`, 패키지 `<Target>[-Win64-<구성>].exe`. GUI에서 DwoStateMonitor 뷰어로 상태를 받을 게임을 띄울 때 사용 |
 
 맵 인수를 생략하면 `perf.map`, 그다음 `Config/DefaultEngine.ini`의 `GameDefaultMap`을 씁니다. 결과가 fail이면 종료 코드 2입니다.
 

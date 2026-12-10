@@ -318,9 +318,9 @@
       "kind": "wrap",
       "status": "ready",
       "category": "runtime",
-      "command": "play [map] [-- game arguments]",
-      "description": "Starts the game detached (windowed 1280x720 unless -ResX/-ResY/-fullscreen are given) and prints its pid; arguments after -- go to the game as typed (-StateMonitorPort=N, -ExecCmds=...). Says which process holds the state monitor port. Used by the GUI to stream to the StateMonitor viewer.",
-      "invocation": "UnrealEditor <uproject> [map] -game -windowed -ResX=1280 -ResY=720 -log [game arguments] (Start-Process, returns immediately)",
+      "command": "play [map] [--mode standalone|pie|package] [--config Development|DebugGame|Debug|Shipping] [--build] [-- game arguments]",
+      "description": "Starts the game detached in one of three modes and prints its pid. standalone: the editor executable with -game (Development, DebugGame or, with a source-built engine, Debug; --build compiles the editor target in that configuration first). pie: the editor opens the project and presses Play once it is ready (PythonScriptPlugin enabled for that run only, project files unchanged; refused while an editor already has the project open). package: the newest packaged game in that configuration (dwookit package runs, Packaged\\Windows, Saved\\StagedBuilds\\Windows, play.packageDirs); Shipping gets -StateMonitorLive=1. Arguments after -- go to the game as typed (-StateMonitorPort=N, -ExecCmds=...). Says which process holds the state monitor port and why a mode would not reach DwoStateMonitor (not installed, editor-only install, Blueprint-only package without the .uproject entry, package older than the install). play --modes [--json] lists every mode with availability, compile need and state monitor reach; the window shows it as the launch menu of every 게임 실행 button.",
+      "invocation": "standalone: UnrealEditor[-Win64-<config>] <uproject> [map] -game -windowed -ResX=1280 -ResY=720 -log; pie: UnrealEditor[-Win64-<config>] <uproject> [map] -EnablePlugins=PythonScriptPlugin -ExecutePythonScript=__dwookit/play/pie.py; package: <Target>[-Win64-<config>].exe [map] -windowed -ResX=1280 -ResY=720 -log (Start-Process, returns immediately); --build: Build.bat <EditorTarget> Win64 <config>",
       "output": "pid"
     },
     {
@@ -783,8 +783,8 @@
     {
       "tool": "forge",
       "command": "play",
-      "usage": "play [map] [-- game arguments]",
-      "summary": "Start the game in a window and print its pid; arguments after -- go to the game (-StateMonitorPort=N)."
+      "usage": "play [map] [--mode standalone|pie|package] [--config C] [--build] [-- game arguments] | play --modes [--json]",
+      "summary": "Start the game (standalone, PIE in the editor, or the packaged game; Development, DebugGame, Debug, Shipping) and print its pid; --modes lists what each mode needs; arguments after -- go to the game (-StateMonitorPort=N)."
     },
     {
       "tool": "forge",
@@ -921,7 +921,7 @@
     {
       "tool": "builder",
       "command": "package",
-      "usage": "package",
+      "usage": "package [--config Development|DebugGame|Shipping|Test]",
       "summary": "RunUAT BuildCookRun: cook, stage, pak and archive a build."
     },
     {

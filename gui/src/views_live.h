@@ -3,6 +3,7 @@
 #pragma once
 
 #include "views.h"
+#include "views_play.h"
 
 static LiveSession* LiveCurrentSession(App& app)
 {
@@ -329,13 +330,13 @@ static void LiveGuide(App& app)
 	ImGui::EndDisabled();
 	ImGui::Unindent(S(24));
 	ImGui::Spacing();
-	std::string howTo = Fmt("에디터에서 Play(PIE) 하거나, 아래 버튼으로 게임 창을 띄웁니다. 게임이 시작되면 이 창(127.0.0.1:%d)으로 자동 연결합니다.", app.live.port);
+	std::string howTo = Fmt("아래 버튼으로 게임을 띄웁니다. 화살표를 눌러 실행 방식(독립형, PIE, 패키지 게임)과 구성(Development, DebugGame ...)을 고르면, "
+	                        "방식마다 바로 실행할 수 있는지와 실행 중 관찰이 연결되는지 알려 줍니다. 게임이 시작되면 이 창(127.0.0.1:%d)으로 자동 연결합니다.", app.live.port);
 	if (app.live.port != 47731) howTo += Fmt(" 기본 포트가 아니므로 게임을 -StateMonitorPort=%d로 실행하세요.", app.live.port);
 	step(2, false, "게임 실행", howTo.c_str());
-	ImGui::BeginDisabled(!app.attached || app.stateMonitor == 0);
-	if (PrimaryButton((std::string(ICON_PLAY) + "  게임 실행").c_str())) app.Run("play");
+	ImGui::BeginDisabled(app.stateMonitor == 0);
+	PlayButton(app, true);
 	ImGui::EndDisabled();
-	Tooltip("UnrealEditor로 프로젝트를 -game 모드로 띄웁니다.");
 	ImGui::Unindent(S(24));
 	ImGui::Spacing();
 	step(3, false, "상태 보기", "GameMode, GameState, 플레이어, Pawn과 컴포넌트가 노드로 나타나고 값이 바뀌면 깜빡입니다. 열거형·bool 필드는 '상태 전이'에서 상태 머신으로 봅니다.");
@@ -358,7 +359,9 @@ static void DrawLiveMain(App& app)
 	LiveSession* s = LiveCurrentSession(app);
 	ViewHeader(ICON_EYE, "실행 중 관찰 (DwoStateMonitor)", s ? s->name : "연결 대기");
 	// toolbar
-	ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - S(380));
+	// right-aligned toolbar, but never over the title
+	ImGui::SameLine();
+	ImGui::SameLine(ImMax(ImGui::GetCursorPosX() + S(16), ImGui::GetWindowContentRegionMax().x - S(470)));
 	bool live = ui.playhead < 0;
 	if (live) { StatusDot(col::Fail, 4, true); ImGui::SameLine(); TextColored(col::Fail, "LIVE"); }
 	else
@@ -367,10 +370,9 @@ static void DrawLiveMain(App& app)
 		Tooltip("재생 위치를 최신으로 되돌립니다.");
 	}
 	ImGui::SameLine();
-	ImGui::BeginDisabled(!app.attached || app.stateMonitor == 0);
-	if (ImGui::Button((std::string(ICON_GAME) + " 게임 실행").c_str())) app.Run("play");
+	ImGui::BeginDisabled(app.stateMonitor == 0);
+	PlayButton(app, false);
 	ImGui::EndDisabled();
-	Tooltip("프로젝트를 -game 모드로 띄웁니다. DwoStateMonitor가 설치되어 있어야 합니다.");
 	ImGui::SameLine();
 	if (ToolButton(ICON_SAVE, "녹화 저장 (JSON Lines)", false, !app.store.recording.empty()))
 	{

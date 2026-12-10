@@ -530,6 +530,8 @@ struct App
 	bool ciInstalled = false;    // __dwookit/ci.json (DwoBuilder tool)
 	bool toolsDirty = true;      // tool versions must be read again (dwookit.ps1 tools --json)
 	bool sidebarCollapsed = false; // sidebar shows icons only (saved in gui.json)
+	std::string playMode = "standalone";     // how 게임 실행 starts the game: standalone, pie, package (per project)
+	std::string playConfig = "Development";  // Development, DebugGame, Debug, Shipping
 	bool migrationStarted = false;
 	json state;
 	json catalog;
@@ -605,8 +607,15 @@ struct App
 	void LoadProjectSettings()
 	{
 		mutes.clear();
+		playMode = "standalone";
+		playConfig = "Development";
 		if (auto s = ReadJson(ProjectSettingsFile()))
+		{
 			for (auto& m : Arr(*s, "mutes")) if (m.is_string()) mutes.insert(m.get<std::string>());
+			const json& p = Obj(*s, "play");
+			if (!Str(p, "mode").empty()) playMode = Str(p, "mode");
+			if (!Str(p, "config").empty()) playConfig = Str(p, "config");
+		}
 		// DwoStateMonitor's watch list belongs to the project (__dwookit/sm-watch.txt; the plugin reads it too).
 		std::ifstream in(ForgeDir() / "sm-watch.txt", std::ios::binary);
 		if (in)
@@ -628,6 +637,7 @@ struct App
 		json s;
 		s["project"] = PathUtf8(project);
 		s["mutes"] = std::vector<std::string>(mutes.begin(), mutes.end());
+		s["play"] = { { "mode", playMode }, { "config", playConfig } };
 		std::error_code ec;
 		problemsRevision = -1;
 		if (!fs::is_directory(ForgeDir(), ec)) return;   // not attached: nothing to keep

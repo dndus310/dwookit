@@ -253,7 +253,16 @@ static std::vector<Command> BuildCommands(App& app)
 		list.push_back({ "실행: " + owner + kLines[i].name, cmd, [&app, cmd] { app.Run(cmd); }, app.attached });
 	}
 	list.push_back({ "실행: 기본 검사 모두", "analyze, logs, sizes", [&app] { app.RunAll(); }, app.attached && app.lensInstalled });
-	list.push_back({ "게임 실행 (DwoStateMonitor 연결)", "play", [&app] { app.Run("play"); app.requestActivity = Activity::Live; }, app.attached });
+	list.push_back({ "게임 실행 (" + PlayModeShort(app.playMode, app.playConfig) + ")", "play --mode " + app.playMode + " --config " + app.playConfig,
+	                 [&app] { RunPlay(app); }, app.attached });
+	for (const char* mode : { "standalone", "pie", "package" })
+		for (const char* config : { "Development", "DebugGame", "Shipping" })
+		{
+			if (std::string(mode) != "package" && std::string(config) == "Shipping") continue;
+			std::string m = mode, c = config;
+			list.push_back({ "게임 실행 방식: " + PlayModeShort(m, c), "play --mode " + m + " --config " + c,
+			                 [&app, m, c] { app.playMode = m; app.playConfig = c; app.SaveProjectSettings(); RunPlay(app); }, app.attached });
+		}
 	for (auto& v : ToolViews(app))
 	{
 		const ToolMeta* m = ToolMetaOf(v.id);
@@ -406,7 +415,32 @@ static void DrawMenuBar(App& app, bool& quit)
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("기본 검사 모두 실행", nullptr, false, app.attached)) app.RunAll();
-		if (ImGui::MenuItem("게임 실행", nullptr, false, app.attached)) app.Run("play");
+		if (ImGui::MenuItem(("게임 실행 (" + PlayModeShort(app.playMode, app.playConfig) + ")").c_str(), nullptr, false, app.attached)) RunPlay(app);
+		if (ImGui::BeginMenu("게임 실행 방식", app.attached))
+		{
+			KeepPlayModesFresh(app);
+			for (const char* mode : { "standalone", "pie", "package" })
+			{
+				ImGui::TextDisabled("%s", PlayModeName(mode));
+				for (const char* config : { "Development", "DebugGame", "Debug", "Shipping" })
+				{
+					bool pkg = std::string(mode) == "package";
+					if ((pkg && std::string(config) == "Debug") || (!pkg && std::string(config) == "Shipping")) continue;
+					const json* e = PlayEntry(mode, config);
+					bool usable = !e || e->value("available", false) || Str(*e, "reason") == "not-packaged";
+					std::string hint = !e ? "" : !e->value("available", false) ? (Str(*e, "reason") == "not-packaged" ? "패키지 없음" : "사용 불가")
+					                 : e->value("needsBuild", false) ? "컴파일 필요" : "";
+					if (ImGui::MenuItem((std::string("   ") + config).c_str(), hint.c_str(), app.playMode == mode && app.playConfig == config, usable))
+					{
+						app.playMode = mode;
+						app.playConfig = config;
+						app.SaveProjectSettings();
+					}
+					if (e && !e->value("available", false) && Str(*e, "reason") != "not-packaged") Tooltip(PlayReasonText(*e).c_str());
+				}
+			}
+			ImGui::EndMenu();
+		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("실행 취소", nullptr, false, app.runner.running)) app.runner.Cancel();
 		if (ImGui::MenuItem("대기열 비우기", nullptr, false, !app.queue.empty())) app.queue.clear();
@@ -1523,6 +1557,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
 	int openPicker = ArgValue(argc, argv, L"--dialog") == L"pick-bp" ? 0 : ArgValue(argc, argv, L"--dialog") == L"pick-watch" ? 1 : -1;   // screenshots of the target picker
 	if (ArgValue(argc, argv, L"--dialog") == L"palette") g_paletteOpen = true;   // screenshots of the command palette
 	if (ArgValue(argc, argv, L"--dialog") == L"shortcuts") g_shortcutsOpen = true;
+	if (ArgValue(argc, argv, L"--dialog") == L"play-modes") g_openPlayModes = true;   // screenshots of the launch menu
 	LocalFree(argv);
 	if (homeArg.empty())
 	{

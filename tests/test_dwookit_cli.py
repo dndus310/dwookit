@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -906,7 +907,8 @@ class ForgeCliTests(unittest.TestCase):
             for header in ("dwookit (project", "DwoLens (", "DwoConvert (", "DwoCanvas (", "DwoBuilder ("):
                 self.assertIn(header, out, word)
             self.assertIn("sm-record [--port N]", out)
-            self.assertIn("play [map] [-- game arguments]", out)
+            self.assertIn("play [map] [--mode standalone|pie|package]", out)
+            self.assertIn("play --modes [--json]", out)
         code, out = self.forge("help")   # straight to dwookit.ps1, on a project that is not connected
         self.assertEqual(code, 0, out)
         self.assertIn("canvas-import <file>", out)
@@ -946,6 +948,111 @@ class ForgeCliTests(unittest.TestCase):
         self.assertIn("port=47740", out)
         self.assertIn("map=/Game/Maps/L_X", out)
         self.assertIn('default="C:\\P\\Game.uproject" -game -windowed -ResX=1280 -ResY=720 -log port=47731', out)
+
+    def test_play_modes_build_the_launch_for_standalone_pie_and_package(self):
+        # play ran only the editor with -game; standalone, PIE and the packaged game in each configuration now
+        body = (
+            "foreach ($w in @(@('--mode', 'pie', '/Game/M', '--', '-StateMonitorPort=47740'), "
+            "@('--config', 'DebugGame', '--build'), @('--mode', 'package', '--config', 'shipping'), "
+            "@('--mode', 'package', '--config', 'Shipping', '-StateMonitorLive=0'), @('--mode', 'Package'))) {\n"
+            "  $l = Get-PlayLaunch $w 'C:\\P\\Game.uproject' 'C:\\P\\__dwookit\\play\\pie.py'\n"
+            "  Write-Output \"[$($l.Mode)|$($l.Config)|$($l.Build)|$($l.Map)|$($l.Arguments)]\"\n"
+            "}")
+        code, out = self.ps_functions(["Get-PlayLaunch", "ConvertTo-GameArg"], body)
+        self.assertEqual(code, 0, out)
+        lines = [l for l in out.splitlines() if l.startswith("[")]
+        pie, debuggame, shipping, live_off, upper = lines
+        self.assertTrue(pie.startswith("[pie|Development|False|/Game/M|"), pie)
+        self.assertIn('"C:\\P\\Game.uproject" "/Game/M" -EnablePlugins=PythonScriptPlugin -ExecutePythonScript="C:\\P\\__dwookit\\play\\pie.py"', pie)
+        self.assertIn("-StateMonitorPort=47740", pie)
+        self.assertNotIn("-game", pie, "PIE runs in the editor")
+        self.assertNotIn("-ResX", pie)
+        self.assertTrue(debuggame.startswith("[standalone|DebugGame|True||"), debuggame)
+        self.assertIn("-game -windowed -ResX=1280 -ResY=720 -log", debuggame)
+        self.assertTrue(shipping.startswith("[package|Shipping|False||-windowed"), "the packaged game gets no .uproject: " + shipping)
+        self.assertIn("-StateMonitorLive=1", shipping, "Shipping connects only when asked")
+        self.assertNotIn("-StateMonitorLive=1", live_off, "the caller's choice wins")
+        self.assertTrue(upper.startswith("[package|Development|"), upper)
+
+    def test_play_finds_the_newest_packaged_game_and_says_why_it_would_not_reach_the_state_monitor(self):
+        self.connect_fake()
+        write(self.project / "Source" / "Game.Target.cs", "")
+        write(self.project / "Source" / "GameEditor.Target.cs", "")
+        write(self.project / "Source" / "GameServer.Target.cs", "")
+        old = write(self.project / "Packaged" / "Windows" / "Game" / "Binaries" / "Win64" / "Game.exe", "old")
+        staged = write(self.project / "Saved" / "StagedBuilds" / "Windows" / "Game" / "Binaries" / "Win64" / "Game.exe", "staged")
+        archived = write(self.project / "Packaged" / "Windows" / "Game" / "Binaries" / "Win64" / "Game-Win64-Shipping.exe", "ship")
+        write(self.project / "Packaged" / "Windows" / "Game" / "Binaries" / "Win64" / "GameServer.exe", "server")
+        write(self.project / "Packaged" / "Windows" / "Engine" / "Binaries" / "Win64" / "CrashReportClient.exe", "engine")
+        now = time.time()
+        os.utime(old, (now - 7200, now - 7200))
+        os.utime(staged, (now - 60, now - 60))
+        os.utime(archived, (now - 60, now - 60))
+        names = ["Find-PackagedGame", "Get-PackageRoots", "Get-GameTargetNames", "Get-Config", "Get-ConfigValue", "Get-PlayStateMonitor",
+                 "Find-StateMonitor", "Get-InstalledStateMonitor", "Test-RuntimeMode"]
+        prelude = ("$SmDest = Join-Path $Project 'Plugins\\__DwoStateMonitor'; $SmLegacyDest = Join-Path $Project 'Plugins\\__StateMonitor'\n"
+                   "$u = [pscustomobject]@{ Name = 'Game'; IsCode = $true; Json = [pscustomobject]@{ Plugins = @() } }\n")
+        body = prelude + (
+            "foreach ($c in 'Development', 'Shipping', 'DebugGame') { $e = Find-PackagedGame $u $c; Write-Output \"$c=$(if ($e) { $e.FullName.Substring($Project.Length + 1) })\" }\n"
+            "Write-Output \"sm=$((Get-PlayStateMonitor $u 'package' $null).State)\"\n")
+        code, out = self.ps_functions(names, body)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Development=Saved\\StagedBuilds\\Windows\\Game\\Binaries\\Win64\\Game.exe", out, "the newest build, not the old archive")
+        self.assertIn("Shipping=Packaged\\Windows\\Game\\Binaries\\Win64\\Game-Win64-Shipping.exe", out)
+        self.assertIn("DebugGame=\n", out.replace("\r", "") + "\n")
+        self.assertIn("sm=none", out)
+        # editor-only install: packaged games get nothing; runtime install older than the package: fine; newer: stale
+        uplugin = write(self.project / "Plugins" / "__DwoStateMonitor" / "DwoStateMonitor.uplugin",
+                        json.dumps({"Modules": [{"Name": "DwoStateMonitor", "TargetAllowList": ["Editor"]}]}))
+        body = prelude + ("$exe = Find-PackagedGame $u 'Shipping'\n"
+                          "Write-Output \"pkg=$((Get-PlayStateMonitor $u 'package' $exe).State) pie=$((Get-PlayStateMonitor $u 'pie' $null).State)\"\n")
+        code, out = self.ps_functions(names, body)
+        self.assertIn("pkg=editor-only pie=ok", out)
+        write(uplugin, json.dumps({"Modules": [{"Name": "DwoStateMonitor"}]}))
+        os.utime(uplugin, (now - 3600, now - 3600))
+        code, out = self.ps_functions(names, body)
+        self.assertIn("pkg=ok", out)
+        os.utime(uplugin, (now, now))
+        code, out = self.ps_functions(names, body)
+        self.assertIn("pkg=stale", out, "a package older than the runtime install may not contain it")
+        # Blueprint-only: the package has it only when the .uproject lists it
+        os.utime(uplugin, (now - 3600, now - 3600))
+        code, out = self.ps_functions(names, body.replace("IsCode = $true", "IsCode = $false"))
+        self.assertIn("pkg=not-declared", out)
+        code, out = self.ps_functions(names, body.replace("IsCode = $true", "IsCode = $false").replace(
+            "Plugins = @()", "Plugins = @([pscustomobject]@{ Name = 'DwoStateMonitor'; Enabled = $true })"))
+        self.assertIn("pkg=ok", out)
+
+    def test_play_refuses_modes_it_cannot_start_and_says_what_to_do(self):
+        self.connect_fake()
+        for words, expected in (
+                (("--mode", "vr"), "Unknown play mode 'vr'"),
+                (("--mode", "pie", "--config", "Shipping"), "--mode pie runs in Development, DebugGame, Debug"),
+                (("--mode", "package", "--config", "Shipping"), "Make one: __dwookit.bat package --config Shipping")):
+            code, out = self.launcher("play", *words)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn(expected, out)
+        code, out = self.launcher("play", "--modes", "--json")
+        self.assertEqual(code, 0, out)
+        modes = json.loads(out[out.index("{"):])
+        self.assertEqual(modes["schema"], "dwookit.play-modes/1")
+        self.assertEqual([(m["mode"], m["config"]) for m in modes["modes"]],
+                         [("standalone", "Development"), ("standalone", "DebugGame"), ("standalone", "Debug"),
+                          ("pie", "Development"), ("pie", "DebugGame"), ("pie", "Debug"),
+                          ("package", "Development"), ("package", "DebugGame"), ("package", "Shipping")])
+        package = next(m for m in modes["modes"] if m["mode"] == "package")
+        self.assertEqual((package["available"], package["reason"]), (False, "not-packaged"))
+
+    def test_runtime_state_monitor_note_does_not_ask_cpp_projects_to_edit_build_cs(self):
+        # Geosync (2026-12-10): a C++ project's package contained DwoStateMonitor with no Build.cs entry
+        code, out = self.ps_functions(["Write-RuntimeStateMonitorNote", "Say"],
+                                      "Write-RuntimeStateMonitorNote ([pscustomobject]@{ IsCode = $true }); Write-Output '--'\n"
+                                      "Write-RuntimeStateMonitorNote ([pscustomobject]@{ IsCode = $false })")
+        self.assertEqual(code, 0, out)
+        cpp, bp = out.split("--", 1)
+        self.assertNotIn("Build.cs", cpp)
+        self.assertIn("no project file needs editing", cpp)
+        self.assertIn('{"Name": "DwoStateMonitor", "Enabled": true}', bp)
 
     def test_play_and_sm_record_say_who_holds_the_state_monitor_port(self):
         # SM-2: the window keeps 47731 open; a game started later streams there and a headless agent gets nothing

@@ -123,6 +123,11 @@
     "extraPackageArgs": ""
   },
 
+  "play": {
+    "_comment": "play --mode package looks for the packaged game in dwookit's package runs, then Packaged\\Windows, Saved\\StagedBuilds\\Windows and Build\\Windows of the project, then these folders (absolute, or relative to the project).",
+    "packageDirs": []
+  },
+
   "retention": {
     "_comment": "After every run the oldest run folders beyond these limits are deleted (one prefix = one check). Packages keep fewer because each holds a full build. Before packaging, old packages are removed while free disk space is below minFreeDiskGB.",
     "runsPerCheck": 30,

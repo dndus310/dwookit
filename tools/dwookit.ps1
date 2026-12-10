@@ -575,6 +575,21 @@ function Install-StateMonitor($Engine, [bool]$Runtime) {
     Set-ToolInstalled 'statemonitor' @{ engine = $Engine.Version; mode = $(if ($Runtime) { 'runtime' } else { 'editor' }) }
 }
 
+function Write-RuntimeStateMonitorNote($UProject) {
+    # What a runtime install changes for packaged games. A C++ project's game target builds every project plugin that
+    # is enabled by default, so the next package contains it with no project file edited (checked on Geosync,
+    # 2026-12-10). A Blueprint-only package uses the stock UnrealGame executable: only a plugin the .uproject lists
+    # gets in.
+    if ($UProject.IsCode) {
+        Say 'Packaged games contain it from the next package on (__dwookit.bat package); no project file needs editing.'
+        Say 'Start one with: __dwookit.bat play --mode package (Shipping connects only with -StateMonitorLive=1, which play adds).'
+    } else {
+        Say 'Blueprint-only project: packaged games contain it only when the .uproject lists it:'
+        Say '  add {"Name": "DwoStateMonitor", "Enabled": true} to Plugins in the .uproject, then package again.'
+        Say 'Remove that entry before removing DwoLens.'
+    }
+}
+
 function Move-LegacyStateMonitor($Engine) {
     # dwo-Lens 1.x installed the plugin as Plugins\__StateMonitor (module StateMonitor). Replace it with
     # Plugins\__DwoStateMonitor in the same mode. Saved assets resolve through the plugin's CoreRedirects.
@@ -605,10 +620,7 @@ function Invoke-SmInstall {
     if ($legacy) { Remove-Folder $SmLegacyDest 'Plugins\__StateMonitor'; Say 'Replaced the dwo-Lens 1.x install (Plugins\__StateMonitor).' }
     if ($runtime) {
         Say "DwoStateMonitor installed for runtime: Plugins\__DwoStateMonitor (UE $($engine.Version))"
-        Say 'Packaged games include it only when the project declares it:'
-        if ($uproject.IsCode) { Say '  C++ project: add "DwoStateMonitor" to the Build.cs of the module that calls it.' }
-        else { Say '  Blueprint-only project: add {"Name": "DwoStateMonitor", "Enabled": true} to Plugins in the .uproject.' }
-        Say 'Remove those entries before sm-remove or uninstall.'
+        Write-RuntimeStateMonitorNote $uproject
     } else {
         Say "DwoStateMonitor installed for editor and PIE: Plugins\__DwoStateMonitor (UE $($engine.Version))"
         Say 'Packaged builds are not affected. For packaged games use: __dwookit.bat tool install lens --runtime'
@@ -1450,10 +1462,8 @@ function Install-LensLiveState($Engine) {
         Say 'DwoLens live state: Plugins\__DwoStateMonitor for editor and PIE (packaged games are not affected; --runtime includes it in them).'
         return
     }
-    Say 'DwoLens live state: Plugins\__DwoStateMonitor for runtime. Packaged games include it only when the project declares it:'
-    if ((Get-UProject).IsCode) { Say '  C++ project: add "DwoStateMonitor" to the Build.cs of the module that calls it.' }
-    else { Say '  Blueprint-only project: add {"Name": "DwoStateMonitor", "Enabled": true} to Plugins in the .uproject.' }
-    Say 'Remove those entries before removing DwoLens.'
+    Say 'DwoLens live state: Plugins\__DwoStateMonitor for runtime.'
+    Write-RuntimeStateMonitorNote (Get-UProject)
 }
 
 function Update-StateMonitor($Engine) {
@@ -1863,6 +1873,12 @@ function Invoke-Package {
     $cfg = Get-Config
     $platform = [string](Get-ConfigValue $cfg.build 'platform' 'Win64')
     $config = [string](Get-ConfigValue $cfg.build 'configuration' 'Development')
+    $asked = Get-NativeArg '--config'   # package --config DebugGame|Shipping|...: this build only (play --mode package)
+    if ($asked) {
+        $match = @(@('Development', 'DebugGame', 'Shipping', 'Test') | Where-Object { $_ -eq $asked })
+        if (-not $match.Count) { Fail "package --config takes Development, DebugGame, Shipping or Test, not '$asked'." }
+        $config = $match[0]
+    }
     $timeout = [int](Get-ConfigValue $cfg.build 'packageTimeoutMinutes' 180)
     Clear-SpaceForPackage $cfg.retention
     if ((Get-CanvasState) -eq 'managed') {
@@ -2197,30 +2213,270 @@ function ConvertTo-GameArg([string]$Word) {
     return '"' + ($Word -replace '"', '\"') + '"'
 }
 
-function Get-PlayLaunch([string[]]$Words, [string]$UProjectPath) {
-    # play [map] [-GameArg ...] [-- game arguments ...]: the map is the first word that is not an option; single-dash
-    # words and every word after -- go to the game as they are. Its window is 1280x720 unless -ResX/-ResY or
-    # -fullscreen are given. Port: the game's state monitor port (-StateMonitorPort=N, else 47731).
-    $map = $null; $game = @(); $after = $false
+function Get-PlayLaunch([string[]]$Words, [string]$UProjectPath, [string]$PieScript = '') {
+    # play [map] [--mode standalone|pie|package] [--config Development|DebugGame|Debug|Shipping] [--build] [-GameArg ...]
+    # [-- game arguments ...]: the map is the first word that is not an option; single-dash words and every word after
+    # -- go to the game as they are. Port: the game's state monitor port (-StateMonitorPort=N, else 47731).
+    #   standalone  UnrealEditor[-Win64-<config>] <uproject> [map] -game, a window of 1280x720 unless -ResX/-ResY or
+    #               -fullscreen are given
+    #   pie         the editor opens the project (and map) and presses Play once it is ready: PythonScriptPlugin is
+    #               enabled for this run only (-EnablePlugins) and runs PieScript (-ExecutePythonScript)
+    #   package     the packaged game (Find-PackagedGame) with [map] and the same window size; Shipping connects to the
+    #               state monitor only with -StateMonitorLive=1, so it is added
+    $map = $null; $game = @(); $after = $false; $mode = 'standalone'; $config = ''; $skip = ''
     foreach ($w in @($Words)) {
         if ($null -eq $w -or $w -eq '') { continue }
         if ($after) { $game += $w; continue }
+        if ($skip) {
+            if ($skip -eq '--mode') { $mode = $w.ToLowerInvariant() } else { $config = $w }
+            $skip = ''; continue
+        }
         if ($w -eq '--' -or $w -eq '--game-args') { $after = $true; continue }
+        if ($w -eq '--mode' -or $w -eq '--config') { $skip = $w; continue }
         if ($w.StartsWith('--')) { continue }
         if ($w.StartsWith('-')) { $game += $w; continue }
         if (-not $map) { $map = $w } else { $game += $w }
     }
-    $arguments = "`"$UProjectPath`""
-    if ($map) { $arguments += " `"$map`"" }
-    $arguments += ' -game'
-    if (-not ($game | Where-Object { $_ -match '^-(fullscreen|windowed)$' })) { $arguments += ' -windowed' }
-    if (-not ($game | Where-Object { $_ -match '^-ResX[=]?' })) { $arguments += ' -ResX=1280' }
-    if (-not ($game | Where-Object { $_ -match '^-ResY[=]?' })) { $arguments += ' -ResY=720' }
+    $known = @('Development', 'DebugGame', 'Debug', 'Shipping', 'Test')
+    $match = @($known | Where-Object { $_ -eq $config })
+    $config = if (-not $config) { 'Development' } elseif ($match.Count) { $match[0] } else { $config }
+    $arguments = ''
+    if ($mode -ne 'package') { $arguments = "`"$UProjectPath`"" }
+    if ($map) { $arguments = ("$arguments `"$map`"").Trim() }
+    if ($mode -eq 'pie') {
+        $arguments += " -EnablePlugins=PythonScriptPlugin -ExecutePythonScript=`"$PieScript`""
+    } else {
+        if ($mode -eq 'standalone') { $arguments += ' -game' }
+        if (-not ($game | Where-Object { $_ -match '^-(fullscreen|windowed)$' })) { $arguments += ' -windowed' }
+        if (-not ($game | Where-Object { $_ -match '^-ResX[=]?' })) { $arguments += ' -ResX=1280' }
+        if (-not ($game | Where-Object { $_ -match '^-ResY[=]?' })) { $arguments += ' -ResY=720' }
+    }
     if (-not ($game | Where-Object { $_ -eq '-log' })) { $arguments += ' -log' }
+    if ($mode -eq 'package' -and $config -eq 'Shipping' -and -not ($game | Where-Object { $_ -match '^-StateMonitorLive=' })) { $arguments += ' -StateMonitorLive=1' }
     foreach ($g in $game) { $arguments += ' ' + (ConvertTo-GameArg $g) }
+    $arguments = $arguments.Trim()
     $port = 47731
     foreach ($g in $game) { if ($g -match '^-StateMonitorPort=(\d+)$') { $port = [int]$Matches[1] } }
-    return [pscustomobject]@{ Map = $map; Arguments = $arguments; GameArgs = $game; Port = $port }
+    return [pscustomobject]@{ Mode = $mode; Config = $config; Build = (@($Words) -contains '--build'); Map = $map
+                              Arguments = $arguments; GameArgs = $game; Port = $port }
+}
+
+function Get-EditorBuild($UProject, $Engine, [string]$Config) {
+    # The editor that runs standalone and PIE in a configuration: Development is UnrealEditor.exe, DebugGame and Debug
+    # are UnrealEditor-Win64-<config>.exe (a launcher engine has DebugGame, only a source-built engine has Debug). They
+    # load the project's modules and its plugins' modules built in that configuration: the editor target's receipt
+    # Binaries\Win64\<Target>-Win64-<config>.target says they were built.
+    $exeName = if ($Config -eq 'Development') { 'UnrealEditor.exe' } else { "UnrealEditor-Win64-$Config.exe" }
+    $exe = Join-Path $Engine.Root "Engine\Binaries\Win64\$exeName"
+    $target = Get-EditorTarget $UProject
+    $receipt = Join-Path $Project "Binaries\Win64\$target-Win64-$Config.target"
+    $built = ($Config -eq 'Development') -or (Test-Path $receipt)
+    $reason = ''
+    if (-not (Test-Path $exe)) { $reason = 'engine' }
+    elseif (-not $UProject.IsCode -and $Config -ne 'Development') { $reason = 'blueprint-only' }
+    return [pscustomobject]@{ Exe = $exe; ExeName = $exeName; Target = $target; Built = $built; Reason = $reason }
+}
+
+function Get-GameTargetNames($UProject) {
+    # Game targets in Source (not Editor, Server or Client), then the project name (a Blueprint-only package is named
+    # after the project).
+    $names = @(Get-ChildItem (Join-Path $Project 'Source') -Filter '*.Target.cs' -File -ErrorAction SilentlyContinue |
+               ForEach-Object { $_.Name -replace '\.Target\.cs$', '' } | Where-Object { $_ -notmatch '(Editor|Server)$' })
+    return @($names + @($UProject.Name)) | Select-Object -Unique
+}
+
+function Get-PackageRoots {
+    # Where packaged builds of this project are: dwookit's package runs (newest first), then the folders RunUAT
+    # -archivedirectory usually gets, the staging folder every package passes through, then play.packageDirs.
+    $roots = @()
+    $runs = Join-Path $DataDir 'runs'
+    if (Test-Path $runs) {
+        $roots += @(Get-ChildItem $runs -Directory -Filter 'package-*' | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'build\Windows' })
+    }
+    $roots += @((Join-Path $Project 'Packaged\Windows'), (Join-Path $Project 'Saved\StagedBuilds\Windows'))
+    $cfg = Get-Config
+    foreach ($d in @(Get-ConfigValue $cfg.play 'packageDirs' @())) {
+        if (-not $d) { continue }
+        $roots += $(if ([IO.Path]::IsPathRooted($d)) { $d } else { Join-Path $Project $d })
+    }
+    return @($roots | Where-Object { Test-Path $_ } | Select-Object -Unique)
+}
+
+function Find-PackagedGame($UProject, [string]$Config) {
+    # The newest packaged game of this project in a configuration: <root>\<Target>\Binaries\Win64\<Target>.exe for
+    # Development, <Target>-Win64-<config>.exe otherwise (the <root>\<Target>.exe beside it only starts that one).
+    $suffix = if ($Config -eq 'Development') { '' } else { "-Win64-$Config" }
+    $names = @(Get-GameTargetNames $UProject)
+    $found = @()
+    $roots = @(Get-PackageRoots)
+    for ($i = 0; $i -lt $roots.Count; $i++) {
+        $bins = @(Get-ChildItem $roots[$i] -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'Binaries\Win64' } | Where-Object { Test-Path $_ })
+        foreach ($exe in @($bins | ForEach-Object { Get-ChildItem $_ -Filter '*.exe' -File -ErrorAction SilentlyContinue })) {
+            $base = $exe.BaseName
+            if ($suffix) {
+                if (-not $base.EndsWith($suffix)) { continue }
+                $base = $base.Substring(0, $base.Length - $suffix.Length)
+            } elseif ($base -match '-Win64-') { continue }
+            if ($names -contains $base) { $found += [pscustomobject]@{ Exe = $exe; Root = $i } }
+        }
+    }
+    # newest build first; the same build in two places (archive and staging, minutes apart) is taken from the earlier root
+    if (-not $found.Count) { return $null }
+    $newest = ($found | ForEach-Object { $_.Exe.LastWriteTime } | Sort-Object -Descending | Select-Object -First 1)
+    return ($found | Where-Object { ($newest - $_.Exe.LastWriteTime).TotalMinutes -le 10 } | Sort-Object Root | Select-Object -First 1).Exe
+}
+
+function Get-PlayStateMonitor($UProject, [string]$Mode, $Exe) {
+    # Whether a game started this way streams to the state monitor, and what to do when it does not:
+    #   ok, none (no plugin), editor-only (installed for editor and PIE), not-declared (a Blueprint-only package needs
+    #   the .uproject entry), stale (the package is older than the runtime install)
+    $sm = Find-StateMonitor (Get-Config)
+    if (-not $sm) { return [pscustomobject]@{ State = 'none'; Fix = 'tool install lens' } }
+    if ($Mode -ne 'package') { return [pscustomobject]@{ State = 'ok'; Fix = '' } }
+    $managed = Get-InstalledStateMonitor
+    if ($managed -and -not (Test-RuntimeMode $managed.Uplugin)) { return [pscustomobject]@{ State = 'editor-only'; Fix = 'tool install lens --runtime' } }
+    if (-not $UProject.IsCode) {
+        $declared = @($UProject.Json.Plugins | Where-Object { $_.Name -eq [IO.Path]::GetFileNameWithoutExtension($sm.Name) -and $_.Enabled }).Count
+        if (-not $declared) { return [pscustomobject]@{ State = 'not-declared'; Fix = '.uproject Plugins: {"Name": "DwoStateMonitor", "Enabled": true}' } }
+    }
+    $uplugin = if ($managed) { $managed.Uplugin } else { $sm.FullName }
+    if ($Exe -and (Test-Path $uplugin) -and $Exe.LastWriteTime -lt (Get-Item $uplugin).LastWriteTime) {
+        return [pscustomobject]@{ State = 'stale'; Fix = 'package' }
+    }
+    return [pscustomobject]@{ State = 'ok'; Fix = '' }
+}
+
+function Get-OpenEditor([string]$UProjectPath) {
+    # An Unreal Editor that has this project open (not a -game, -server or commandlet process of it).
+    $name = [IO.Path]::GetFileName($UProjectPath)
+    return Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%'" -ErrorAction SilentlyContinue |
+           Where-Object { $_.CommandLine -and $_.CommandLine -like "*$name*" -and $_.CommandLine -notmatch '\s-(game|server|run=)' } |
+           Select-Object -First 1
+}
+
+function Get-PlayModes {
+    # Every way 'play' can start the game, for the window's launch menu (--modes --json): standalone and PIE in the
+    # editor configurations, the packaged game in its configurations. Each says whether it can start now, why not,
+    # whether it needs a compile first, and whether it reaches the state monitor.
+    $uproject = Get-UProject
+    $engine = Resolve-Engine $uproject.Json.EngineAssociation
+    $open = Get-OpenEditor $uproject.Path
+    $managed = Get-InstalledStateMonitor
+    $smMode = if (-not (Find-StateMonitor (Get-Config))) { 'none' } elseif (-not $managed) { 'own' } elseif (Test-RuntimeMode $managed.Uplugin) { 'runtime' } else { 'editor' }
+    $list = @()
+    foreach ($mode in @('standalone', 'pie')) {
+        foreach ($config in @('Development', 'DebugGame', 'Debug')) {
+            $b = Get-EditorBuild $uproject $engine $config
+            $reason = $b.Reason
+            if (-not $reason -and $mode -eq 'pie' -and $open) { $reason = 'editor-open' }
+            $sm = Get-PlayStateMonitor $uproject $mode $null
+            $list += [ordered]@{ mode = $mode; config = $config; available = (-not $reason); reason = $reason
+                                 needsBuild = (-not $reason -and -not $b.Built); exe = $b.Exe; target = $b.Target
+                                 editorPid = $(if ($open) { [int]$open.ProcessId } else { 0 })
+                                 stateMonitor = $sm.State; fix = $sm.Fix }
+        }
+    }
+    foreach ($config in @('Development', 'DebugGame', 'Shipping')) {
+        $exe = Find-PackagedGame $uproject $config
+        $sm = Get-PlayStateMonitor $uproject 'package' $exe
+        $list += [ordered]@{ mode = 'package'; config = $config; available = [bool]$exe; reason = $(if ($exe) { '' } else { 'not-packaged' })
+                             needsBuild = $false; exe = $(if ($exe) { $exe.FullName } else { '' })
+                             builtAt = $(if ($exe) { $exe.LastWriteTime.ToString('o') } else { '' })
+                             stateMonitor = $sm.State; fix = $sm.Fix }
+    }
+    return [ordered]@{ schema = 'dwookit.play-modes/1'; project = $uproject.Name; isCode = $uproject.IsCode
+                       engine = $engine.Version; stateMonitor = $smMode; port = 47731; modes = $list }
+}
+
+function Invoke-EditorBuild($UProject, $Engine, [string]$Config) {
+    # Compiles the editor target in a configuration so standalone and PIE can run in it (play --build).
+    $cfg = Get-Config
+    $target = Get-EditorTarget $UProject
+    $logDir = Join-Path $DataDir 'logs'
+    New-Item -ItemType Directory -Force $logDir | Out-Null
+    $log = Join-Path $logDir "play-build-$Config-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
+    $buildBat = Join-Path $Engine.Root 'Engine\Build\BatchFiles\Build.bat'
+    $timeout = [int](Get-ConfigValue $cfg.build 'compileTimeoutMinutes' 60)
+    $stall = [int](Get-ConfigValue $cfg.build 'memoryStallSeconds' 180)
+    $ubtArgs = "$target Win64 $Config -Project=`"$($UProject.Path)`" -WaitMutex -NoHotReloadFromIDE"
+    Say "play: compiling $target Win64 $Config before starting it (log $log)..."
+    $code = Invoke-Logged $buildBat $ubtArgs $log $timeout $stall
+    if ($code -eq -2) {
+        $jobs = Get-BuildJobs
+        Say "play: no compile started for $stall s (Unreal Build Accelerator waiting for free memory). Building again without it, $jobs at a time."
+        $code = Invoke-Logged $buildBat "$ubtArgs -NoUBA -MaxParallelActions=$jobs" $log $timeout
+    }
+    if ($code -ne 0) {
+        $errors = @(Select-String -Path $log -Pattern 'error [A-Z]+\d+:|: error:|ERROR:' -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { $_.Line.Trim() })
+        foreach ($e in $errors) { Say "  $e" }
+        Fail "Compiling $target $Config failed (exit $code). Log: $log"
+    }
+    Say "play: $target $Config compiled."
+}
+
+function Invoke-Play {
+    # Not a run: starts the game detached (e.g. for the StateMonitor viewer) and returns immediately.
+    if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
+    if ($Rest -contains '--modes') {
+        $m = Get-PlayModes
+        if ($Rest -contains '--json') { Write-Output ($m | ConvertTo-Json -Depth 6); return }
+        Write-Output "play modes for $($m.project) (UE $($m.engine)); state monitor: $($m.stateMonitor)"
+        foreach ($e in $m.modes) {
+            $state = if ($e.available) { if ($e.needsBuild) { 'compile first (--build)' } else { 'ready' } } else { "unavailable: $($e.reason)" }
+            $sm = if ($e.stateMonitor -eq 'ok') { 'state monitor connects' } else { "state monitor: $($e.stateMonitor) ($($e.fix))" }
+            Write-Output ("  {0,-10} {1,-11} {2,-28} {3}" -f $e.mode, $e.config, $state, $sm)
+        }
+        return
+    }
+    $uproject = Get-UProject
+    $engine = Resolve-Engine $uproject.Json.EngineAssociation
+    $pie = Join-Path $ForgeDir 'play\pie.py'
+    $launch = Get-PlayLaunch $Rest $uproject.Path $pie
+    $configs = @{ standalone = @('Development', 'DebugGame', 'Debug'); pie = @('Development', 'DebugGame', 'Debug'); package = @('Development', 'DebugGame', 'Shipping', 'Test') }
+    if (-not $configs.ContainsKey($launch.Mode)) { Fail "Unknown play mode '$($launch.Mode)'. Use --mode standalone, pie or package (play --modes lists them)." }
+    if ($configs[$launch.Mode] -notcontains $launch.Config) { Fail "--mode $($launch.Mode) runs in $($configs[$launch.Mode] -join ', '), not '$($launch.Config)'." }
+    $exe = $null
+    if ($launch.Mode -eq 'package') {
+        $found = Find-PackagedGame $uproject $launch.Config
+        if (-not $found) {
+            $where = (@(Get-PackageRoots) | ForEach-Object { $_.Substring([Math]::Min($_.Length, $Project.Length + 1)) }) -join ', '
+            Fail "No packaged $($launch.Config) build of this project found$(if ($where) { " (looked in $where)" }). Make one: __dwookit.bat package$(if ($launch.Config -ne 'Development') { " --config $($launch.Config)" })"
+        }
+        $exe = $found.FullName
+        Say "play: packaged $($launch.Config) build of $($found.LastWriteTime.ToString('yyyy-MM-dd HH:mm')): $exe"
+    } else {
+        $b = Get-EditorBuild $uproject $engine $launch.Config
+        if ($b.Reason -eq 'engine') { Fail "This engine (UE $($engine.Version)) has no $($b.ExeName). $($launch.Config) needs an engine built from source; a launcher engine has Development and DebugGame." }
+        if ($b.Reason -eq 'blueprint-only') { Fail "This is a Blueprint-only project: $($launch.Config) debugs C++ code, and it has none. Use Development." }
+        if (-not $b.Built) {
+            if (-not $launch.Build) { Fail "$($b.Target) is not compiled for $($launch.Config) yet. Compile and start: __dwookit.bat play --mode $($launch.Mode) --config $($launch.Config) --build" }
+        }
+        if ($launch.Build -and $uproject.IsCode) { Invoke-EditorBuild $uproject $engine $launch.Config }
+        if ($launch.Mode -eq 'pie') {
+            $open = Get-OpenEditor $uproject.Path
+            if ($open) { Fail "The Unreal Editor already has this project open (pid $($open.ProcessId)): press Play there. A second editor would open the same assets." }
+            New-Item -ItemType Directory -Force (Split-Path -Parent $pie) | Out-Null
+            [IO.File]::WriteAllText($pie, (@(
+                '# Written by dwookit (play --mode pie): presses Play once the editor is ready and keeps the editor open.',
+                'import unreal',
+                'unreal.EditorPythonScripting.set_keep_python_script_alive(True)',
+                'unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).editor_request_begin_play()',
+                '') -join "`n"), $Utf8)
+        }
+        $exe = $b.Exe
+    }
+    $sm = Get-PlayStateMonitor $uproject $launch.Mode $(if ($launch.Mode -eq 'package') { Get-Item $exe } else { $null })
+    switch ($sm.State) {
+        'none'         { Say 'State monitor: DwoStateMonitor is not in this project, so this game sends no state. Install it: __dwookit.bat tool install lens' }
+        'editor-only'  { Say 'State monitor: DwoStateMonitor is installed for the editor and PIE only, so this packaged game sends no state. Install it for packaged games (__dwookit.bat tool install lens --runtime), then package again.' }
+        'not-declared' { Say 'State monitor: a Blueprint-only package contains DwoStateMonitor only when the .uproject lists it: add {"Name": "DwoStateMonitor", "Enabled": true} to Plugins, then package again.' }
+        'stale'        { Say 'State monitor: this package is older than the DwoStateMonitor install, so it may not contain it. Package again: __dwookit.bat package' }
+    }
+    if ($sm.State -ne 'none') { Write-StateMonitorPort $launch.Port }
+    $p = Start-Process -FilePath $exe -ArgumentList $launch.Arguments -PassThru
+    $what = switch ($launch.Mode) { 'pie' { 'the editor (Play starts when it is ready)' } 'package' { 'the packaged game' } default { 'the game' } }
+    Say "play: started $what, $($launch.Config), $(if ($launch.Map) { $launch.Map } else { 'default map' }) (pid $($p.Id))$(if ($launch.GameArgs.Count) { " with $($launch.GameArgs -join ' ')" })"
+    Write-Output "pid=$($p.Id)"
 }
 
 function Get-PortHolder([int]$Port) {
@@ -2241,18 +2497,6 @@ function Write-StateMonitorPort([int]$Port) {
     } else {
         Say "State monitor: nothing listens on 127.0.0.1:$Port yet. Record the game's state: __dwookit.bat sm-record$(if ($Port -ne 47731) { " --port $Port" }) (the game retries the connection)."
     }
-}
-
-function Invoke-Play {
-    # Not a run: starts the game detached (e.g. for the StateMonitor viewer) and returns immediately.
-    if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
-    $uproject = Get-UProject
-    $engine = Resolve-Engine $uproject.Json.EngineAssociation
-    $launch = Get-PlayLaunch $Rest $uproject.Path
-    if (Find-StateMonitor (Get-Config)) { Write-StateMonitorPort $launch.Port }
-    $p = Start-Process -FilePath (Get-EditorExe $engine) -ArgumentList $launch.Arguments -PassThru
-    Say "play: started $(if ($launch.Map) { $launch.Map } else { 'default map' }) (pid $($p.Id))$(if ($launch.GameArgs.Count) { " with $($launch.GameArgs -join ' ')" })"
-    Write-Output "pid=$($p.Id)"
 }
 
 function Invoke-SmRecord {
