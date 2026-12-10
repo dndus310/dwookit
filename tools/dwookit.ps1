@@ -2414,6 +2414,42 @@ function Invoke-EditorBuild($UProject, $Engine, [string]$Config) {
     Say "play: $target $Config compiled."
 }
 
+# Starts a program that must outlive this command. The dwookit window runs every command in a job object that kills
+# all its processes when the command ends, so a game started with Start-Process closed as soon as play returned
+# (2026-12-11: every play from the window's button). The window allows breaking away; from a console it is a plain start.
+function Start-Detached([string]$FilePath, [string]$Arguments) {
+    if (-not ('DwoDetached' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DwoDetached {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO { public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessW(string app, System.Text.StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    // returns the pid, or minus the Win32 error
+    public static int Start(string file, string args, string dir, bool breakaway) {
+        var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(si);
+        PROCESS_INFORMATION pi;
+        uint flags = 0x00000010 | 0x00000400 | (breakaway ? 0x01000000u : 0u);   // new console, unicode environment, break away from job
+        if (!CreateProcessW(file, new System.Text.StringBuilder("\"" + file + "\" " + args), IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, dir, ref si, out pi))
+            return -Marshal.GetLastWin32Error();
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        return pi.dwProcessId;
+    }
+}
+'@
+    }
+    $dir = Split-Path -Parent $FilePath
+    $id = [DwoDetached]::Start($FilePath, $Arguments, $dir, $true)
+    if ($id -lt 0) { $id = [DwoDetached]::Start($FilePath, $Arguments, $dir, $false) }   # a job that forbids breaking away
+    if ($id -lt 0) { throw "Could not start $FilePath (Windows error $(-$id))" }
+    $id
+}
+
 function Invoke-Play {
     # Not a run: starts the game detached (e.g. for the StateMonitor viewer) and returns immediately.
     if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
@@ -2473,10 +2509,10 @@ function Invoke-Play {
         'stale'        { Say 'State monitor: this package is older than the DwoStateMonitor install, so it may not contain it. Package again: __dwookit.bat package' }
     }
     if ($sm.State -ne 'none') { Write-StateMonitorPort $launch.Port }
-    $p = Start-Process -FilePath $exe -ArgumentList $launch.Arguments -PassThru
+    $gamePid = Start-Detached $exe $launch.Arguments
     $what = switch ($launch.Mode) { 'pie' { 'the editor (Play starts when it is ready)' } 'package' { 'the packaged game' } default { 'the game' } }
-    Say "play: started $what, $($launch.Config), $(if ($launch.Map) { $launch.Map } else { 'default map' }) (pid $($p.Id))$(if ($launch.GameArgs.Count) { " with $($launch.GameArgs -join ' ')" })"
-    Write-Output "pid=$($p.Id)"
+    Say "play: started $what, $($launch.Config), $(if ($launch.Map) { $launch.Map } else { 'default map' }) (pid $gamePid)$(if ($launch.GameArgs.Count) { " with $($launch.GameArgs -join ' ')" })"
+    Write-Output "pid=$gamePid"
 }
 
 function Get-PortHolder([int]$Port) {
@@ -3089,7 +3125,7 @@ function Invoke-EditorTask {
     Say "editor-task: $(if ($ok) { 'done' } else { "failed: $failed" }) (log $log)"
     if ($t.editor -and (Test-Path "$($t.editor)") -and $t.project -and $Rest -notcontains '--no-reopen') {
         Say 'editor-task: opening the Unreal Editor again.'
-        Start-Process -FilePath "$($t.editor)" -ArgumentList "`"$($t.project)`""
+        $null = Start-Detached "$($t.editor)" "`"$($t.project)`""
     }
     if (-not $ok) { Start-Sleep -Seconds 5; exit 1 }
 }
