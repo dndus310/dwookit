@@ -11,7 +11,7 @@
 
 모든 도구는 선택 설치입니다. 프로젝트 연결은 도구와 별개로, `__dwookit` 폴더와 실행 파일을 만들고 git에서 숨기는 일만 합니다.
 
-DwoLens와 DwoStateMonitor는 프로젝트를 읽기만 하며, 언제 떼어 내도 프로젝트는 그대로 동작합니다. 프로젝트를 바꾸는 도구는 DwoConvert뿐이고, 사용자가 블루프린트 하나씩 실행할 때만 바꿉니다(제거해도 생성된 C++와 전환한 블루프린트는 프로젝트 코드로 남음). DwoCanvas도 같은 방식으로 숨겨 설치하고 떼어 낼 수 있습니다. 다만 DwoCanvas로 만든 위젯이 남아 있는 동안에는 제거를 막습니다(아래 [DwoCanvas](#제공-도구-dwocanvas)).
+DwoLens와 DwoStateMonitor는 프로젝트를 읽기만 하며, 언제 떼어 내도 프로젝트는 그대로 동작합니다. 프로젝트를 바꾸는 도구는 DwoConvert뿐이고, 사용자가 블루프린트 하나씩 실행할 때만 바꿉니다(제거해도 생성된 C++와 전환한 블루프린트는 프로젝트 코드로 남음). DwoCanvas도 같은 방식으로 숨겨 설치하고 떼어 낼 수 있습니다. 다만 DwoCanvas로 만든 위젯은 DwoCanvas 없이 열면 깨지므로, DwoCanvas만 지울 때(`tool remove canvas`)는 그런 위젯이 남아 있으면 멈추고 목록을 보여 주며, 연결 해제(`uninstall`)는 위젯을 지울지 남길지 묻습니다(아래 [제거](#제거-uninstall), [DwoCanvas](#제공-도구-dwocanvas)).
 
 > 이전 이름은 dwo-Forge(그 전에는 dwo-Lens)입니다. 이전 이름으로 연결한 프로젝트는 dwookit 명령을 처음 실행할 때(창에서 열 때 포함) 자동으로 옮겨집니다. 아래 [이전 이름에서 옮기기](#이전-이름에서-옮기기-dwo-forge-dwo-lens-1x)를 보세요.
 
