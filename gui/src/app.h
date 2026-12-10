@@ -398,6 +398,7 @@ enum class Activity
 	Ci,
 	Files,      // DwoLens: tracked Blueprints explained (composition, behaviors, flow, logic)
 	Flow,       // DwoLens: how the project runs, map -> GameMode -> player objects -> what they make and use
+	Convert,    // DwoConvert: Blueprints, what can move to C++, migration state and steps
 	Count
 };
 

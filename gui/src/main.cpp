@@ -11,6 +11,7 @@
 //   dwookit-gui.exe ... --screenshot <file.bmp>                      (renders a few frames, saves the window, exits)
 
 #include "views_canvas.h"
+#include "views_convert.h"
 #include "views_launcher.h"
 #include "views_files.h"
 #include "views_flow.h"
@@ -52,6 +53,7 @@ static const ActivityDef kActivities[] = {
 	{ Activity::Performance, ICON_SPEED, "성능·용량", "performance", "Ctrl+6", ImGuiKey_6, "DwoLens" },
 	{ Activity::History, ICON_HISTORY, "실행 기록", "history", "Ctrl+8", ImGuiKey_8, "DwoLens" },
 	{ Activity::Canvas, ICON_CANVAS, "DwoCanvas", "canvas", "Ctrl+0", ImGuiKey_0, "DwoCanvas" },
+	{ Activity::Convert, ICON_CODE, "DwoConvert", "convert", "", ImGuiKey_None, "DwoConvert" },
 	{ Activity::Ci, ICON_SYNC, "DwoBuilder", "builder", "", ImGuiKey_None, "CI" },
 };
 
@@ -62,6 +64,7 @@ static const char* GroupCaption(const char* group)
 	if (g == "DwoLens") return "LENS";
 	if (g == "DwoStateMonitor") return "STATE";
 	if (g == "DwoCanvas") return "CANVAS";
+	if (g == "DwoConvert") return "CONVERT";
 	return "FORGE";
 }
 
@@ -71,6 +74,7 @@ static ImU32 GroupColor(const char* group)
 	if (g == "DwoLens") return col::Accent;
 	if (g == "DwoStateMonitor") return col::Pass;
 	if (g == "DwoCanvas") return col::Purple;
+	if (g == "DwoConvert") return col::Warn;
 	if (g == "CI") return col::Teal;
 	return col::Dim;
 }
@@ -1249,6 +1253,7 @@ static void DrawApp(App& app, bool& quit)
 		case Activity::Performance: DrawPerformanceNav(app); break;
 		case Activity::Live: DrawLiveNav(app); break;
 		case Activity::Canvas: DrawCanvasNav(app); break;
+		case Activity::Convert: convertview::DrawNav(app); break;
 		case Activity::History: DrawHistoryNav(app); break;
 		case Activity::Ci: DrawCiNav(app); break;
 		default: break;
@@ -1272,6 +1277,7 @@ static void DrawApp(App& app, bool& quit)
 		case Activity::Performance: DrawPerformanceMain(app); break;
 		case Activity::Live: DrawLiveMain(app); break;
 		case Activity::Canvas: DrawCanvasMain(app); break;
+		case Activity::Convert: convertview::DrawMain(app); break;
 		case Activity::History: DrawHistoryMain(app); break;
 		case Activity::Ci: DrawCiMain(app); break;
 		default: break;
@@ -1294,6 +1300,7 @@ static void DrawApp(App& app, bool& quit)
 		case Activity::Performance: DrawPerformanceInspector(app); break;
 		case Activity::Live: DrawLiveInspector(app); break;
 		case Activity::Canvas: DrawCanvasInspector(app); break;
+		case Activity::Convert: convertview::DrawInspector(app); break;
 		case Activity::History: DrawHistoryInspector(app); break;
 		case Activity::Ci: DrawCiInspector(app); break;
 		default: break;
@@ -1641,6 +1648,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
 	}
 	if (!selectArg.empty() && app.activity == Activity::Architecture) ui.archSel = ToUtf8(selectArg);
 	if (!selectArg.empty() && app.activity == Activity::Files) g_files.sel = ToUtf8(selectArg);
+	if (!selectArg.empty() && app.activity == Activity::Convert) convertview::St().selected = ToUtf8(selectArg);
 	if (!selectArg.empty() && app.activity == Activity::Flow) g_flow.root = ToUtf8(selectArg);
 	else if (!selectArg.empty() && app.activity == Activity::Live) ui.liveSource = ToUtf8(selectArg);
 	else if (!selectArg.empty())

@@ -807,8 +807,8 @@
     {
       "tool": "forge",
       "command": "library",
-      "usage": "library [list|add-instruction|add-skill|remove|defaults]",
-      "summary": "Instructions and skills library shared by projects (no project needed)."
+      "usage": "library [list|add-instruction|add-skill|add --kind K|import|init|remove|defaults]",
+      "summary": "Instructions, skills and the agents' reserved folders (AGENTS.md, CLAUDE.md, .claude/..., .github/...) shared by projects (no project needed)."
     },
     {
       "tool": "forge",

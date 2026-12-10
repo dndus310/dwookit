@@ -3079,7 +3079,7 @@ function Invoke-Native {
 # GUI. Without a choice a newly connected project gets the library defaults.
 function Get-SelectionArgs {
     $out = @()
-    foreach ($k in @('--instructions', '--skills', '--targets')) {
+    foreach ($k in @('--instructions', '--skills', '--files', '--targets')) {
         $i = [array]::IndexOf(@($Rest), $k)
         if ($i -ge 0 -and $i + 1 -lt @($Rest).Count) { $out += @($k, $Rest[$i + 1]) }
     }
@@ -3104,7 +3104,8 @@ function Update-AgentContext([switch]$Selection) {
 }
 
 function Invoke-Library {
-    # The library needs no project: <dwookit>\library (git-ignored). list, add-instruction, add-skill, remove, defaults.
+    # The library needs no project: <dwookit>\library (git-ignored). list, add-instruction, add-skill, add --kind <k>,
+    # import <folder|zip>, init, remove, defaults.
     $pyArgs = @((Join-Path $SystemDir 'tools\lens_library.py')) + @($Rest)
     if (-not $Rest.Count) { $pyArgs += 'list' }
     & python @pyArgs
@@ -3121,7 +3122,7 @@ function Invoke-Agent {
         'on'      { $null = Set-ExcludeBlock; & python $script on --project $Project }
         'off'     { & python $script off --project $Project; Say 'agent: pointer files removed; AGENT.md stays in __dwookit\context.' }
         'use'     { $sel = @(Get-SelectionArgs); & python $script use --project $Project @sel; $null = Set-ExcludeBlock }
-        default   { Fail "Unknown agent action '$action'. Use: agent [refresh] | status | on | off | use [--instructions a,b|none] [--skills x|none] [--targets claude,copilot|none]" }
+        default   { Fail "Unknown agent action '$action'. Use: agent [refresh] | status | on | off | use [--instructions a,b|none] [--skills x|none] [--files p,q|none] [--targets claude,copilot|none]" }
     }
 }
 

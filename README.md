@@ -525,6 +525,13 @@ __dwookit.bat live off | status | rebuild
 
 설치: `__dwookit.bat tool install convert` (DwoLens도 필요: 블루프린트 export를 읽음). 명령은 `convert …`이고, 예전 이름 `native …`도 받습니다. 플러그인은 `Plugins/__DwoConvert`(에디터 전용 모듈이라 패키지에 들어가지 않음)입니다. 미리 빌드한 바이너리와 소스를 함께 설치해, 에디터는 컴파일 없이 열리고 C++ 프로젝트의 빌드도 그대로 통과합니다. 동작 비교의 네트워크 검사는 에디터 자동화 테스트 `DwoConvert.NetCheck`입니다.
 
+### 창 (도구 › DwoConvert)
+
+- **목록**: DwoLens가 내보낸 블루프린트마다 옮길 노드 수(`__dwookit/convert/coverage.json`), 상태(분석만 · C++ 생성됨 · 미리 확인 통과 · 전환됨 · 동작 같음/다름 · 전환 실패 · 되돌림, `__dwookit/native/*.native.json`·`*.rebase.json`·`*.behaviour.json`), C++ 클래스, 블루프린트에 남는 것. 전체 · 옮길 수 있음 · 진행 중으로 거르고 이름으로 찾습니다.
+- **단계** (오른쪽, 고른 블루프린트): 옮길 것 보기(`convert plan`), C++ 생성(`convert generate`), 컴파일 후 전환(`compile` → `convert rebase` → `convert verify`), 미리 확인(`convert rebase --dry-run`), 동작 비교(`convert verify --last`), 되돌리기(`convert restore`).
+- **결과 파일**: C++ 생성 보고서(`Source/<모듈>/DwoNative/<이름>/<이름>.native.md`), 전환 결과(`*.rebase.json`), 동작 비교 보고서(`*.behaviour.md`).
+- 왼쪽: 블루프린트 다시 분석(`bp export --all`, 옮길 노드 수를 다시 셈), C++ 컴파일.
+
 ### 에디터 메뉴
 
 블루프린트·위젯 블루프린트·애니메이션 블루프린트 편집기 툴바의 **dwookit** 메뉴에 **C++ 전환 (DwoConvert)** 항목이 생깁니다. 끄려면 `tool install convert --no-editor-menu`(다시 켜기 `--editor-menu`).
@@ -646,6 +653,36 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 - 프로젝트에 넣는 곳: Claude Code는 `CLAUDE.local.md` 관리 블록에 `@__dwookit/context/instructions/<이름>.md`를 더하고 스킬을 `.claude/skills/<이름>/`에, Copilot은 `.github/instructions/dwookit-<이름>.instructions.md`(지침서 앞머리의 `applyTo`, 없으면 `"**"`)와 `.github/skills/<이름>/`에 둡니다.
 - 같은 이름의 폴더·파일이 이미 있고 dwookit 표식(`.dwookit-managed`, 관리 주석)이 없거나 git에 커밋되어 있으면 건드리지 않고 알려 줍니다. 넣은 경로는 `__dwookit/context/installed.json`에 적어 git exclude에 더하므로 `git status`에 보이지 않습니다.
 - `DWOOKIT_LIBRARY` 환경 변수로 library 위치를 바꿀 수 있습니다(팀 공유 폴더 등).
+
+#### 에이전트 예약 폴더
+
+library는 두 에이전트가 저장소에서 읽는 **예약 폴더**를 그대로 따릅니다(Claude Code·GitHub Copilot 공식 문서 기준). 창은 열 때마다 library를 다시 읽어 파일마다 체크박스를 보여 주고, 체크한 파일은 프로젝트의 **같은 경로**에 복사합니다(폴더가 없으면 만듦). library 폴더에 파일을 직접 넣어도 목록에 나옵니다.
+
+| library 경로 | 에이전트 | 프로젝트에 적용 |
+|---|---|---|
+| `AGENTS.md` | 둘 다 | `AGENTS.md` |
+| `CLAUDE.md` | Claude Code | `CLAUDE.md` (이미 있으면 건드리지 않음) |
+| `.claude/rules/**/*.md` | Claude Code | `.claude/rules/` (앞머리 `paths` 선택) |
+| `.claude/skills/<이름>/SKILL.md` | Claude Code | `.claude/skills/<이름>/` |
+| `.claude/agents/**/*.md` | Claude Code | `.claude/agents/` (앞머리 `name`, `description`, 없으면 올릴 때 채움) |
+| `.claude/commands/**/*.md` | Claude Code | `.claude/commands/` |
+| `.claude/hooks/<이름>.json` | Claude Code | `{"hooks": …}`를 `.claude/settings.local.json`에 합침. 같은 이름의 폴더(스크립트)는 `.claude/hooks/<이름>/`에 복사 |
+| `.github/copilot-instructions.md` | Copilot | `.github/copilot-instructions.md` (이미 있으면 건드리지 않음) |
+| `.github/instructions/**/*.instructions.md` | Copilot | `.github/instructions/` (앞머리 `applyTo`, 없으면 `"**"`) |
+| `.github/prompts/*.prompt.md` | Copilot (VS Code) | `.github/prompts/` |
+| `.github/agents/*.agent.md` | Copilot | `.github/agents/` (앞머리 `description`) |
+| `.github/skills/<이름>/SKILL.md` | Copilot | `.github/skills/<이름>/` |
+| `.github/hooks/<이름>.json` | Copilot | `.github/hooks/` (`"version": 1`이 없으면 올릴 때 더함) |
+
+| 단계 | 창 | 명령 |
+|---|---|---|
+| 올리기 (library로) | 종류마다 올리기..., 폴더·ZIP에서 가져오기..., 라이브러리 폴더 열기 | `dwookit.bat library add --kind <종류> <파일 \| 폴더>`, `library import <저장소 폴더 \| zip>`, `library init` |
+| 적용 | 체크하고 이 프로젝트에 적용 | `__dwookit.bat agent use --files "AGENTS.md,.claude/agents/reviewer.md"` |
+| 기본값 | 연결 전 체크 | `library defaults --files ...` |
+
+- 프로젝트에 이미 있는 파일 중 dwookit가 넣지 않은 것(`installed.json`에 없는 것)이나 git이 추적하는 파일은 덮어쓰지 않습니다. 넣은 경로는 `installed.json`에 적어 git exclude에 더하고, 체크를 빼거나 `uninstall`하면 지웁니다.
+- Claude 훅: 사용자가 `.claude/settings.local.json`에 적은 다른 설정은 그대로 두고, dwookit가 더한 훅만 `__dwookit/context/claude-hooks.json`에 기록해 정확히 그것만 뺍니다. 파일을 dwookit가 만들었고 비게 되면 지웁니다.
+- 체크한 에이전트(Claude Code, GitHub Copilot)의 예약 폴더만 적용합니다. `AGENTS.md`는 둘 중 하나만 골라도 적용합니다.
 
 전체 목록과 계획 중인 도구(Insights 내보내기, PerfReportTool 리포트, 정적 분석 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, assist, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
 

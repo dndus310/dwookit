@@ -1823,7 +1823,7 @@ class LibraryTests(TempDir):
         self.assertTrue((self.lib / "skills" / "my-skill" / "scripts" / "check.py").exists())
         self.assertFalse((self.lib / "skills" / "my-skill" / ".git").exists())
         items = lens_library.list_items(self.lib)
-        self.assertEqual(items["defaults"], {"instructions": ["team-rules"], "skills": ["my-skill"]})   # new items are defaults
+        self.assertEqual(items["defaults"], {"instructions": ["team-rules"], "skills": ["my-skill"], "files": []})   # new items are defaults
         self.assertEqual(items["instructions"][0]["applyTo"], "Source/**")
         self.assertEqual(items["targets"], ["claude", "copilot"])
 
@@ -1889,6 +1889,101 @@ class LibraryTests(TempDir):
         self.assertEqual(lens_library.main(["remove", "skill", n2]), 0)
         self.assertFalse((self.lib / "skills" / n2).exists())
         self.assertEqual(lens_library.main(["remove", "skill", n2]), 1)
+
+    def test_reserved_folders_match_the_window(self):
+        import lens_library
+        gui = (ROOT / "gui" / "src" / "views_agentlib.h").read_text(encoding="utf-8")
+        rows = re.findall(r'\{ "([a-z-]+)", "(claude|copilot|both)", "[^"]*", "([^"]*)", "([^"]*)"', gui)
+        self.assertEqual([(i, a, d, g) for i, a, d, g in rows],
+                         [(k["id"], k["agent"], k["dir"], k["glob"]) for k in lens_library.RESERVED])
+
+    def test_reserved_kind_of_paths(self):
+        import lens_library
+        kind = lambda rel: (lens_library.kind_of(rel) or {}).get("id")
+        self.assertEqual(kind("AGENTS.md"), "agents-md")
+        self.assertEqual(kind(".claude/rules/ue/naming.md"), "claude-rules")
+        self.assertEqual(kind(".claude/agents/reviewer.md"), "claude-agents")
+        self.assertEqual(kind(".claude/skills/review"), "claude-skills")
+        self.assertEqual(kind(".github/copilot-instructions.md"), "copilot-md")
+        self.assertEqual(kind(".github/instructions/a/b.instructions.md"), "copilot-instructions")
+        self.assertEqual(kind(".github/prompts/fix.prompt.md"), "copilot-prompts")
+        self.assertEqual(kind(".github/hooks/policy.json"), "copilot-hooks")
+        for rel in (".github/prompts/fix.md", ".github/instructions/x.md", ".claude/skills/a/b", "README.md", ".github/x.md"):
+            self.assertIsNone(kind(rel), rel)
+
+    def test_reserved_upload_import_and_front_matter(self):
+        import lens_library
+        lens_library.init_library(self.lib)
+        self.assertTrue((self.lib / ".claude" / "agents").is_dir() and (self.lib / ".github" / "hooks").is_dir())
+        rule = write(self.tmp / "src" / "Team Rule.md", "No Tick in actors.\n")
+        rel, notes = lens_library.add_reserved(self.lib, "copilot-instructions", rule)
+        self.assertEqual(rel, ".github/instructions/team-rule.instructions.md")
+        self.assertIn('applyTo: "**"', (self.lib / rel).read_text(encoding="utf-8"))
+        rel, _ = lens_library.add_reserved(self.lib, "claude-agents", rule, "reviewer")
+        text = (self.lib / rel).read_text(encoding="utf-8")
+        self.assertIn("name: reviewer", text)
+        self.assertIn("description: No Tick in actors.", text)
+        hooks = write(self.tmp / "src" / "policy.json", '{"hooks": {"preToolUse": [{"type": "command", "bash": "x"}]}}')
+        rel, _ = lens_library.add_reserved(self.lib, "copilot-hooks", hooks)
+        self.assertEqual(json.loads((self.lib / rel).read_text(encoding="utf-8"))["version"], 1)
+        with self.assertRaises(lens_library.LibraryError):
+            lens_library.add_reserved(self.lib, "claude-hooks", write(self.tmp / "src" / "bad.json", "[1]"))
+        repo = self.tmp / "repo"
+        write(repo / "AGENTS.md", "# Team\n")
+        write(repo / ".claude" / "commands" / "ship.md", "Ship it.\n")
+        write(repo / ".claude" / "skills" / "review" / "SKILL.md", "---\nname: review\ndescription: r\n---\nR\n")
+        write(repo / ".github" / "prompts" / "notes.md", "not a prompt file\n")
+        notes = lens_library.import_reserved(self.lib, repo)
+        self.assertEqual(sorted(n.split(":")[0] for n in notes), [".claude/commands/ship.md", ".claude/skills/review", "AGENTS.md"])
+        paths = {i["path"] for i in lens_library.list_items(self.lib)["files"]}
+        self.assertTrue({"AGENTS.md", ".claude/skills/review", ".claude/agents/reviewer.md"} <= paths)
+        self.assertEqual(lens_library.main(["remove", "file", "AGENTS.md"]), 0)
+        self.assertFalse((self.lib / "AGENTS.md").exists())
+
+    def test_reserved_files_applied_to_the_same_paths_and_removed(self):
+        import lens_agent
+        import lens_library
+        write(self.lib / ".claude" / "agents" / "reviewer.md", "---\nname: reviewer\ndescription: r\n---\nR\n")
+        write(self.lib / ".claude" / "hooks" / "fmt.json",
+              '{"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt"}]}]}}')
+        write(self.lib / ".claude" / "hooks" / "fmt" / "run.ps1", "x")
+        write(self.lib / ".github" / "prompts" / "fix.prompt.md", "Fix.\n")
+        write(self.lib / "AGENTS.md", "# Team\n")
+        write(self.lib / "CLAUDE.md", "# ours\n")
+        write(self.project / "CLAUDE.md", "# the project's own\n")                                        # kept
+        write(self.project / ".claude" / "settings.local.json", '{"permissions": {"allow": ["Bash(ls)"]}}')
+        files = "AGENTS.md,CLAUDE.md,.claude/agents/reviewer.md,.claude/hooks/fmt.json,.github/prompts/fix.prompt.md"
+        self.assertEqual(lens_agent.main(["use", "--project", str(self.project), "--files", files]), 0)
+        self.assertEqual((self.project / "AGENTS.md").read_text(encoding="utf-8"), "# Team\n")
+        self.assertEqual((self.project / "CLAUDE.md").read_text(encoding="utf-8"), "# the project's own\n")
+        self.assertTrue((self.project / ".claude" / "agents" / "reviewer.md").exists())
+        self.assertTrue((self.project / ".github" / "prompts" / "fix.prompt.md").exists())
+        self.assertTrue((self.project / ".claude" / "hooks" / "fmt" / "run.ps1").exists())
+        settings = json.loads((self.project / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["permissions"], {"allow": ["Bash(ls)"]})
+        self.assertEqual(settings["hooks"]["PostToolUse"][0]["matcher"], "Edit")
+        installed = json.loads((self.forge / "context" / "installed.json").read_text(encoding="utf-8"))["paths"]
+        self.assertIn(".claude/agents/reviewer.md", installed)
+        self.assertNotIn("CLAUDE.md", installed)
+        self.assertNotIn(lens_library.CLAUDE_SETTINGS, installed)                                     # the user's file
+
+        # Copilot off: its prompt goes, the Claude ones stay; then nothing selected: all of it goes, the user's settings stay
+        lens_agent.main(["use", "--project", str(self.project), "--targets", "claude"])
+        self.assertFalse((self.project / ".github" / "prompts").exists())
+        self.assertTrue((self.project / ".claude" / "agents" / "reviewer.md").exists())
+        lens_agent.main(["use", "--project", str(self.project), "--targets", "claude,copilot", "--files", "none"])
+        for rel in ("AGENTS.md", ".claude/agents", ".claude/hooks", ".github/prompts"):
+            self.assertFalse((self.project / rel).exists(), rel)
+        self.assertEqual(json.loads((self.project / ".claude" / "settings.local.json").read_text(encoding="utf-8")),
+                         {"permissions": {"allow": ["Bash(ls)"]}})
+        self.assertTrue((self.project / "CLAUDE.md").exists())
+
+        # a settings file dwookit created goes with uninstall
+        (self.project / ".claude" / "settings.local.json").unlink()
+        lens_agent.main(["use", "--project", str(self.project), "--files", ".claude/hooks/fmt.json"])
+        self.assertTrue((self.project / ".claude" / "settings.local.json").exists())
+        lens_agent.main(["remove", "--project", str(self.project)])
+        self.assertFalse((self.project / ".claude").exists())
 
 
 class AgentContextTests(TempDir):

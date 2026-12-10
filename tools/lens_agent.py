@@ -20,7 +20,8 @@ the project and how to work with it cheaply.
                                                      remove them (uninstall, 'agent off'); the user's instructions
                                                      file is copied to --backup first when it has content
     python lens_agent.py status --project <dir>
-    python lens_agent.py use    --project <dir> [--instructions a,b|none] [--skills x|none] [--targets claude,copilot|none]
+    python lens_agent.py use    --project <dir> [--instructions a,b|none] [--skills x|none] [--files p,q|none]
+                                [--targets claude,copilot|none]
                                                      change the selection and rewrite (omitted options stay as they are)
 
 Standard library only, no network.
@@ -301,7 +302,7 @@ def copilot_text() -> str:
 def install_pointers(project: Path, sel: dict | None = None) -> list[str]:
     """Writes the pointer files for the selected agents and the library selection; removes what an agent that is
     no longer selected had."""
-    sel = sel or {"targets": list(lens_library.TARGETS), "instructions": [], "skills": []}
+    sel = sel or {"targets": list(lens_library.TARGETS), "instructions": [], "skills": [], "files": []}
     forge = project / "__dwookit"
     targets = sel.get("targets", [])
     lib_notes, imports, installed = lens_library.sync_project(project, forge, sel, lens_library.root_of(),
@@ -427,10 +428,12 @@ def selection(forge: Path) -> dict:
     s = load_settings(forge)
     if "instructions" not in s:
         lib = lens_library.list_items(lens_library.root_of())
-        s.update(instructions=lib["defaults"]["instructions"], skills=lib["defaults"]["skills"], targets=lib["targets"])
+        s.update(instructions=lib["defaults"]["instructions"], skills=lib["defaults"]["skills"], targets=lib["targets"],
+                 files=lib["defaults"]["files"])
         save_settings(forge, s)
     return {"targets": [t for t in s.get("targets", lens_library.TARGETS) if t in lens_library.TARGETS],
-            "instructions": list(s.get("instructions") or []), "skills": list(s.get("skills") or [])}
+            "instructions": list(s.get("instructions") or []), "skills": list(s.get("skills") or []),
+            "files": list(s.get("files") or [])}
 
 
 def cmd_write(project: Path) -> int:
@@ -451,7 +454,7 @@ def cmd_write(project: Path) -> int:
     return 0
 
 
-def cmd_use(project: Path, instructions, skills, targets) -> int:
+def cmd_use(project: Path, instructions, skills, targets, files=None) -> int:
     forge = project / "__dwookit"
     if not forge.is_dir():
         print(f"lens_agent: {forge} does not exist (project not connected)", file=sys.stderr)
@@ -466,6 +469,12 @@ def cmd_use(project: Path, instructions, skills, targets) -> int:
                 if n not in known:
                     print(f"agent: '{n}' is not in the library ({key}); added anyway, skipped until it is", file=sys.stderr)
             s[key] = value
+    if files is not None:
+        known = {i["path"] for i in lib["files"]}
+        for n in files:
+            if n not in known:
+                print(f"agent: '{n}' is not in the library (agent folders); added anyway, skipped until it is", file=sys.stderr)
+        s["files"] = files
     if targets is not None:
         bad = [t for t in targets if t not in lens_library.TARGETS]
         if bad:
@@ -475,7 +484,8 @@ def cmd_use(project: Path, instructions, skills, targets) -> int:
     save_settings(forge, s)
     sel = selection(forge)
     print(f"agent: agents {', '.join(lens_library.TARGET_NAMES[t] for t in sel['targets']) or 'none'}; "
-          f"instructions {', '.join(sel['instructions']) or 'none'}; skills {', '.join(sel['skills']) or 'none'}")
+          f"instructions {', '.join(sel['instructions']) or 'none'}; skills {', '.join(sel['skills']) or 'none'}; "
+          f"agent folders {', '.join(sel['files']) or 'none'}")
     return cmd_write(project)
 
 
@@ -511,6 +521,7 @@ def cmd_status(project: Path) -> int:
         sel = selection(forge)
         print(f"agents          : {', '.join(lens_library.TARGET_NAMES[t] for t in sel['targets']) or 'none'}")
         print(f"library         : instructions {', '.join(sel['instructions']) or 'none'}; skills {', '.join(sel['skills']) or 'none'}")
+        print(f"agent folders   : {', '.join(sel['files']) or 'none'}")
     return 0
 
 
@@ -522,13 +533,13 @@ def main(argv=None) -> int:
         p.add_argument("--project", required=True, type=Path)
         p.add_argument("--backup", type=Path)
         if name == "use":
-            for k in ("instructions", "skills", "targets"):
+            for k in ("instructions", "skills", "targets", "files"):
                 p.add_argument(f"--{k}")
     args = ap.parse_args(argv)
     project = args.project.resolve()
     if args.cmd == "use":
         pl = lens_library.parse_list
-        return cmd_use(project, pl(args.instructions), pl(args.skills), pl(args.targets))
+        return cmd_use(project, pl(args.instructions), pl(args.skills), pl(args.targets), pl(args.files))
     if args.cmd == "write":
         return cmd_write(project)
     if args.cmd == "remove":
