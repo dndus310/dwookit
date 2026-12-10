@@ -15,7 +15,7 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('connect', 'tool', 'attach', 'update', 'status', 'analyze', 'verify', 'logs', 'smoke', 'perf', 'sizes', 'trace', 'play', 'tools', 'gui',
                  'sm-install', 'sm-remove', 'sm-record', 'help', '-h', '--help', 'canvas-install', 'canvas-remove', 'canvas-import', 'canvas-validate',
-                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'native', 'convert',
+                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'native', 'convert', 'assist',
                  'editor-task', 'ci-job', 'ci-trigger', 'ci-hook', 'ci-hooks', 'ci-status', 'ci-install', 'ci-start', 'ci-stop', 'ci-remove', 'ci-bundle')]
     [string]$Command,
     [Parameter(Mandatory = $true)]
@@ -3750,6 +3750,7 @@ switch ($Command) {
     'ctx'     { Invoke-Ctx }
     'native'  { Invoke-Native }
     'convert' { Invoke-Native }
+    'assist'  { Invoke-Assist }
     'editor-task' { Invoke-EditorTask }
     'agent'   { Invoke-Agent }
     'library' { Invoke-Library }

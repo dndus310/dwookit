@@ -694,6 +694,7 @@ Blueprint Assist는 fpwong이 만든 Fab 유료 플러그인입니다. dwookit�
 - 프로젝트 `Plugins`나 엔진 `Plugins`에 Blueprint Assist가 이미 있으면 그것을 쓰고, 없으면 지정한 폴더를 `Plugins/__BlueprintAssist`로 복사합니다(git에서 숨김). 폴더는 PC마다 `%LOCALAPPDATA%\dwookit\assist.json`에 기억해 다음 업데이트는 `--from` 없이 됩니다.
 - 사본이 다른 엔진용(예: `EngineVersion` 5.3)이면 설치 전에 멈춥니다.
 - dwookit의 `DwoAssist` 플러그인(에디터 전용)을 그 Blueprint Assist에 맞춰 빌드해 `Plugins/__DwoAssist`에 넣습니다. Blueprint Assist의 공개 API(`FBATabHandler`, `FBAGraphHandler::FormatAllEvents`)만 부르고, 그 소스는 dwookit 저장소에 없습니다.
+- 창 (도구 › DwoAssist): 왼쪽에서 대상(`/Game`, 폴더, 블루프린트 경로)을 적고 **정리 검사**(`assist check <경로>`, 아무것도 저장하지 않음)나 **그래프 정리**(`assist format <경로>`, 확인 후 블루프린트 저장)를 실행합니다. 언리얼 에디터가 열려 `DwoAssist.Check|Format`을 실행하고 스스로 닫힙니다(이 프로젝트를 연 에디터가 있으면 거부). 가운데는 고른 기록의 그래프별 상태(정리 안 됨 · 정리함 · 건너뜀 · 오류)와 움직인 노드 수, 오른쪽은 그 블루프린트만 검사·정리하는 버튼과 결과 파일(`__dwookit/data/assist/<check|format>-<시각>.json`, `.md`)입니다. `assist status`는 마지막 검사와 정리를 보여 줍니다.
 - 제거(`tool remove assist`)는 `__DwoAssist`와 dwookit가 복사한 `__BlueprintAssist`만 지웁니다. 프로젝트나 엔진에 원래 있던 Blueprint Assist와 정리된 블루프린트는 그대로입니다.
 
 | 실행하는 곳 | 모든 그래프 정리 (저장) | 정리 검사 (바꾸지 않음) |

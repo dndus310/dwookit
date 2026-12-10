@@ -12,6 +12,7 @@
 
 #include "views_canvas.h"
 #include "views_convert.h"
+#include "views_assist.h"
 #include "views_launcher.h"
 #include "views_files.h"
 #include "views_flow.h"
@@ -54,6 +55,7 @@ static const ActivityDef kActivities[] = {
 	{ Activity::History, ICON_HISTORY, "실행 기록", "history", "Ctrl+8", ImGuiKey_8, "DwoLens" },
 	{ Activity::Canvas, ICON_CANVAS, "DwoCanvas", "canvas", "Ctrl+0", ImGuiKey_0, "DwoCanvas" },
 	{ Activity::Convert, ICON_CODE, "DwoConvert", "convert", "", ImGuiKey_None, "DwoConvert" },
+	{ Activity::Assist, ICON_GRAPH, "DwoAssist", "assist", "", ImGuiKey_None, "DwoAssist" },
 	{ Activity::Ci, ICON_SYNC, "DwoBuilder", "builder", "", ImGuiKey_None, "CI" },
 };
 
@@ -65,6 +67,7 @@ static const char* GroupCaption(const char* group)
 	if (g == "DwoStateMonitor") return "STATE";
 	if (g == "DwoCanvas") return "CANVAS";
 	if (g == "DwoConvert") return "CONVERT";
+	if (g == "DwoAssist") return "ASSIST";
 	return "FORGE";
 }
 
@@ -75,6 +78,7 @@ static ImU32 GroupColor(const char* group)
 	if (g == "DwoStateMonitor") return col::Pass;
 	if (g == "DwoCanvas") return col::Purple;
 	if (g == "DwoConvert") return col::Warn;
+	if (g == "DwoAssist") return col::Info;
 	if (g == "CI") return col::Teal;
 	return col::Dim;
 }
@@ -1254,6 +1258,7 @@ static void DrawApp(App& app, bool& quit)
 		case Activity::Live: DrawLiveNav(app); break;
 		case Activity::Canvas: DrawCanvasNav(app); break;
 		case Activity::Convert: convertview::DrawNav(app); break;
+		case Activity::Assist: assistview::DrawNav(app); break;
 		case Activity::History: DrawHistoryNav(app); break;
 		case Activity::Ci: DrawCiNav(app); break;
 		default: break;
@@ -1278,6 +1283,7 @@ static void DrawApp(App& app, bool& quit)
 		case Activity::Live: DrawLiveMain(app); break;
 		case Activity::Canvas: DrawCanvasMain(app); break;
 		case Activity::Convert: convertview::DrawMain(app); break;
+		case Activity::Assist: assistview::DrawMain(app); break;
 		case Activity::History: DrawHistoryMain(app); break;
 		case Activity::Ci: DrawCiMain(app); break;
 		default: break;
@@ -1301,6 +1307,7 @@ static void DrawApp(App& app, bool& quit)
 		case Activity::Live: DrawLiveInspector(app); break;
 		case Activity::Canvas: DrawCanvasInspector(app); break;
 		case Activity::Convert: convertview::DrawInspector(app); break;
+		case Activity::Assist: assistview::DrawInspector(app); break;
 		case Activity::History: DrawHistoryInspector(app); break;
 		case Activity::Ci: DrawCiInspector(app); break;
 		default: break;

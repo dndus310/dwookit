@@ -654,8 +654,8 @@
       "station": "ST-2",
       "kind": "wrap",
       "status": "ready",
-      "command": "(editor) dwookit > 그래프 정리 > 모든 그래프 정리",
-      "invocation": "Blueprint editor 'dwookit' menu, Content Browser right-click on Blueprints (several at once), or the editor console command DwoAssist.Format <paths or folders>. Opens each event graph, function and macro, runs Blueprint Assist's format-all, saves the Blueprint. Changes the project: Blueprint assets are saved",
+      "command": "assist format [paths]",
+      "invocation": "Window: tools > DwoAssist (editor closed). In the editor: Blueprint editor 'dwookit' menu, Content Browser right-click on Blueprints (several at once), or the editor console command DwoAssist.Format <paths or folders>. Opens each event graph, function and macro, runs Blueprint Assist's format-all, saves the Blueprint. Changes the project: Blueprint assets are saved",
       "output": "__dwookit/data/assist/format-<time>.json (dwookit.assist/1) and .md, latest-format.json"
     },
     {
@@ -664,7 +664,7 @@
       "station": "ST-2",
       "kind": "wrap",
       "status": "ready",
-      "command": "(editor) dwookit > 그래프 정리 > 정리 검사",
+      "command": "assist check [paths]",
       "invocation": "Same entry points (console: DwoAssist.Check <paths or folders>; -DwoAssistQuit closes the editor when done). Formats each graph, measures how far nodes moved, undoes it: nothing is saved or changed. A graph whose nodes move is not formatted",
       "output": "__dwookit/data/assist/check-<time>.json (dwookit.assist/1: per graph status, nodes, moved, maxMove) and .md, latest-check.json"
     },
@@ -809,6 +809,12 @@
       "command": "library",
       "usage": "library [list|add-instruction|add-skill|add --kind K|import|init|remove|defaults]",
       "summary": "Instructions, skills and the agents' reserved folders (AGENTS.md, CLAUDE.md, .claude/..., .github/...) shared by projects (no project needed)."
+    },
+    {
+      "tool": "assist",
+      "command": "assist",
+      "usage": "assist [status] | check [/Game/... ...] | format [/Game/... ...] [--timeout minutes]",
+      "summary": "Blueprint Assist graph check (changes nothing) or format (saves the Blueprints) with the editor closed: opens the editor, runs DwoAssist.Check|Format, closes it; status shows the last runs."
     },
     {
       "tool": "forge",

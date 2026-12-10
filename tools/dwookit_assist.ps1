@@ -128,6 +128,71 @@ function Get-AssistStatus($Rec) {
     return @{ State = 'installed'; Detail = "Blueprint Assist $ver ($(switch ($at) { 'project' { 'project' } 'engine' { 'engine' } default { 'dwookit copy' } }))" }
 }
 
+function Show-AssistReport([string]$File) {
+    $r = Get-Content -Raw -Encoding UTF8 $File | ConvertFrom-Json
+    $results = @($r.results | Where-Object { $_ })
+    $skipped = @($results | Where-Object { "$($_.status)" -like 'skipped*' }).Count
+    Say "assist $($r.mode): $($r.graphs) graph(s), $($r.notFormatted) not formatted, $($r.errors) error(s), $skipped skipped ($($r.finishedUtc))"
+    foreach ($g in $results) {
+        $bp = ("$($g.blueprint)" -split '\.')[0]
+        if ($g.status -eq 'checked' -and [int]$g.moved -ge 1) { Write-Host "  [not formatted] $bp $($g.graph): $($g.moved)/$($g.nodes) nodes move (max $($g.maxMove))" -ForegroundColor Yellow }
+        elseif ($g.status -in @('no-handler', 'timeout')) { Write-Host "  [error] $bp $($g.graph): $($g.status)" -ForegroundColor Red }
+        elseif ($r.mode -eq 'format' -and $g.status -eq 'formatted' -and [int]$g.moved -ge 1) { Write-Host "  [formatted] $bp $($g.graph): $($g.moved) node(s) moved" }
+    }
+    $md = Get-ChildItem (Split-Path -Parent $File) -Filter "$($r.mode)-*.md" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    if ($md) { Say "assist: report $($md.FullName)" }
+    return $r
+}
+
+function Invoke-Assist {
+    # assist check|format [/Game/Path/BP_X | /Game/Folder ...] (default /Game): opens the Unreal Editor on the project,
+    # runs DwoAssist.Check or DwoAssist.Format (the same runs as the editor's dwookit menu) and closes it again.
+    # assist status: the last check and format. Check changes nothing; format saves the Blueprints it formats.
+    if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
+    if (-not (Test-Path (Join-Path $AssistDest 'DwoAssist.uplugin'))) { Fail 'DwoAssist is not installed in this project. Install it: __dwookit.bat tool install assist --from <Blueprint Assist folder>' }
+    $mode = if ($Rest.Count) { "$($Rest[0])" } else { 'status' }
+    $dir = Join-Path $ForgeDir 'data\assist'
+    if ($mode -eq 'status') {
+        $any = $false
+        foreach ($m in 'check', 'format') {
+            $f = Join-Path $dir "latest-$m.json"
+            if (Test-Path $f) { $null = Show-AssistReport $f; $any = $true }
+        }
+        if (-not $any) { Say 'assist: no run yet. Start with: __dwookit.bat assist check' }
+        return
+    }
+    if ($mode -notin @('check', 'format')) { Fail "Unknown assist action '$mode'. Use: assist [status] | check [paths] | format [paths]" }
+    $paths = @(); $skip = $false
+    foreach ($a in @($Rest | Select-Object -Skip 1)) {
+        if ($skip) { $skip = $false; continue }
+        if ("$a" -eq '--timeout') { $skip = $true; continue }
+        if ($a -and -not "$a".StartsWith('--')) { $paths += "$a" }
+    }
+    if (-not $paths.Count) { $paths = @('/Game') }
+    foreach ($p in $paths) { if ("$p" -notmatch '^/[A-Za-z0-9_]+(/[^\s,"]*)?$') { Fail "Not a content path: $p (use /Game/Folder or /Game/Folder/BP_Name)" } }
+    $uproject = Get-UProject
+    $engine = Resolve-Engine $uproject.Json.EngineAssociation
+    if (Get-OpenEditor $uproject.Path) { Fail 'The Unreal Editor has this project open. Close it, or run it from the editor: dwookit menu > 그래프 정리.' }
+    Assert-ModulesBuilt $uproject
+    $latest = Join-Path $dir "latest-$mode.json"
+    $before = if (Test-Path $latest) { (Get-Item $latest).LastWriteTimeUtc } else { [datetime]::MinValue }
+    $exec = "DwoAssist.$((Get-Culture).TextInfo.ToTitleCase($mode)) $($paths -join ' ')"
+    $logDir = Join-Path $DataDir 'logs'
+    New-Item -ItemType Directory -Force $logDir | Out-Null
+    $log = Join-Path $logDir "assist-$mode.log"
+    $minutes = [int](Get-NativeArg '--timeout' '30')
+    Say "assist ${mode}: $($paths -join ', ') (the Unreal Editor opens and closes by itself; do not use it meanwhile)"
+    $p = Start-Process -FilePath (Get-EditorExe $engine) -PassThru -ArgumentList @("`"$($uproject.Path)`"", "-ExecCmds=`"$exec`"", '-DwoAssistQuit',
+        '-nosplash', '-NoSound', "-ABSLOG=`"$log`"")
+    if (-not $p.WaitForExit($minutes * 60 * 1000)) {
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        Fail "assist ${mode}: no result after $minutes minutes; the editor was closed (log $log)."
+    }
+    if (-not (Test-Path $latest) -or (Get-Item $latest).LastWriteTimeUtc -le $before) { Fail "assist ${mode}: the editor wrote no report (log $log). Is Blueprint Assist enabled in the project?" }
+    $r = Show-AssistReport $latest
+    if ([int]$r.errors -gt 0) { exit 1 }
+}
+
 Register-Tool 'assist' @{
     Name = 'DwoAssist'; Order = 40; Aliases = @('blueprintassist')
     Hash = { Get-PluginSourceHash 'DwoAssist' }

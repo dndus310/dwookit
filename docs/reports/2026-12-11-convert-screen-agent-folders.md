@@ -74,4 +74,13 @@ QA 프로젝트에서 확인한 것:
 - Copilot 문서에서 확인되지 않은 것:
   - 클라우드 에이전트가 `.claude/settings.json` 훅을 읽는지
   - CLI가 `.instructions.md`의 `applyTo`를 따르는지
-- DwoAssist도 아직 자기 화면이 없습니다. 런처 세부 정보로만 열립니다.
+- DwoAssist 화면의 '그래프 정리' 버튼(블루프린트 저장)은 창에서 실행해 보지 않았습니다. 같은 실행은 이전 작업에서 에디터 콘솔 명령으로 검증했습니다.
+
+## 5. 추가: DwoAssist 화면
+
+- 새 명령 `assist [status] | check [경로…] | format [경로…] [--timeout 분]`. 언리얼 에디터를 열어 `DwoAssist.Check|Format`을 실행하고 `-DwoAssistQuit`로 닫은 뒤 `latest-<mode>.json`을 요약합니다. 이 프로젝트를 연 에디터가 있으면 거부합니다.
+- 창 `gui/src/views_assist.h` (도구 › DwoAssist, `--view assist`):
+  - 왼쪽: 대상 경로, 정리 검사, 그래프 정리(확인 대화 상자), 실행 기록
+  - 가운데: 고른 기록의 그래프별 상태와 움직인 노드 수. 손볼 것 → 건너뜀 순서, 필터·검색
+  - 오른쪽: 그 블루프린트만 검사·정리, 결과 파일
+- QA 프로젝트에서 실제 `assist check /Game/DwoQA`를 실행했습니다. 에디터가 스스로 열리고 닫혔고, 그래프 4개 모두 정리 안 됨, 8개 건너뜀으로 나왔습니다. 저장된 에셋은 없었고, 결과는 화면에 나왔습니다.
