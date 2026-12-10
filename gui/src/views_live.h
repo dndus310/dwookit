@@ -358,10 +358,16 @@ static void DrawLiveMain(App& app)
 {
 	LiveSession* s = LiveCurrentSession(app);
 	ViewHeader(ICON_EYE, "실행 중 관찰 (DwoStateMonitor)", s ? s->name : "연결 대기");
-	// toolbar
-	// right-aligned toolbar, but never over the title
+	// toolbar: right-aligned beside the title (and the session name), on the next line when they do not both fit.
+	// Its width is the one measured last frame (the launch button's label changes with the chosen mode).
+	static float toolbarW = 0;
+	if (toolbarW <= 0) toolbarW = S(470);
 	ImGui::SameLine();
-	ImGui::SameLine(ImMax(ImGui::GetCursorPosX() + S(16), ImGui::GetWindowContentRegionMax().x - S(470)));
+	float titleEnd = ImGui::GetCursorPosX();
+	float right = ImGui::GetWindowContentRegionMax().x;
+	if (titleEnd + S(16) + toolbarW <= right) ImGui::SameLine(right - toolbarW);
+	else { ImGui::NewLine(); ImGui::SetCursorPosX(ImMax(ImGui::GetCursorPosX(), right - toolbarW)); }
+	float toolbarStart = ImGui::GetCursorScreenPos().x;
 	bool live = ui.playhead < 0;
 	if (live) { StatusDot(col::Fail, 4, true); ImGui::SameLine(); TextColored(col::Fail, "LIVE"); }
 	else
@@ -390,6 +396,7 @@ static void DrawLiveMain(App& app)
 	if (ToolButton(ICON_DELETE, "지우기 (연결은 유지)")) { app.store.Clear(); ui.liveSource.clear(); ui.playhead = -1; ui.liveGraph.Clear(); ui.machineGraph.Clear(); }
 	ImGui::SameLine();
 	if (ToolButton(ICON_REFRESH, "게임에 전체 상태 다시 요청")) app.live.Broadcast({ { "t", "resync" } });
+	toolbarW = ImGui::GetItemRectMax().x - toolbarStart;
 
 	if (!s || s->sources.empty())
 	{
