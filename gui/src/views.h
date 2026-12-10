@@ -52,6 +52,8 @@ struct UiState
 	int canvasTab = 0;             // 0 problems, 1 written assets, 2 raw
 	// live
 	int liveSession = 0;
+	bool liveSessionPicked = false;      // the user chose it in the list: do not follow new games
+	std::string liveSessionProject;      // the project the selection was made for
 	std::string liveSource;
 	std::string liveField;
 	int liveMode = 0;              // 0 objects, 1 state machine

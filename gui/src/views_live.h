@@ -5,15 +5,59 @@
 #include "views.h"
 #include "views_play.h"
 
+// A session belongs to the open project when its game reported the same project name (recordings and
+// games of other projects stay listed, dimmed).
+static bool LiveSessionOfProject(const App& app, const LiveSession& s)
+{
+	std::string p = Str(s.hello, "project");
+	return !p.empty() && p == app.projectName;
+}
+
+static void SelectLiveSession(int key, bool picked)
+{
+	if (ui.liveSession != key) { ui.liveSource.clear(); ui.liveGraphKey.clear(); }
+	ui.liveSession = key;
+	ui.liveSessionPicked = picked;
+}
+
+// Opens a recording and shows it (it stays shown while games connect).
+static int OpenLiveRecording(App& app, const fs::path& path)
+{
+	int n = app.store.Import(path);
+	if (!app.store.sessions.empty() && app.store.sessions.back().offline) SelectLiveSession(app.store.sessions.back().key, true);
+	return n;
+}
+
+// The session the view shows. Unless the user picked one, it follows the open project: its newest connected game,
+// else its newest session, else (no game of this project yet) the newest connected game of any project.
+// Switching projects drops the old choice, so the header never keeps naming the previous project's game.
 static LiveSession* LiveCurrentSession(App& app)
 {
+	if (ui.liveSessionProject != app.projectName)
+	{
+		ui.liveSessionProject = app.projectName;
+		ui.liveSessionPicked = false;
+	}
 	LiveSession* s = app.store.Find(ui.liveSession);
-	if (s) return s;
-	// default: newest connected session, else newest
-	for (auto it = app.store.sessions.rbegin(); it != app.store.sessions.rend(); ++it)
-		if (it->connected && !it->sources.empty()) { ui.liveSession = it->key; return &*it; }
-	if (!app.store.sessions.empty()) { ui.liveSession = app.store.sessions.back().key; return &app.store.sessions.back(); }
-	return nullptr;
+	if (s && ui.liveSessionPicked) return s;
+	LiveSession* best = nullptr;
+	int bestRank = -1;
+	for (auto& c : app.store.sessions)   // oldest first: a later session of equal rank wins
+	{
+		bool own = LiveSessionOfProject(app, c);
+		int rank = own && c.connected ? 3 : own ? 2 : c.connected ? 1 : 0;
+		if (rank >= bestRank) { best = &c; bestRank = rank; }
+	}
+	if (!best) { ui.liveSession = 0; return nullptr; }
+	// keep a still-valid automatic choice unless something better appeared (a new game of this project)
+	if (s && s != best)
+	{
+		bool sOwn = LiveSessionOfProject(app, *s);
+		int sRank = sOwn && s->connected ? 3 : sOwn ? 2 : s->connected ? 1 : 0;
+		if (sRank >= bestRank && s->connected) return s;
+	}
+	SelectLiveSession(best->key, false);
+	return best;
 }
 
 static double LiveNow() { return NowSeconds(); }
@@ -77,9 +121,14 @@ static void DrawLiveNav(App& app)
 		ImGui::PushID(s.key);
 		StatusDot(s.connected ? col::Pass : s.offline ? col::Info : col::Muted, 4, s.connected);
 		ImGui::SameLine();
-		if (ImGui::Selectable(s.name.c_str(), cur && cur->key == s.key)) { ui.liveSession = s.key; ui.liveSource.clear(); ui.liveGraphKey.clear(); }
+		bool own = LiveSessionOfProject(app, s);
+		std::string label = s.name + (s.offline || s.connected ? "" : "  (끊김)");
+		ImGui::PushStyleColor(ImGuiCol_Text, own || s.offline ? col::Text : col::Muted);
+		if (ImGui::Selectable(label.c_str(), cur && cur->key == s.key)) SelectLiveSession(s.key, true);
+		ImGui::PopStyleColor();
 		std::string world = Str(s.hello, "world");
-		Tooltip((s.name + "\n" + (world.empty() ? "" : "월드 " + world + "\n") + Fmt("메시지 %d · 소스 %d", s.messages, (int)s.sources.size())).c_str());
+		Tooltip((s.name + "\n" + (world.empty() ? "" : "월드 " + world + "\n") + Fmt("메시지 %d · 소스 %d", s.messages, (int)s.sources.size()) +
+		         (own || s.offline || Str(s.hello, "project").empty() ? "" : "\n지금 연 프로젝트(" + app.projectName + ")가 아닌 게임입니다.")).c_str());
 		ImGui::PopID();
 	}
 	if (!cur) return;
@@ -349,7 +398,7 @@ static void LiveGuide(App& app)
 	{
 		fs::path p;
 		if (PickOpen(g_hwnd, false, L"DwoStateMonitor 녹화 열기", p, L"JSON Lines", L"*.jsonl"))
-			PushToast("녹화를 열었습니다", Fmt("메시지 %d개", app.store.Import(p)), col::Info);
+			PushToast("녹화를 열었습니다", Fmt("메시지 %d개", OpenLiveRecording(app, p)), col::Info);
 	}
 	ImGui::EndChild();
 }
@@ -358,6 +407,22 @@ static void DrawLiveMain(App& app)
 {
 	LiveSession* s = LiveCurrentSession(app);
 	ViewHeader(ICON_EYE, "실행 중 관찰 (DwoStateMonitor)", s ? s->name : "연결 대기");
+	bool live = ui.playhead < 0;
+	// the session's state goes with its name, not with the buttons (which wrap to the next line on narrow windows)
+	if (s && live)
+	{
+		ImGui::SameLine();
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + S(4));
+		if (s->offline) TextDim("녹화");
+		else if (s->connected) { StatusDot(col::Fail, 4, true); ImGui::SameLine(0, S(2)); TextColored(col::Fail, "LIVE"); }
+		else { StatusDot(col::Muted); ImGui::SameLine(0, S(2)); TextDim("끊김"); }
+		if (!s->offline && !LiveSessionOfProject(app, *s) && !Str(s->hello, "project").empty())
+		{
+			ImGui::SameLine();
+			TextColored(col::Warn, ICON_WARNING);
+			Tooltip(("지금 연 프로젝트(" + app.projectName + ")가 아닌 게임입니다. 왼쪽 세션 목록에서 고르세요.").c_str());
+		}
+	}
 	// toolbar: right-aligned beside the title (and the session name), on the next line when they do not both fit.
 	// Its width is the one measured last frame (the launch button's label changes with the chosen mode).
 	static float toolbarW = 0;
@@ -368,14 +433,12 @@ static void DrawLiveMain(App& app)
 	if (titleEnd + S(16) + toolbarW <= right) ImGui::SameLine(right - toolbarW);
 	else { ImGui::NewLine(); ImGui::SetCursorPosX(ImMax(ImGui::GetCursorPosX(), right - toolbarW)); }
 	float toolbarStart = ImGui::GetCursorScreenPos().x;
-	bool live = ui.playhead < 0;
-	if (live) { StatusDot(col::Fail, 4, true); ImGui::SameLine(); TextColored(col::Fail, "LIVE"); }
-	else
+	if (!live)
 	{
 		if (ImGui::Button((std::string(ICON_PLAY) + " 실시간으로").c_str())) ui.playhead = -1;
 		Tooltip("재생 위치를 최신으로 되돌립니다.");
+		ImGui::SameLine();
 	}
-	ImGui::SameLine();
 	ImGui::BeginDisabled(app.stateMonitor == 0);
 	PlayButton(app, false);
 	ImGui::EndDisabled();
@@ -390,7 +453,7 @@ static void DrawLiveMain(App& app)
 	if (ToolButton(ICON_OPEN, "녹화 열기"))
 	{
 		fs::path p;
-		if (PickOpen(g_hwnd, false, L"DwoStateMonitor 녹화 열기", p, L"JSON Lines", L"*.jsonl")) app.store.Import(p);
+		if (PickOpen(g_hwnd, false, L"DwoStateMonitor 녹화 열기", p, L"JSON Lines", L"*.jsonl")) OpenLiveRecording(app, p);
 	}
 	ImGui::SameLine();
 	if (ToolButton(ICON_DELETE, "지우기 (연결은 유지)")) { app.store.Clear(); ui.liveSource.clear(); ui.playhead = -1; ui.liveGraph.Clear(); ui.machineGraph.Clear(); }

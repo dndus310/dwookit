@@ -297,7 +297,7 @@ static std::vector<Command> BuildCommands(App& app)
 	}, !app.store.recording.empty() });
 	list.push_back({ "DwoStateMonitor 녹화 열기...", "JSONL", [&app] {
 		fs::path p;
-		if (PickOpen(g_hwnd, false, L"DwoStateMonitor 녹화 열기", p, L"JSON Lines", L"*.jsonl")) { app.store.Import(p); app.requestActivity = Activity::Live; }
+		if (PickOpen(g_hwnd, false, L"DwoStateMonitor 녹화 열기", p, L"JSON Lines", L"*.jsonl")) { OpenLiveRecording(app, p); app.requestActivity = Activity::Live; }
 	} });
 	for (auto& r : app.recent)
 	{
@@ -1648,7 +1648,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
 		ui.historySel = ToUtf8(selectArg);
 		if (viewArg.empty()) app.activity = Activity::History;
 	}
-	if (!recordingArg.empty()) app.store.Import(recordingArg);
+	if (!recordingArg.empty()) OpenLiveRecording(app, recordingArg);
 	if (!canvasFileArg.empty()) app.canvasFile = canvasFileArg;   // not added to the recent list (tests, screenshots)
 	if (!runArg.empty() && app.hasUProject) app.Run(ToUtf8(runArg));
 	if (openUninstall && app.attached) app.confirmDetach = true;
