@@ -127,6 +127,12 @@ namespace
 			: FText::Format(LOCTEXT("Current", "{0}에 내보냄 · 최신{1}"), When, Unsaved);
 	}
 
+	/** A menu entry's tooltip, with the reason it is disabled when it is. */
+	FText TipWith(const FText& Tip, const FText& Blocked)
+	{
+		return Blocked.IsEmpty() ? Tip : FText::Format(LOCTEXT("TipBlocked", "지금 쓸 수 없음: {0}\n\n{1}"), Blocked, Tip);
+	}
+
 	void Notify(const FText& Text, bool bOk, const FString& OpenFile = FString())
 	{
 		FNotificationInfo Info(Text);
@@ -267,6 +273,14 @@ namespace
 		UE_LOG(LogDwoLensMenu, Verbose, TEXT("%s: %s"), *S.Entry, *StateText(S).ToString());
 		const bool bCanRun = S.bConnected && S.bInGame;
 		TWeakObjectPtr<UBlueprint> Weak(Blueprint);
+		// why an entry is disabled, for its tooltip (empty: it can run)
+		const FText ExportWhy = !S.bConnected ? LOCTEXT("BlockNotConnected", "프로젝트 폴더에 __dwookit.bat이 없습니다. dwookit에서 이 프로젝트를 연결하세요.")
+			: !S.bInGame ? LOCTEXT("BlockNotGame", "프로젝트 Content 폴더의 블루프린트만 내보냅니다.")
+			: bExporting ? LOCTEXT("BlockExporting", "내보내는 중입니다.") : FText::GetEmpty();
+		const FText NotExported = LOCTEXT("BlockNotExported", "아직 내보내지 않았습니다. 먼저 '지금 내보내기'를 실행하세요.");
+		const FText NeedsExport = !S.bConnected ? ExportWhy : !S.bExported || !S.bFacts ? NotExported : FText::GetEmpty();
+		const FText NeedsMarkdown = FPaths::FileExists(S.Markdown) ? FText::GetEmpty() : NotExported;
+		const FText NeedsIndex = FPaths::FileExists(S.Index) ? FText::GetEmpty() : NotExported;
 
 		FToolMenuSection& Section = Menu->AddSection(TEXT("DwoLens"), LOCTEXT("Section", "블루프린트 맥락 (DwoLens)"));
 		Section.AddEntry(FToolMenuEntry::InitWidget(TEXT("DwoLensState"),
@@ -274,30 +288,30 @@ namespace
 
 		Section.AddMenuEntry(TEXT("DwoLensExport"),
 			LOCTEXT("Export", "지금 내보내기"),
-			LOCTEXT("ExportTip", "이 블루프린트를 에디터 안에서 내보내고(저장된 상태), 의사 코드·참조·AI 안내를 다시 씁니다. 처음이면 추적 목록에 더합니다. 블루프린트는 바꾸지 않습니다.\n"
-				"__dwookit.bat bp refresh (에디터를 닫고는 bp export)"),
+			TipWith(LOCTEXT("ExportTip", "이 블루프린트를 에디터 안에서 내보내고(저장된 상태), 의사 코드·참조·AI 안내를 다시 씁니다. 처음이면 추적 목록에 더합니다. 블루프린트는 바꾸지 않습니다.\n"
+				"__dwookit.bat bp refresh (에디터를 닫고는 bp export)"), ExportWhy),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Refresh")),
 			FUIAction(FExecuteAction::CreateLambda([Weak]() { if (UBlueprint* B = Weak.Get()) { ExportNow(B); } }),
 				FCanExecuteAction::CreateLambda([bCanRun]() { return bCanRun && !bExporting; })));
 
 		Section.AddMenuEntry(TEXT("DwoLensCopyContext"),
 			LOCTEXT("CopyContext", "AI 맥락 복사"),
-			LOCTEXT("CopyContextTip", "이 블루프린트의 파일, 이벤트·함수별 부분 파일, 내보낸 뒤 바뀌었는지, C++ 전환 범위를 몇 줄로 클립보드에 복사합니다. AI에게 붙여 넣으면 원본을 열지 않고 필요한 부분만 읽습니다.\n"
-				"__dwookit.bat ctx bp <이름>"),
+			TipWith(LOCTEXT("CopyContextTip", "이 블루프린트의 파일, 이벤트·함수별 부분 파일, 내보낸 뒤 바뀌었는지, C++ 전환 범위를 몇 줄로 클립보드에 복사합니다. AI에게 붙여 넣으면 원본을 열지 않고 필요한 부분만 읽습니다.\n"
+				"__dwookit.bat ctx bp <이름>"), NeedsExport),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("GenericCommands.Copy")),
 			FUIAction(FExecuteAction::CreateLambda([Name = S.Name]() { CopyContext(Name); }),
 				FCanExecuteAction::CreateLambda([S]() { return S.bConnected && S.bFacts && S.bExported; })));
 
 		Section.AddMenuEntry(TEXT("DwoLensOpenMarkdown"),
 			LOCTEXT("OpenMarkdown", "의사 코드 열기"),
-			LOCTEXT("OpenMarkdownTip", "이 블루프린트의 의사 코드(.md)를 엽니다. 큰 블루프린트는 개요와 부분(parts) 목록입니다."),
+			TipWith(LOCTEXT("OpenMarkdownTip", "이 블루프린트의 의사 코드(.md)를 엽니다. 큰 블루프린트는 개요와 부분(parts) 목록입니다."), NeedsMarkdown),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateLambda([File = S.Markdown]() { FPlatformProcess::LaunchFileInDefaultExternalApplication(*File); }),
 				FCanExecuteAction::CreateLambda([File = S.Markdown]() { return FPaths::FileExists(File); })));
 
 		Section.AddMenuEntry(TEXT("DwoLensOpenIndex"),
 			LOCTEXT("OpenIndex", "블루프린트 목록 열기"),
-			LOCTEXT("OpenIndexTip", "추적하는 블루프린트 전체의 목록(index.md)을 엽니다: 종류, 부모, 크기, 부분 수, C++ 전환 범위, 내보낸 뒤 바뀌었는지."),
+			TipWith(LOCTEXT("OpenIndexTip", "추적하는 블루프린트 전체의 목록(index.md)을 엽니다: 종류, 부모, 크기, 부분 수, C++ 전환 범위, 내보낸 뒤 바뀌었는지."), NeedsIndex),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateLambda([File = S.Index]() { FPlatformProcess::LaunchFileInDefaultExternalApplication(*File); }),
 				FCanExecuteAction::CreateLambda([File = S.Index]() { return FPaths::FileExists(File); })));

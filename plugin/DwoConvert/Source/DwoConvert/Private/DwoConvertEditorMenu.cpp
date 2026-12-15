@@ -17,6 +17,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MessageDialog.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -74,6 +75,8 @@ namespace
 		bool bConnected = false; // __dwookit.bat next to the .uproject
 		bool bInGame = false;    // under /Game (dwookit's commands cover the project's own content)
 		bool bAnalysed = false;  // in __dwookit/convert/coverage.json (written after a Blueprint export)
+		bool bCurrent = false;   // ... and that analysis is of the Blueprint as it is now (saved, not changed since)
+		FString Error;           // the analysis could not plan this Blueprint (says why); a conversion analyses again
 		int32 Nodes = 0, Migrated = 0;
 		bool bGenerated = false; // <Name>.native.json
 		FString Class;           // the generated C++ class (ALabQaSmokeBase)
@@ -91,15 +94,27 @@ namespace
 		S.Entry = Blueprint->GetPackage()->GetName();
 		S.bConnected = FPaths::FileExists(DwookitBat());
 		S.bInGame = S.Entry.StartsWith(TEXT("/Game/"));
-		if (TSharedPtr<FJsonObject> Coverage = ReadJson(FPaths::Combine(ProjectDir(), TEXT("__dwookit/convert/coverage.json"))))
+		const FString CoverageFile = FPaths::Combine(ProjectDir(), TEXT("__dwookit/convert/coverage.json"));
+		if (TSharedPtr<FJsonObject> Coverage = ReadJson(CoverageFile))
 		{
 			const TSharedPtr<FJsonObject>* All = nullptr;
 			const TSharedPtr<FJsonObject>* Mine = nullptr;
 			if (Coverage->TryGetObjectField(TEXT("blueprints"), All) && (*All)->TryGetObjectField(S.Name, Mine))
 			{
-				S.bAnalysed = true;
-				S.Nodes = (*Mine)->GetIntegerField(TEXT("nodes"));
-				S.Migrated = (*Mine)->GetIntegerField(TEXT("migrated"));
+				// an entry is either { nodes, migrated, stays } or { error }: one the planner refused has no counts,
+				// which is not the same as "nothing to move"
+				if (!(*Mine)->TryGetStringField(TEXT("error"), S.Error))
+				{
+					S.bAnalysed = true;
+					(*Mine)->TryGetNumberField(TEXT("nodes"), S.Nodes);
+					(*Mine)->TryGetNumberField(TEXT("migrated"), S.Migrated);
+				}
+				FString AssetFile;
+				if (!Blueprint->GetPackage()->IsDirty()
+					&& FPackageName::TryConvertLongPackageNameToFilename(S.Entry, AssetFile, FPackageName::GetAssetPackageExtension()))
+				{
+					S.bCurrent = IFileManager::Get().GetTimeStamp(*AssetFile) <= IFileManager::Get().GetTimeStamp(*CoverageFile);
+				}
 			}
 		}
 		const FString Base = FPaths::Combine(NativeDir(), S.Name);
@@ -130,6 +145,58 @@ namespace
 		return S;
 	}
 
+	/**
+	 * The analysis found nothing to move, and it is of the Blueprint as it is now. An older analysis does not count:
+	 * a conversion exports and analyses again, so a Blueprint that got nodes since must not stay locked out.
+	 */
+	bool NothingToMove(const FState& S) { return S.bAnalysed && S.bCurrent && S.Nodes == 0; }
+
+	/** Why "C++로 전환" cannot run for this Blueprint; empty when it can. */
+	FText MigrateBlocked(const FState& S)
+	{
+		if (!S.bConnected)
+		{
+			return LOCTEXT("BlockNotConnected", "프로젝트 폴더에 __dwookit.bat이 없습니다. dwookit에서 이 프로젝트를 연결하세요.");
+		}
+		if (!S.bInGame)
+		{
+			return LOCTEXT("BlockNotGame", "프로젝트 Content 폴더의 블루프린트만 전환합니다.");
+		}
+		if (S.bRebased)
+		{
+			return LOCTEXT("BlockRebased", "이미 전환한 블루프린트입니다. 다시 전환하려면 먼저 되돌리세요.");
+		}
+		if (NothingToMove(S))
+		{
+			return LOCTEXT("BlockNothing", "C++로 옮길 노드가 없습니다.");
+		}
+		return FText::GetEmpty();
+	}
+
+	/** Why "동작 비교" and "전환 되돌리기" cannot run; empty when they can. */
+	FText AfterRebaseBlocked(const FState& S)
+	{
+		if (!S.bConnected || !S.bInGame)
+		{
+			return MigrateBlocked(S);
+		}
+		if (!S.bRebased)
+		{
+			return LOCTEXT("BlockNotRebased", "전환한 블루프린트에서 쓸 수 있습니다. 먼저 C++로 전환하세요.");
+		}
+		if (!S.bBackup)
+		{
+			return LOCTEXT("BlockNoBackup", "전환 전 백업이 없습니다.");
+		}
+		return FText::GetEmpty();
+	}
+
+	/** A menu entry's tooltip, with the reason it is disabled when it is. */
+	FText TipWith(const FText& Tip, const FText& Blocked)
+	{
+		return Blocked.IsEmpty() ? Tip : FText::Format(LOCTEXT("TipBlocked", "지금 쓸 수 없음: {0}\n\n{1}"), Blocked, Tip);
+	}
+
 	FText StateText(const FState& S)
 	{
 		if (!S.bConnected)
@@ -153,8 +220,17 @@ namespace
 		}
 		if (S.bAnalysed)
 		{
-			return S.Nodes == 0 ? LOCTEXT("NothingToMove", "C++로 옮길 노드가 없습니다")
-				: FText::Format(LOCTEXT("Coverage", "전환하면 노드 {0}/{1}개가 C++로 이동합니다"), S.Migrated, S.Nodes);
+			if (S.Nodes == 0)
+			{
+				return S.bCurrent ? LOCTEXT("NothingToMove", "C++로 옮길 노드가 없습니다")
+					: LOCTEXT("NothingToMoveOld", "지난 분석에서는 옮길 노드가 없었습니다 (분석 뒤 바뀜, 전환을 시작하면 다시 분석합니다)");
+			}
+			return S.bCurrent ? FText::Format(LOCTEXT("Coverage", "전환하면 노드 {0}/{1}개가 C++로 이동합니다"), S.Migrated, S.Nodes)
+				: FText::Format(LOCTEXT("CoverageOld", "지난 분석: 노드 {0}/{1}개 이동 (분석 뒤 바뀜, 전환을 시작하면 다시 분석합니다)"), S.Migrated, S.Nodes);
+		}
+		if (!S.Error.IsEmpty())
+		{
+			return FText::Format(LOCTEXT("AnalysisError", "지난 분석에서 전환 계획을 세우지 못했습니다: {0}"), FText::FromString(S.Error));
 		}
 		return LOCTEXT("NotAnalysed", "아직 분석 전 (전환을 시작하면 먼저 분석합니다)");
 	}
@@ -293,9 +369,9 @@ namespace
 				continue;
 			}
 			const FState S = ReadState(Blueprint);
-			if (!S.bConnected || !S.bInGame || S.bRebased || (S.bAnalysed && S.Nodes == 0))
+			if (const FText Blocked = MigrateBlocked(S); !Blocked.IsEmpty())
 			{
-				Skipped.Add(S.Name + TEXT(": ") + StateText(S).ToString());
+				Skipped.Add(S.Name + TEXT(": ") + Blocked.ToString());
 				continue;
 			}
 			Ready.Add(S);
@@ -384,7 +460,10 @@ namespace
 		}
 		const FState S = ReadState(Blueprint);
 		UE_LOG(LogDwoConvertMenu, Verbose, TEXT("%s: %s: %s"), *Menu->GetMenuName().ToString(), *S.Entry, *StateText(S).ToString());
-		const bool bCanRun = S.bConnected && S.bInGame;
+		const FText MigrateWhy = MigrateBlocked(S);
+		const FText AfterWhy = AfterRebaseBlocked(S);
+		const bool bCanMigrate = MigrateWhy.IsEmpty();
+		const bool bCanAfter = AfterWhy.IsEmpty();
 
 		FToolMenuSection& Section = Menu->AddSection(TEXT("DwoConvert"), LOCTEXT("Section", "C++ 전환 (DwoConvert)"));
 		Section.AddEntry(FToolMenuEntry::InitWidget(TEXT("DwoConvertState"),
@@ -392,25 +471,25 @@ namespace
 
 		Section.AddMenuEntry(TEXT("DwoConvertMigrate"),
 			S.bGenerated && !S.bRebased ? LOCTEXT("MigrateAgain", "C++로 전환 (다시 생성)...") : LOCTEXT("Migrate", "C++로 전환..."),
-			LOCTEXT("MigrateTip", "에디터를 닫고 C++ 생성, 빌드, 블루프린트 전환, 전환 전후 동작 비교를 차례로 한 뒤 에디터를 다시 엽니다.\n"
-				"__dwookit.bat convert generate · compile · convert rebase · convert verify"),
+			TipWith(LOCTEXT("MigrateTip", "에디터를 닫고 C++ 생성, 빌드, 블루프린트 전환, 전환 전후 동작 비교를 차례로 한 뒤 에디터를 다시 엽니다.\n"
+				"__dwookit.bat convert generate · compile · convert rebase · convert verify"), MigrateWhy),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Convert")),
 			FUIAction(FExecuteAction::CreateLambda([S]() { Migrate(S); }),
-				FCanExecuteAction::CreateLambda([bCanRun, S]() { return bCanRun && !S.bRebased && !(S.bAnalysed && S.Nodes == 0); })));
+				FCanExecuteAction::CreateLambda([bCanMigrate]() { return bCanMigrate; })));
 
 		Section.AddMenuEntry(TEXT("DwoConvertVerify"),
 			LOCTEXT("Verify", "동작 비교..."),
-			LOCTEXT("VerifyTip", "에디터를 닫고 전환 전(백업)과 전환 후를 실행해 값을 비교한 뒤 다시 엽니다.\n__dwookit.bat convert verify --last"),
+			TipWith(LOCTEXT("VerifyTip", "에디터를 닫고 전환 전(백업)과 전환 후를 실행해 값을 비교한 뒤 다시 엽니다.\n__dwookit.bat convert verify --last"), AfterWhy),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Check")),
 			FUIAction(FExecuteAction::CreateLambda([S]() { Verify(S); }),
-				FCanExecuteAction::CreateLambda([bCanRun, S]() { return bCanRun && S.bRebased && S.bBackup; })));
+				FCanExecuteAction::CreateLambda([bCanAfter]() { return bCanAfter; })));
 
 		Section.AddMenuEntry(TEXT("DwoConvertRestore"),
 			LOCTEXT("Restore", "전환 되돌리기..."),
-			LOCTEXT("RestoreTip", "에디터를 닫고 블루프린트를 전환 전 백업으로 되돌린 뒤 다시 엽니다. 생성한 C++는 남습니다.\n__dwookit.bat convert restore"),
+			TipWith(LOCTEXT("RestoreTip", "에디터를 닫고 블루프린트를 전환 전 백업으로 되돌린 뒤 다시 엽니다. 생성한 C++는 남습니다.\n__dwookit.bat convert restore"), AfterWhy),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Undo")),
 			FUIAction(FExecuteAction::CreateLambda([S]() { Restore(S); }),
-				FCanExecuteAction::CreateLambda([bCanRun, S]() { return bCanRun && S.bRebased && S.bBackup; })));
+				FCanExecuteAction::CreateLambda([bCanAfter]() { return bCanAfter; })));
 
 		Section.AddSubMenu(TEXT("DwoConvertReports"),
 			LOCTEXT("Reports", "결과 파일"),
@@ -420,7 +499,9 @@ namespace
 				FToolMenuSection& Files = Sub->AddSection(TEXT("Files"));
 				auto Add = [&Files](FName Name, const FText& Label, const FString& File)
 				{
-					Files.AddMenuEntry(Name, Label, FText::FromString(File), FSlateIcon(),
+					const FText Tip = FPaths::FileExists(File) ? FText::FromString(File)
+						: FText::Format(LOCTEXT("NoFileYet", "아직 없는 파일입니다 (그 단계를 실행하면 생깁니다).\n{0}"), FText::FromString(File));
+					Files.AddMenuEntry(Name, Label, Tip, FSlateIcon(),
 						FUIAction(FExecuteAction::CreateLambda([File]() { OpenFile(File); }),
 							FCanExecuteAction::CreateLambda([File]() { return FPaths::FileExists(File); })));
 				};
