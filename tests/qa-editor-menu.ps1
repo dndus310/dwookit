@@ -14,6 +14,8 @@ $uproject = (Get-ChildItem $Project -Filter *.uproject | Select-Object -First 1)
 if ($LASTEXITCODE -ne 0) { throw 'DwoQA build failed' }
 $editor = Join-Path $Engine 'Engine\Binaries\Win64\UnrealEditor.exe'
 $work = Join-Path $env:TEMP 'dwookit-qa-plugin'
+# qa-lab.ps1 makes this folder only when it builds DwoQA; an up-to-date build leaves it missing.
+New-Item -ItemType Directory -Force $work | Out-Null
 $failed = 0
 foreach ($a in $Asset) {
     $log = Join-Path $work ("menu-" + ($a -replace '[/\\:]', '_') + '.log')
