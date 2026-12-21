@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/ActorComponent.h"
 #include "Components/PanelWidget.h"
+#include "Components/SceneComponent.h"
 #include "Components/Widget.h"
 #include "GameFramework/Actor.h"
 #include "Dom/JsonObject.h"
@@ -636,6 +637,8 @@ namespace DwoLensInspector::BpExport
 			else if (!Node->ParentComponentOrVariableName.IsNone()) { Entry->SetStringField(TEXT("parent"), Node->ParentComponentOrVariableName.ToString()); }
 			if (!Node->AttachToName.IsNone()) { Entry->SetStringField(TEXT("socket"), Node->AttachToName.ToString()); }
 			if (Scs->GetRootNodes().Contains(Node)) { Entry->SetBoolField(TEXT("root"), true); }
+			// root nodes include components that attach to nothing (movement, AI); only a scene component can be the root
+			Entry->SetBoolField(TEXT("scene"), Node->ComponentClass && Node->ComponentClass->IsChildOf(USceneComponent::StaticClass()));
 			if (Node->ComponentTemplate && Node->ComponentClass)
 			{
 				FJsonValues Changed = DiffProperties(Node->ComponentTemplate, Node->ComponentClass->GetDefaultObject(), nullptr);

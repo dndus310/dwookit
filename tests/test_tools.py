@@ -1229,6 +1229,40 @@ class NativeMigrationTests(TempDir):
         self.assertEqual(lens_native.resolve_include("Components/BoxComponent.h", out, mods), "Components/BoxComponent.h")
         self.assertTrue((out / lens_native.resolve_include("Thing2.h", out, mods)).resolve().is_file())
 
+    def test_only_the_scene_root_becomes_the_root_component(self):
+        # A construction script's root nodes also hold components that attach to nothing: FirstFPS's projectile has
+        # ProjectileMovement next to its sphere, and SetRootComponent(ProjectileMovement) failed with C2664.
+        def add_mover(doc, scene):
+            mover = {"name": "Mover", "class": "ProjectileMovementComponent",
+                     "classPath": "/Script/Engine.ProjectileMovementComponent", "root": True}
+            if scene is not None:
+                mover["scene"] = scene
+                doc["components"][0]["scene"] = True
+            doc["components"].append(mover)
+            doc["native"]["types"]["/Script/Engine.ProjectileMovementComponent"] = {
+                "kind": "class", "native": True, "cpp": "UProjectileMovementComponent",
+                "include": "GameFramework/ProjectileMovementComponent.h", "module": "Engine", "component": True}
+        for scene in (False, None):      # None: an export from before the "scene" flag (its first root node is taken)
+            _, _, files = self.generate("BP_LabFlow", lambda d: add_mover(d, scene))
+            cpp = next(v for k, v in files.items() if k.endswith(".cpp"))
+            self.assertIn("SetRootComponent(DefaultSceneRoot);", cpp, scene)
+            self.assertNotIn("SetRootComponent(Mover)", cpp, scene)
+            self.assertIn('Mover = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("Mover"));', cpp, scene)
+
+    def test_moved_components_are_reclaimed_from_level_instances(self):
+        # FirstFPS: a BP_Portal placed in TrainingMap saved its components as construction-script components. Loaded
+        # into the C++ subobjects of the same name, the engine destroyed them on the construction-script rerun (PIE:
+        # "Template Mismatch during attachment", "Accessed None trying to read property Scene").
+        _, _, files = self.generate("BP_LabFlow")
+        header = next(v for k, v in files.items() if k.endswith(".h"))
+        cpp = next(v for k, v in files.items() if k.endswith(".cpp"))
+        self.assertIn("virtual void PostLoad() override;", header)
+        self.assertIn("::PostLoad()", cpp)
+        self.assertIn("Super::PostLoad();", cpp)
+        self.assertIn("DefaultSceneRoot", cpp.split("::PostLoad()\n{")[1].split("\n}")[0])
+        self.assertIn("Component->CreationMethod = EComponentCreationMethod::Native;", cpp)
+        self.assertIn("BlueprintCreatedComponents.Remove(Component);", cpp)
+
     def test_promotable_operator_calls_the_function_of_its_pins(self):
         # "vector / float": the node still names Divide_VectorVector after B became a float (ProjectT BP_RoomCeil, C2664)
         import convert_native as lens_native

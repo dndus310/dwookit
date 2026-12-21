@@ -485,6 +485,8 @@ int32 DwoConvert::RebaseBlueprint(const FString& MappingFile, const FString& Rep
 	UClass* OldClass = Blueprint->GeneratedClass;
 	const FProps BeforeDefaults = Snapshot(OldClass ? OldClass->GetDefaultObject() : nullptr);
 	TMap<FString, FProps> BeforeComponents;
+	// a component's socket lives on its SCS node (AttachToName), not on the template (whose AttachSocketName is None)
+	TMap<FString, FName> BeforeSockets;
 	USimpleConstructionScript* Scs = Blueprint->SimpleConstructionScript;
 	if (Scs)
 	{
@@ -493,6 +495,7 @@ int32 DwoConvert::RebaseBlueprint(const FString& MappingFile, const FString& Rep
 			if (Node && Map.Components.Contains(Node->GetVariableName().ToString()))
 			{
 				BeforeComponents.Add(Node->GetVariableName().ToString(), Snapshot(Node->ComponentTemplate));
+				BeforeSockets.Add(Node->GetVariableName().ToString(), Node->AttachToName);
 			}
 		}
 	}
@@ -680,7 +683,13 @@ int32 DwoConvert::RebaseBlueprint(const FString& MappingFile, const FString& Rep
 	{
 		UObject* Native = Defaults->GetDefaultSubobjectByName(FName(*Map.Components[Pair.Key]));
 		if (!Native) { Problem(TEXT("native component missing after rebase: ") + Pair.Key); continue; }
-		for (const FString& Name : Restore(Native, Pair.Value, {})) { Problem(FString::Printf(TEXT("could not restore %s.%s"), *Pair.Key, *Name)); }
+		// The attachment comes from the C++ constructor (SetupAttachment with the SCS node's parent and socket). The
+		// template's attachment fields are not the Blueprint's: its AttachSocketName is None while the socket sits on
+		// the SCS node, and writing it back took the socket away (FirstFPS: Gun left hand_rSocket for the mesh origin).
+		FProps Values = Pair.Value;
+		Values.Remove(TEXT("AttachParent"));
+		Values.Remove(TEXT("AttachSocketName"));
+		for (const FString& Name : Restore(Native, Values, {})) { Problem(FString::Printf(TEXT("could not restore %s.%s"), *Pair.Key, *Name)); }
 	}
 	for (const TPair<FString, FString>& Literal : Map.Literals)
 	{
@@ -717,11 +726,21 @@ int32 DwoConvert::RebaseBlueprint(const FString& MappingFile, const FString& Rep
 		{
 			const FString* Now = After.Find(Value.Key);
 			// the attachment parent is expected to change from an SCS template to the native component
-			if (Value.Key == TEXT("AttachParent")) { continue; }
+			if (Value.Key == TEXT("AttachParent") || Value.Key == TEXT("AttachSocketName")) { continue; }
 			if (!Now || *Now != Value.Value)
 			{
 				Diffs.Add(MakeShared<FJsonValueObject>(Diff(*(TEXT("component ") + Pair.Key), Value.Key, Value.Value, Now ? *Now : FString(TEXT("(missing)")))));
 			}
+		}
+	}
+	// the socket is compared with the SCS node's, where the Blueprint kept it
+	for (const TPair<FString, FName>& Pair : BeforeSockets)
+	{
+		const USceneComponent* Native = Cast<USceneComponent>(Defaults->GetDefaultSubobjectByName(FName(*Map.Components[Pair.Key])));
+		const FName Now = Native ? Native->GetAttachSocketName() : NAME_None;
+		if (Native && Now != Pair.Value)
+		{
+			Diffs.Add(MakeShared<FJsonValueObject>(Diff(*(TEXT("component ") + Pair.Key), TEXT("AttachSocketName"), Pair.Value.ToString(), Now.ToString())));
 		}
 	}
 	// every moved component must still be reachable through its C++ member on the class default

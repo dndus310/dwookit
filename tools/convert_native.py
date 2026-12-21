@@ -878,6 +878,9 @@ class Fn:
                 if obj != "this" and pure and not outs:
                     # inline, so a loop condition re-reads the target each time, as the Blueprint does
                     t = self._param_value_type(ret) if ret else "void"
+                    ret_pin = node["_pins"].get(ret["name"]) if ret else None
+                    if ret_pin and ret_pin["type"].get("object"):
+                        self.types.of(ret_pin["type"])   # the lambda returns it: its header, not only a forward declaration
                     pin = node["_pins"]["self"]
                     ot = self.types.of(pin["type"]) if pin["type"].get("object") else "UObject*"
                     body = f"return O->{f['name']}({', '.join(args)});" if ret else f"O->{f['name']}({', '.join(args)});"
@@ -3216,8 +3219,12 @@ def write(plan: Plan, out: Path) -> dict:
     bound = [e for e in events if e.extra.get("bind")]
     thunks = [e for e in events if e.extra.get("thunk")]
     hosts = sorted({e.extra["input"] for e in inputs})
-    if protected or bound or needs_net or on_construction or thunks or override_funcs or hosts:
+    # Level instances saved before the rebase hold these components as construction-script components
+    reclaims = plan.kind == "actor" and bool(comps)
+    if protected or bound or needs_net or on_construction or thunks or override_funcs or hosts or reclaims:
         H.append("protected:")
+        if reclaims:
+            H.append("\tvirtual void PostLoad() override;")
         for e in protected:
             H.append(f"\tvirtual {e.extra['signature']} override;")
         for e in thunks:
@@ -3298,16 +3305,40 @@ def write(plan: Plan, out: Path) -> dict:
         # components: created with their Blueprint names, attached as the Blueprint had them
         for c in comps:
             C.append(f'\t{c.cpp} = CreateDefaultSubobject<{c.extra["cppClass"]}>(TEXT("{c.bp}"));')
+        rooted = False
         for c in comps:
             parent_name = c.extra.get("parent")
             socket = c.extra.get("socket")
             sock = f", FName(TEXT(\"{socket}\"))" if socket else ""
             if c.extra.get("root") and not parent_name:
-                C.append(f"\tSetRootComponent({c.cpp});")
+                # The construction script's root nodes also hold components that are not scene components
+                # (movement, AI): they attach to nothing. Only the scene root becomes the actor's root component
+                # (an export without "scene" predates that flag: its first root node is taken).
+                if c.extra.get("scene", not rooted):
+                    C.append(f"\tSetRootComponent({c.cpp});")
+                    rooted = True
             elif parent_name in plan.components and plan.components[parent_name].migrated:
                 C.append(f"\t{c.cpp}->SetupAttachment({plan.components[parent_name].cpp}{sock});")
             elif parent_name:
                 C.append(f'\t{c.cpp}->SetupAttachment(Cast<USceneComponent>(GetDefaultSubobjectByName(TEXT("{parent_name}"))){sock});')
+        C.append("}")
+        C.append("")
+    if reclaims:
+        # An instance placed in a level before the rebase saved these components with CreationMethod
+        # SimpleConstructionScript. Loaded into the C++ subobjects of the same name, that value makes the engine
+        # destroy them when it reruns the construction script (the actor loses its root, children and the members
+        # other Blueprints read). They are the class's own components now.
+        C.append(f"void {cls}::PostLoad()")
+        C.append("{")
+        C.append("\tSuper::PostLoad();")
+        C.append(f"\tfor (UActorComponent* Component : TArray<UActorComponent*>{{{', '.join(c.cpp for c in comps)}}})")
+        C.append("\t{")
+        C.append("\t\tif (Component && Component->CreationMethod != EComponentCreationMethod::Native)")
+        C.append("\t\t{")
+        C.append("\t\t\tComponent->CreationMethod = EComponentCreationMethod::Native;")
+        C.append("\t\t\tBlueprintCreatedComponents.Remove(Component);")
+        C.append("\t\t}")
+        C.append("\t}")
         C.append("}")
         C.append("")
     if bound:

@@ -6,7 +6,7 @@ rem  lives in the project).
 rem    __dwookit.bat                     open dwookit (connect first if needed)
 rem    help                    every command, grouped by tool (also -h, --help)
 rem    tools                   tool versions and updates (--json for scripts)
-rem    tool install^|update^|remove ^<lens^|statemonitor^|canvas^|builder^>   tool update --all
+rem    tool install^|update^|remove ^<lens^|canvas^|convert^|assist^|builder^>   tool update --all
 rem    DwoLens         analyze^|verify^|logs^|smoke^|perf^|sizes^|trace^|play [map] [-- game arguments]
 rem                    sm-record [--port N] [--out file] [--seconds S]
 rem    DwoCanvas       canvas-validate ^<file^>^|canvas-import ^<file^> [--reset] [--doc Name]

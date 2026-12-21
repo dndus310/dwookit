@@ -142,7 +142,13 @@ function Get-UProject {
 
 function Resolve-Engine([string]$Association) {
     $e = Find-Engine $Association
-    if (-not $e) { Fail "Cannot find the engine for EngineAssociation '$Association'." }
+    if (-not $e) {
+        $have = @(Get-InstalledEngines | ForEach-Object { $_.version } | Sort-Object { [version]$_ } -Unique)
+        $installed = if ($have.Count) { "Engines on this PC: $($have -join ', ')." } else { 'No Unreal Engine is installed on this PC.' }
+        Fail ("Cannot find the engine for EngineAssociation '$Association'. $installed " +
+              "Install UE $Association, or open the project once in an installed engine (Unreal offers to convert it) " +
+              "or change EngineAssociation in the .uproject, then run this again.")
+    }
     return $e
 }
 
@@ -1084,7 +1090,7 @@ function Invoke-Attach([string]$Mode) {
     Say "$(if ($Mode -eq 'update') { 'Connection refreshed' } else { 'Connected' }): $($uproject.Name) / UE $($engine.Version) / dwookit $($state.systemCommit)"
     if ($Mode -eq 'attach') { Install-Lens $engine }
     elseif ($Mode -eq 'update') { Update-AllTools }
-    else { Say 'Install tools from the dwookit window or: __dwookit.bat tool install <lens|statemonitor|canvas|builder>' }
+    else { Say "Install tools from the dwookit window or: __dwookit.bat tool install <$((Get-ToolIds) -join '|')>" }
     Say "Open the control panel: dwookit.bat (or __dwookit.bat in the project). Disconnect and remove everything: __dwookit.bat uninstall"
     Invoke-Doctor | Out-Null
 }
@@ -2754,7 +2760,7 @@ function Get-NativeArg([string]$Name, [string]$Default = '') {
     return $Default
 }
 
-function Get-GameModule($UProject, $Target = $null) {
+function Get-GameModule($UProject, $Target = $null, [switch]$Planning) {
     # The module the generated class goes into: --module, else the project module that declares the Blueprint's
     # nearest C++ parent (the generated header includes the parent's, and a module cannot include from a module that
     # depends on it: Geosync's widgets derive from Geosync classes, and its first module GeoMgrs is a math library),
@@ -2762,7 +2768,11 @@ function Get-GameModule($UProject, $Target = $null) {
     $chosen = Get-NativeArg '--module'
     if ($chosen) { return $chosen }
     $runtime = @($UProject.Json.Modules | Where-Object { "$($_.Type)" -eq 'Runtime' } | ForEach-Object { "$($_.Name)" })
-    if (-not $runtime.Count) { Fail 'This project has no runtime C++ module. Add C++ to it first (File > New C++ Class in the editor), then try again.' }
+    if (-not $runtime.Count) {
+        # plan only names the module (its export macro); a Blueprint-only project can still see what would move
+        if ($Planning) { Say "No runtime C++ module yet: the plan names the module '$($UProject.Name)'. Add C++ to the project (File > New C++ Class in the editor) before convert generate."; return $UProject.Name }
+        Fail 'This project has no runtime C++ module. Add C++ to it first (File > New C++ Class in the editor), then try again.'
+    }
     if ($Target -and (Test-Path $Target.Export)) {
         $doc = Get-Content -Raw -Encoding UTF8 $Target.Export | ConvertFrom-Json
         foreach ($path in @($doc.parentChain) + @($doc.parent)) {
@@ -3030,7 +3040,7 @@ function Invoke-Native {
     switch ($action) {
         'plan' {
             Update-NativeExport $target
-            & python $py plan $target.Export --module (Get-GameModule $uproject $target)
+            & python $py plan $target.Export --module (Get-GameModule $uproject $target -Planning)
         }
         'generate' {
             # --no-export: use the current export (after one bp export of everything, for several Blueprints in a row)
