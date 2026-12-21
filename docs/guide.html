@@ -440,7 +440,6 @@ footer { color: var(--ink-3); font-size: 12.5px; font-family: var(--f-mono); tex
           <li><div>순환 · 하드 참조 체인<small>모듈 · 에셋 SCC</small></div><span class="tags"><span class="badge b-build">BUILD</span><span class="badge b-ready">ready</span></span></li>
           <li><div>미사용 에셋 · 리다이렉터<small>맵 · ini에서 도달 가능성</small></div><span class="tags"><span class="badge b-build">BUILD</span><span class="badge b-ready">ready</span></span></li>
           <li><div>BP 복잡도<small>노드 · 분기 · 최장 실행 체인</small></div><span class="tags"><span class="badge b-build">BUILD</span><span class="badge b-ready">ready</span></span></li>
-          <li><div>IWYU 리포트<small>UBT -Mode=IWYU (쓰기 없음)</small></div><span class="tags"><span class="badge b-wrap">WRAP</span><span class="badge b-plan">planned</span></span></li>
         </ul></article>
         <article class="station det"><header><h3>검증</h3><span class="code">ST-3</span></header><ul>
           <li><div>BP 전체 컴파일<small>-run=CompileAllBlueprints</small></div><span class="tags"><span class="badge b-wrap">WRAP</span><span class="badge b-ready">ready</span></span></li>
@@ -508,7 +507,7 @@ footer { color: var(--ink-3); font-size: 12.5px; font-family: var(--f-mono); tex
             <tr><td>CompileAllBlueprints · DataValidation · Automation</td><td><span class="badge b-wrap">WRAP</span></td><td><code>verify</code></td><td>공식 headless 경로가 있고, 결과를 BP 그래프·로그 파서와 합칠 수 있음</td></tr>
             <tr><td>Unreal Insights</td><td><span class="badge b-wrap">WRAP</span></td><td><code>trace</code> 가동</td><td>utrace 캡처 후 Insights로 열기</td></tr>
             <tr><td>CSV Profiler</td><td><span class="badge b-wrap">WRAP</span></td><td><code>perf</code> 가동</td><td>CSV 프로파일러로 캡처해 평균·p95·p99·히치를 직접 계산</td></tr>
-            <tr><td>UBT StaticAnalyzer · IWYU</td><td><span class="badge b-wrap">WRAP</span></td><td>계획 (야간)</td><td>C++ 품질 신호. 느려서 야간 전용, IWYU는 쓰기 없이 리포트만</td></tr>
+            <tr><td>UBT StaticAnalyzer</td><td><span class="badge b-wrap">WRAP</span></td><td>계획 (야간)</td><td>C++ 품질 신호. 느려서 야간 전용</td></tr>
             <tr><td>Allar Linter</td><td><span class="badge b-build">BUILD</span></td><td>이름 · 폴더 규칙</td><td>UE5 지원이 확인되지 않음. UE5 스타일 가이드 규칙을 설정 파일로 재구현</td></tr>
             <tr><td>Project Cleaner · Asset Cleaner</td><td><span class="badge b-build">BUILD</span></td><td>미사용 에셋</td><td>상용이거나 UI 전용. 이미 가진 참조 그래프로 도달 가능성만 계산</td></tr>
             <tr><td>Blueprint Complexity Analyzer (Fab)</td><td><span class="badge b-build">BUILD</span></td><td>BP 복잡도</td><td>상용·에디터 버튼 방식. BP 덤프로 headless 계산 가능</td></tr>
@@ -561,7 +560,7 @@ footer { color: var(--ink-3); font-size: 12.5px; font-family: var(--f-mono); tex
         <div class="phase"><span class="p"><span>PHASE 1</span><span>완료</span></span><h3>첫 라인 가동</h3><ul><li class="done">연결 · 제거 · 업데이트</li><li class="done">리플렉션 · BP · 에셋 추출</li><li class="done">그래프 · UML · 흐름 · 리포트</li><li class="done">실행 기록 · 플러그인 캐시</li></ul><div class="done-box"><b>완료 기준</b>AI 없이 아키텍처 리포트 생성 ✓</div></div>
         <div class="phase"><span class="p"><span>PHASE 2</span><span>진행 중</span></span><h3>실무 라인</h3><ul><li class="done">verify · logs 라인</li><li class="done">품질 점검 4종</li><li class="done">StateMonitor 어댑터</li><li class="done">제어판 GUI</li><li>C++ 호출 그래프 (컴파일 DB)</li><li>변경 영향 분석 (git diff)</li></ul><div class="done-box"><b>완료 기준</b>변경 영향 분석 라인 가동</div></div>
         <div class="phase"><span class="p"><span>PHASE 3</span><span>계획</span></span><h3>AI 연결</h3><ul><li>오케스트레이터 · 예산</li><li>미확정 경로 · 원인 추정</li><li>MCP 도구 노출</li></ul><div class="done-box"><b>완료 기준</b>explain 라인 가동</div></div>
-        <div class="phase"><span class="p"><span>PHASE 4</span><span>계획</span></span><h3>런타임 · 성능</h3><ul><li>StateMonitor 이력 수집</li><li>정적 분석 · IWYU (야간)</li></ul><div class="done-box"><b>완료 기준</b>perf 라인 가동</div></div>
+        <div class="phase"><span class="p"><span>PHASE 4</span><span>계획</span></span><h3>런타임 · 성능</h3><ul><li>StateMonitor 이력 수집</li><li>정적 분석 (야간)</li></ul><div class="done-box"><b>완료 기준</b>perf 라인 가동</div></div>
         <div class="phase"><span class="p"><span>PHASE 5</span><span>진행 중</span></span><h3>DwoBuilder · 품질 게이트</h3><ul><li class="done">compile · package 검사</li><li class="done">JUnit · SARIF (새 문제 비교)</li><li class="done">실행 기록 보관 개수</li><li class="done">Jenkins 오프라인 번들 · git 훅 트리거</li><li class="done">제어판 DwoBuilder 화면</li><li>Perforce 트리거</li></ul><div class="done-box"><b>완료 기준</b>폐쇄망 PC에서 push → 빌드 → 보관까지 무인 동작</div></div>
         <div class="phase"><span class="p"><span>PHASE 6</span><span>진행 중</span></span><h3>도구 런처</h3><ul><li class="done">연결과 도구 설치 분리 (connect · tool)</li><li class="done">도구별 버전 기록 · 업데이트 감지</li><li class="done">런처 화면: 프로젝트 · 도구 라이브러리 · PC 구성요소</li><li class="done">도구 작업 화면 (설치된 도구만 표시)</li><li>여러 프로젝트 일괄 업데이트</li></ul><div class="done-box"><b>완료 기준</b>새 dwookit로 바꾸면 런처가 바뀐 도구만 업데이트를 제안</div></div>
       </div>

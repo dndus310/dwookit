@@ -334,16 +334,6 @@
       "output": "build log"
     },
     {
-      "id": "iwyu-report",
-      "tool": "lens",
-      "station": "ST-2",
-      "kind": "wrap",
-      "status": "planned",
-      "command": "verify --code",
-      "invocation": "UBT -Mode=IWYU -NoCompile (report only, never -Write)",
-      "output": "IWYU report"
-    },
-    {
       "id": "state-monitor-history",
       "tool": "lens",
       "station": "ST-4",
