@@ -9,6 +9,8 @@
 #   bridge register claude     claude mcp add --scope local (the user's ~/.claude.json for this project; no project file)
 #   bridge register show       the settings to paste for Copilot (VS Code), Codex and Gemini CLI
 #   bridge unregister          takes the registrations back out (remove and uninstall do it too)
+#   bridge allow edit on|off   lets agents change the open editor (undoable transactions, saved only by 'save');
+#                              off by default, only the user switches it (here or in the window), never an MCP tool
 #   bridge serve               the MCP server itself; agents start it as: cmd /c <project>\__dwookit.bat bridge serve
 #                              (the project launcher runs Python directly for it, so nothing else writes to stdout)
 
@@ -83,7 +85,13 @@ function Invoke-Bridge {
             exit (Invoke-BridgePy @('register', $who))
         }
         'unregister' { exit (Invoke-BridgePy @('unregister', 'all')) }
-        default { Fail "Unknown bridge action '$mode'. Use: bridge [status] | register claude|show | unregister | serve" }
+        'allow' {
+            $level = if ($Rest.Count -gt 1) { "$($Rest[1])" } else { '' }
+            $state = if ($Rest.Count -gt 2) { "$($Rest[2])" } else { '' }
+            if ($level -ne 'edit' -or $state -notin @('on', 'off')) { Fail 'Usage: bridge allow edit on|off   (python comes later)' }
+            exit (Invoke-BridgePy @('allow', $level, $state))
+        }
+        default { Fail "Unknown bridge action '$mode'. Use: bridge [status] | register claude|show | unregister | allow edit on|off | serve" }
     }
 }
 
@@ -113,7 +121,7 @@ Register-Tool 'bridge' @{
         Set-ToolInstalled 'bridge' @{ engine = $engine.Version }
         New-Item -ItemType Directory -Force $BridgeData | Out-Null
         Say "DwoBridge $(if ($Action -eq 'update') { 'updated' } else { 'installed' }): an MCP server for coding agents, and Plugins\__DwoBridge (UE $($engine.Version), editor only, hidden from git)."
-        Say 'Agents read dwookit results with the editor closed; with the editor open they also read its state, assets, level actors, property values and log. Nothing is changed or saved.'
+        Say 'Agents read dwookit results with the editor closed; with the editor open they also read its state, assets, level actors, property values and log. They change nothing until you allow editing (window, or bridge allow edit on); then each change is undoable and nothing is saved unless an agent calls save.'
         Say 'An editor that was already open loads the plugin the next time it starts.'
         if (-not @(Get-BridgeRegistered).Count) {
             Say 'Next: register it with your agent: __dwookit.bat bridge register claude   (Copilot, Codex, Gemini CLI: bridge register show)'

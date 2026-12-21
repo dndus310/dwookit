@@ -17,7 +17,12 @@ public class DwoBridge : ModuleRules
 			"Json",
 			"AssetRegistry",
 			"ContentBrowser",
-			"Projects"
+			"Projects",
+			"Slate",
+			"SlateCore",
+			"LevelEditor",
+			"Kismet",
+			"BlueprintGraph"
 		});
 	}
 }

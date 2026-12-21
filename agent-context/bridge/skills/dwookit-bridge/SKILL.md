@@ -28,7 +28,21 @@ user to run `__dwookit.bat bp export` with the editor closed; do not guess from 
 - Lists are paged: pass the `next` of an answer as `cursor`.
 - If the editor is closed the tools say so: ask the user to open it, do not start it yourself.
 
+## Changing the editor (only when the user allows editing)
+The tools `object_set`, `actor_spawn`, `actor_delete`, `bp_compile`, `pie_start`, `pie_stop`, `undo` and `save`
+appear only after the user allows editing in the dwookit window. If they are missing, say what you would change
+and that the user can allow editing (tools > DwoBridge); never ask them to edit `bridge.json` for you.
+- Change only what the user asked for. Read first (`object_get`, `level_actors`), then change, then read again.
+- `object_set`: `values` takes text as the Details panel would (`"1.5"`, `"(R=1,G=0,B=0,A=1)"`, `"Movable"`); actors
+  also take `location`, `rotation` (pitch yaw roll), `scale` as `"X Y Z"`. Properties of lights, meshes and the like
+  are on components: pass `component`.
+- Each change is one undoable step the user sees as a notification. `undo` takes back only your own last change.
+- Nothing is saved until `save`, and call `save` only when the user asked to save; list what is unsaved with
+  `editor_state`. Tell the user which packages you changed and that they are not saved.
+- Stop Play In Editor (`pie_stop`) before other edits; after `pie_start`, read `log_tail`.
+- After `bp_compile` report errors from `messages`; do not try to fix graphs (no tool edits Blueprint graphs).
+
 ## Rules
-- These tools only read: nothing is changed or saved. Do not tell the user you changed something through them.
+- Without the editing tools nothing is changed or saved. Do not tell the user you changed something you did not.
 - Answers are capped at 8000 characters; ask a narrower question instead of paging through everything.
 - Every call is logged in `__dwookit/data/bridge/calls.jsonl` (the user sees it in the dwookit window).

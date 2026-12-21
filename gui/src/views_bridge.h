@@ -1,11 +1,12 @@
 // DwoBridge's screen: the MCP server coding agents use to ask dwookit about this project (tools/bridge_mcp.py).
-//   __dwookit/bridge.json             which agents 'bridge register' added it to
+//   __dwookit/bridge.json             which agents 'bridge register' added it to, and "allow": {"edit": true} once the
+//                                     user allows editing here ('bridge allow edit on|off'); no MCP tool changes it
 //   __dwookit/data/bridge/calls.jsonl every call: at, tool, args, chars, error, ms
 //   __dwookit/data/bridge/endpoint.json  written by the editor plugin (Plugins/__DwoBridge) while the editor runs:
 //                                     port, token, pid, or "refused" with the reason it did not open
 // Registration goes through 'bridge register claude' (claude mcp add --scope local: the user's ~/.claude.json) and
 // 'bridge unregister'; Copilot, Codex and Gemini CLI get settings to copy. The editor tools read the open editor;
-// the ones that change it are planned (catalog: bridge-editor-edit, bridge-python).
+// the edit tools change it only while editing is allowed (catalog: bridge-editor-edit); python is planned.
 #pragma once
 
 #include "app.h"
@@ -15,6 +16,7 @@ namespace bridgeview
 struct Call
 {
 	std::string at, tool, args;
+	std::vector<std::string> changed;      // packages an edit tool changed (not saved unless the tool was save)
 	long long chars = 0, ms = 0;
 	bool error = false;
 };
@@ -31,6 +33,8 @@ struct State
 	int editor = 0;                        // 0 not running, 1 running, 2 refused
 	std::string editorDetail;
 	bool plugin = false;
+	bool edit = false;                     // bridge.json allow.edit
+	int edits = 0;                         // calls in calls.jsonl that changed something
 };
 
 static State& St()
@@ -61,6 +65,7 @@ static void Scan(App& app, bool force)
 	json cfg = ReadJson(app.project / "__dwookit" / "bridge.json").value_or(json::object());
 	if (cfg.contains("registered") && cfg["registered"].is_object())
 		for (auto it = cfg["registered"].begin(); it != cfg["registered"].end(); ++it) s.registered.push_back(it.key());
+	s.edit = cfg.contains("allow") && cfg["allow"].is_object() && cfg["allow"].value("edit", false) == true;
 	std::error_code ec;
 	s.plugin = fs::exists(app.project / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin", ec);
 	json ep = ReadJson(Dir(app) / "endpoint.json").value_or(json::object());
@@ -80,6 +85,7 @@ static void Scan(App& app, bool force)
 		if (h) CloseHandle(h);
 	}
 	s.calls.clear();
+	s.edits = 0;
 	std::istringstream in(ReadText(Dir(app) / "calls.jsonl"));
 	std::string line;
 	while (std::getline(in, line))
@@ -94,6 +100,9 @@ static void Scan(App& app, bool force)
 		c.chars = Num(j, "chars");
 		c.ms = Num(j, "ms");
 		c.error = j.value("error", false);
+		if (j.contains("changed") && j["changed"].is_array())
+			for (auto& x : j["changed"]) if (x.is_string()) c.changed.push_back(x.get<std::string>());
+		if (!c.changed.empty() && c.tool != "save" && !c.error) ++s.edits;
 		s.calls.push_back(c);
 	}
 	std::reverse(s.calls.begin(), s.calls.end());
@@ -184,6 +193,22 @@ static void DrawNav(App& app)
 	else if (s.editor == 0) TextDim("에디터를 열면 에디터 도구가 답합니다.");
 	else if (s.editor == 2) { ImGui::PushTextWrapPos(0); TextDim(s.editorDetail); ImGui::PopTextWrapPos(); }
 	ImGui::Spacing();
+	SectionHeader("편집 허용");
+	{
+		bool on = s.edit;
+		ImGui::BeginDisabled(!ready || !idle);
+		if (ImGui::Checkbox("에이전트가 열린 에디터를 바꿔도 됨", &on)) { app.Run(on ? "bridge allow edit on" : "bridge allow edit off"); s.scannedAt = -100; }
+		ImGui::EndDisabled();
+		Tooltip("켜면 에이전트가 속성 값, 액터 추가·삭제, 블루프린트 컴파일, PIE 시작·중지, 되돌리기, 저장을 할 수 있습니다.\n"
+		        "바꿀 때마다 에디터에 알림이 뜨고 Ctrl+Z로 되돌릴 수 있습니다. 저장은 에이전트가 save를 부를 때만 합니다.\n"
+		        "실행 중인 에이전트는 다음 호출 뒤에 새 도구를 봅니다.\n명령: bridge allow edit on|off");
+		ImGui::PushTextWrapPos(0);
+		if (s.edit) TextColored(col::Warn, "켜짐: 에이전트가 레벨과 에셋을 바꿀 수 있습니다. 저장은 save를 부를 때만.");
+		else TextDim("꺼짐: 에이전트는 읽기만 합니다.");
+		ImGui::PopTextWrapPos();
+		if (s.edits) TextDim(Fmt("바꾼 호출 %d (기록의 changed)", s.edits));
+	}
+	ImGui::Spacing();
 	SectionHeader("에이전트 등록");
 	StatusDot(Registered("claude") ? col::Pass : col::Muted);
 	ImGui::SameLine();
@@ -222,7 +247,7 @@ struct ToolRow
 	const char* name;
 	const char* level;
 	const char* what;
-	int need;   // 0 ready, 1 needs DwoLens, 2 planned, 3 needs the editor open
+	int need;   // 0 ready, 1 needs DwoLens, 2 planned, 3 needs the editor open, 4 needs the editor and editing allowed
 };
 
 static const ToolRow kRows[] = {
@@ -236,7 +261,12 @@ static const ToolRow kRows[] = {
 	{ "level_actors", "읽기", "열린 레벨의 액터: 라벨, 클래스, 폴더, 위치 (페이지 단위)", 3 },
 	{ "object_get", "읽기", "액터·컴포넌트·에셋(블루프린트는 클래스 기본값)의 속성 값", 3 },
 	{ "log_tail", "읽기", "출력 로그: 지난 호출 이후 줄만, 경고·오류만 고를 수 있음", 3 },
-	{ "object_set, actor_*, bp_compile, pie_*, undo, save", "편집", "열린 레벨·에셋 바꾸기 (사용자가 켰을 때만, 저장은 save 때만)", 2 },
+	{ "object_set", "편집", "액터·컴포넌트·에셋 속성 값, 액터 위치·회전·크기 바꾸기 (되돌릴 수 있음)", 4 },
+	{ "actor_spawn, actor_delete", "편집", "열린 레벨에 액터 놓기·지우기 (되돌릴 수 있음)", 4 },
+	{ "bp_compile", "편집", "블루프린트 컴파일과 오류·경고", 4 },
+	{ "pie_start, pie_stop", "편집", "Play In Editor 시작·중지", 4 },
+	{ "undo", "편집", "DwoBridge가 한 마지막 변경만 되돌리기 (사용자가 한 변경은 안 건드림)", 4 },
+	{ "save", "편집", "고른 패키지 저장 (사용자가 저장하라고 했을 때만)", 4 },
 	{ "python_exec", "Python", "에디터 Python 실행 (따로 켰을 때만)", 2 },
 };
 
@@ -265,11 +295,14 @@ static void DrawMain(App& app)
 			ImGui::TableNextColumn();
 			ImGui::TextWrapped("%s", r.what);
 			ImGui::TableNextColumn();
-			bool on = r.need == 0 || (r.need == 1 && app.lensInstalled) || (r.need == 3 && s.plugin && s.editor == 1);
-			bool waiting = r.need == 3 && s.plugin && s.editor != 1;
-			StatusDot(on ? col::Pass : r.need == 2 ? col::Muted : waiting ? col::Info : col::Warn);
+			bool editor = r.need == 3 || (r.need == 4 && s.edit);
+			bool on = r.need == 0 || (r.need == 1 && app.lensInstalled) || (editor && s.plugin && s.editor == 1);
+			bool waiting = editor && s.plugin && s.editor != 1;
+			bool off = r.need == 4 && !s.edit;
+			StatusDot(on ? col::Pass : r.need == 2 || off ? col::Muted : waiting ? col::Info : col::Warn);
 			ImGui::SameLine();
-			ImGui::TextUnformatted(on ? "제공 중" : r.need == 1 ? "DwoLens 필요" : r.need == 2 ? "계획 중" : waiting ? "에디터를 열면" : "플러그인 필요");
+			ImGui::TextUnformatted(on ? "제공 중" : r.need == 1 ? "DwoLens 필요" : r.need == 2 ? "계획 중" : off ? "편집 꺼짐" : waiting ? "에디터를 열면" : "플러그인 필요");
+			if (off) Tooltip("왼쪽 '편집 허용'을 켜면 에이전트 목록에 나옵니다.");
 			if (r.need == 1 && !on) Tooltip("DwoLens를 설치하면 목록에 나옵니다. 블루프린트 결과는 bp add, bp export로 만듭니다.");
 			if (waiting) Tooltip("에이전트 목록에는 있고, 에디터가 꺼져 있으면 '에디터를 여세요'라고 답합니다.");
 		}
@@ -339,12 +372,19 @@ static void DrawInspector(App& app)
 		ImGui::PushTextWrapPos(0);
 		ImGui::TextUnformatted(c.args.c_str());
 		ImGui::PopTextWrapPos();
+		if (!c.changed.empty())
+		{
+			ImGui::Spacing();
+			TextDim(c.tool == "save" ? "저장한 패키지" : "바꾼 패키지 (저장 안 함)");
+			for (auto& pkg : c.changed) ImGui::BulletText("%s", pkg.c_str());
+		}
 		ImGui::Spacing();
 	}
 	else TextDim("가운데 목록에서 호출을 고르면 자세히 봅니다.");
 	SectionHeader("바꾸는 것");
 	ImGui::PushTextWrapPos(0);
-	TextDim("Plugins/__DwoBridge(편집기 전용, git에서 숨김)만 넣고 프로젝트 파일은 바꾸지 않습니다. 에디터 도구는 읽기만 하고 아무것도 저장하지 않습니다. "
+	TextDim("Plugins/__DwoBridge(편집기 전용, git에서 숨김)만 넣고 프로젝트 파일은 바꾸지 않습니다. 편집 허용이 꺼져 있으면 에디터 도구는 읽기만 합니다. "
+	        "켜면 에이전트가 열린 레벨과 에셋을 바꾸고(바꿀 때마다 되돌릴 수 있음), save를 부를 때만 저장합니다. "
 	        "플러그인은 127.0.0.1에서만 듣고 에디터 세션마다 새 토큰을 씁니다. 에이전트 등록은 그 에이전트의 사용자 설정에 들어가고, 도구 제거·연결 해제 때 빠집니다.");
 	ImGui::PopTextWrapPos();
 	ImGui::Spacing();

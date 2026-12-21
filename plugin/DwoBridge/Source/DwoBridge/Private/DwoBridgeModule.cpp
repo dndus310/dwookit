@@ -116,7 +116,7 @@ private:
 		Obj->SetStringField(TEXT("project"), FApp::GetProjectName());
 		Obj->SetStringField(TEXT("engine"), FEngineVersion::Current().ToString(EVersionComponent::Patch));
 		Obj->SetStringField(TEXT("startedAt"), FDateTime::UtcNow().ToIso8601());
-		Obj->SetStringField(TEXT("plugin"), TEXT("0.2.0"));
+		Obj->SetStringField(TEXT("plugin"), TEXT("0.3.0"));
 		FFileHelper::SaveStringToFile(ToJson(Obj), *EndpointFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	}
 

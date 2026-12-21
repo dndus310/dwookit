@@ -10,6 +10,7 @@ by the plugin when the editor starts and removed when it closes.
     python bridge_mcp.py status     --project <dir> [--json]
     python bridge_mcp.py register   claude|show --project <dir>
     python bridge_mcp.py unregister [claude] --project <dir>
+    python bridge_mcp.py allow      edit on|off --project <dir>   (only the user: the window or the command line)
 
 MCP tools (read only; each answer is capped at MAX_TEXT characters):
     dwookit_status                  connection, installed tools, DwoLens export freshness, the editor, what to read first
@@ -18,9 +19,14 @@ MCP tools (read only; each answer is capped at MAX_TEXT characters):
     editor_state, asset_find, asset_info, level_actors, object_get, log_tail
                                     the open Unreal Editor, through the plugin (listed when the plugin is installed;
                                     with the editor closed they say so)
+    object_set, actor_spawn, actor_delete, bp_compile, pie_start, pie_stop, undo, save
+                                    change the open editor: listed only while the user allows editing
+                                    (bridge.json "allow": {"edit": true}; the plugin checks it again). Each change is
+                                    one undoable transaction, nothing is saved except by save. When the allowed set
+                                    changes, the next answer is preceded by notifications/tools/list_changed.
 
-Files: __dwookit/bridge.json (registrations), __dwookit/data/bridge/calls.jsonl (every call: time, tool, arguments,
-result size, error). Registering uses the agent's own command and its per-user settings, never a project file:
+Files: __dwookit/bridge.json (registrations, allowed levels), __dwookit/data/bridge/calls.jsonl (every call: time,
+tool, arguments, result size, error, the packages an edit changed). Registering uses the agent's own command and its per-user settings, never a project file:
 Claude Code `claude mcp add --scope local` (~/.claude.json, this project only). The other agents get the settings to
 paste (register show).
 
@@ -50,7 +56,8 @@ INSTRUCTIONS = (
     "dwookit tools for this Unreal project. They answer from dwookit's result files (cheap, editor not needed). "
     "Call dwookit_status first; for Blueprints use bp_find, then bp_context, then bp_refs before opening any "
     "exported file. The editor_* , asset_*, level_actors, object_get and log_tail tools read the open Unreal Editor "
-    "(only when the question is about its current state); they change nothing."
+    "(only when the question is about its current state). Editing tools appear only when the user allows editing: "
+    "change only what the user asked for, never save unless asked; each change can be undone with undo."
 )
 
 
@@ -104,6 +111,20 @@ class Project:
         self.forge.mkdir(parents=True, exist_ok=True)
         (self.forge / "bridge.json").write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    def allowed(self, level: str) -> bool:
+        """read is always on; edit and python only when the user turned them on (bridge.json "allow")."""
+        if level == "read":
+            return True
+        allow = self.settings().get("allow")
+        return bool(isinstance(allow, dict) and allow.get(level) is True)
+
+    def set_allowed(self, level: str, on: bool):
+        s = self.settings()
+        allow = s.get("allow") if isinstance(s.get("allow"), dict) else {}
+        allow[level] = bool(on)
+        s["allow"] = allow
+        self.save_settings(s)
+
     def launcher(self) -> Path:
         return self.root / "__dwookit.bat"
 
@@ -111,15 +132,17 @@ class Project:
         t = load_json(self.forge / "agent.json").get("targets")
         return [x for x in t if x in AGENT_NAMES] if isinstance(t, list) else ["claude", "copilot"]
 
-    def log_call(self, tool: str, args: dict, text: str, error: bool, ms: int):
+    def log_call(self, tool: str, args: dict, text: str, error: bool, ms: int, changed: list | None = None):
         d = self.forge / "data" / "bridge"
         try:
             d.mkdir(parents=True, exist_ok=True)
             f = d / "calls.jsonl"
             short = {k: (v[:120] if isinstance(v, str) else v) for k, v in (args or {}).items()}
             with f.open("a", encoding="utf-8", newline="\n") as out:
-                out.write(json.dumps({"at": now_utc(), "tool": tool, "args": short, "chars": len(text),
-                                      "error": error, "ms": ms}, ensure_ascii=False) + "\n")
+                entry = {"at": now_utc(), "tool": tool, "args": short, "chars": len(text), "error": error, "ms": ms}
+                if changed:
+                    entry["changed"] = changed[:50]
+                out.write(json.dumps(entry, ensure_ascii=False) + "\n")
             if f.stat().st_size > 400_000:                                    # keep the last CALL_LOG_KEEP calls
                 lines = f.read_text(encoding="utf-8").splitlines()[-CALL_LOG_KEEP:]
                 f.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -257,12 +280,13 @@ def run_editor(tool: str):
             text += f"\n[last line number {result.get('last')}; the next log_tail returns only newer lines"
             text += f"; {result['note']}]" if result.get("note") else "]"
             return text, False
+        changed = [str(c) for c in result.get("changed") or []]
         if tool == "asset_info" and p.has_lens():      # DwoLens's export of a Blueprint, the cheaper read
             path = str(result.get("path") or "")
             md = p.forge / "blueprints" / path.lstrip("/") / (path.rsplit("/", 1)[-1] + ".md")
             if md.exists():
                 result["dwookitExport"] = md.relative_to(p.root).as_posix()
-        return json.dumps(result, ensure_ascii=False, separators=(",", ":")), False
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":")), False, changed
     return run
 
 
@@ -362,9 +386,42 @@ EDITOR_TOOLS = [
                             "limit": {"type": "integer", "description": "newest lines to return (default 100)"},
                             "since": {"type": "integer", "description": "a line number; 0 = everything kept"}})},
 ]
-for _t in EDITOR_TOOLS:
+TARGET = {"object": {"type": "string", "description": "actor label in the open level, or an asset path /Game/..."},
+          "component": {"type": "string", "description": "component name (optional)"}}
+EDIT_TOOLS = [
+    {"name": "object_set", "level": "edit", "editor": True,
+     "description": "Set property values of an actor, one of its components, or an asset (a Blueprint: its class "
+                    "defaults), as text the Details panel takes; for actors also location, rotation, scale. One "
+                    "undoable change, not saved.",
+     "inputSchema": schema({**TARGET, "values": {"type": "object", "description": "{\"Intensity\": \"1.5\", "
+                                                 "\"location\": \"0 0 100\"}"}}, ["object", "values"])},
+    {"name": "actor_spawn", "level": "edit", "editor": True,
+     "description": "Place an actor in the open level (native class like PointLight, or a Blueprint path). "
+                    "Undoable, not saved.",
+     "inputSchema": schema({"class": {"type": "string"}, "location": {"type": "string", "description": "X Y Z"},
+                            "rotation": {"type": "string", "description": "pitch yaw roll"},
+                            "label": {"type": "string"}, "folder": {"type": "string"}}, ["class"])},
+    {"name": "actor_delete", "level": "edit", "editor": True,
+     "description": "Delete actors of the open level by label (all found, or none deleted). Undoable, not saved.",
+     "inputSchema": schema({"actors": {"type": "array", "items": {"type": "string"}}}, ["actors"])},
+    {"name": "bp_compile", "level": "edit", "editor": True,
+     "description": "Compile a Blueprint; its status, errors and warnings. Saves nothing.",
+     "inputSchema": schema({"path": {"type": "string", "description": "/Game/Folder/BP_Name"}}, ["path"])},
+    {"name": "pie_start", "level": "edit", "editor": True,
+     "description": "Start Play In Editor in the level viewport (then log_tail, editor_state).",
+     "inputSchema": schema({})},
+    {"name": "pie_stop", "level": "edit", "editor": True, "description": "Stop Play In Editor.",
+     "inputSchema": schema({})},
+    {"name": "undo", "level": "edit", "editor": True,
+     "description": "Undo the last change if DwoBridge made it (a change the user made is never undone).",
+     "inputSchema": schema({})},
+    {"name": "save", "level": "edit", "editor": True,
+     "description": "Save the named packages (editor_state lists unsaved ones). Only when the user asked to save.",
+     "inputSchema": schema({"packages": {"type": "array", "items": {"type": "string"}}}, ["packages"])},
+]
+for _t in EDITOR_TOOLS + EDIT_TOOLS:
     _t.update(lens=False, run=run_editor(_t["name"]))
-TOOLS += EDITOR_TOOLS
+TOOLS += EDITOR_TOOLS + EDIT_TOOLS
 for _t in TOOLS:
     _t.setdefault("editor", False)
 
@@ -372,23 +429,32 @@ for _t in TOOLS:
 def offered(p: Project) -> list[dict]:
     """The tools this project gets: Blueprint queries only with DwoLens, editor tools only with the editor plugin
     (later: edit and python only when the user allows them)."""
-    return [t for t in TOOLS if (not t["lens"] or p.has_lens()) and (not t["editor"] or p.has_plugin())]
+    return [t for t in TOOLS if (not t["lens"] or p.has_lens()) and (not t["editor"] or p.has_plugin())
+            and p.allowed(t["level"])]
+
+
+EDIT_OFF = ("Editing is off for this project. Only the user turns it on: dwookit window (tools > DwoBridge > allow "
+            "editing) or __dwookit.bat bridge allow edit on. Tell the user what you would change instead.")
 
 
 def call_tool(p: Project, name: str, args: dict) -> dict:
     tool = next((t for t in offered(p) if t["name"] == name), None)
     start = time.monotonic()
+    changed: list = []
     if not tool:
-        text, error = f"Unknown tool '{name}'.", True
+        known = next((t for t in TOOLS if t["name"] == name), None)
+        text, error = (EDIT_OFF if known and not p.allowed(known["level"]) else f"Unknown tool '{name}'."), True
     else:
         try:
-            text, error = tool["run"](p, args or {})
+            out = tool["run"](p, args or {})
+            text, error = out[0], out[1]
+            changed = list(out[2]) if len(out) > 2 else []
         except ValueError as e:
             text, error = str(e), True
         except Exception as e:          # an answer, not a dead server
             text, error = f"{type(e).__name__}: {e}", True
     text = cap(text)
-    p.log_call(name, args or {}, text, error, int((time.monotonic() - start) * 1000))
+    p.log_call(name, args or {}, text, error, int((time.monotonic() - start) * 1000), changed)
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
@@ -397,6 +463,18 @@ def call_tool(p: Project, name: str, args: dict) -> dict:
 class Server:
     def __init__(self, p: Project):
         self.p = p
+        self.listed: list[str] | None = None      # the tool names the client last got from tools/list
+
+    def list_changed(self) -> dict | None:
+        """notifications/tools/list_changed once the offered tools differ from what the client listed (the user
+        allowed or stopped editing, installed DwoLens or the editor plugin)."""
+        if self.listed is None:
+            return None
+        now = [t["name"] for t in offered(self.p)]
+        if now == self.listed:
+            return None
+        self.listed = now                         # announce once; the client lists again
+        return {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
 
     def handle(self, msg) -> dict | list | None:
         if isinstance(msg, list):                       # a JSON-RPC batch (older protocol versions)
@@ -414,14 +492,16 @@ class Server:
                 asked = params.get("protocolVersion")
                 return self.result(mid, {
                     "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
-                    "capabilities": {"tools": {"listChanged": False}},
+                    "capabilities": {"tools": {"listChanged": True}},
                     "serverInfo": {"name": SERVER_NAME, "title": "dwookit (DwoBridge)", "version": version()},
                     "instructions": INSTRUCTIONS})
             if method == "ping":
                 return self.result(mid, {})
             if method == "tools/list":
+                tools = offered(self.p)
+                self.listed = [t["name"] for t in tools]
                 return self.result(mid, {"tools": [{k: t[k] for k in ("name", "description", "inputSchema")}
-                                                   for t in offered(self.p)]})
+                                                   for t in tools]})
             if method == "tools/call":
                 return self.result(mid, call_tool(self.p, str(params.get("name") or ""), params.get("arguments") or {}))
             return self.error(mid, -32601, f"Method not found: {method}")
@@ -451,9 +531,11 @@ def serve(p: Project, stdin=None, stdout=None) -> int:
             reply = Server.error(None, -32700, "Parse error")
         else:
             reply = server.handle(msg)
-        if reply is not None:
-            stdout.write(json.dumps(reply, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
-            stdout.flush()
+        note = server.list_changed()
+        for out in (note, reply):
+            if out is not None:
+                stdout.write(json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+        stdout.flush()
     return 0
 
 
@@ -529,7 +611,8 @@ def status(p: Project) -> dict:
     return {"installed": p.installed(), "version": version(), "server": SERVER_NAME, "command": serve_command(p),
             "registered": {a: bool(a in reg) for a in AGENT_NAMES}, "targets": p.targets(),
             "tools": [{"name": t["name"], "level": t["level"], "description": t["description"]} for t in offered(p)],
-            "editor": editor_state_line(p), "calls": p.calls(20), "snippets": snippets(p)}
+            "editor": editor_state_line(p), "allow": {lvl: p.allowed(lvl) for lvl in ("read", "edit", "python")},
+            "calls": p.calls(20), "snippets": snippets(p)}
 
 
 # ------------------------------------------------------------------------------------------------ command line
@@ -537,7 +620,7 @@ def status(p: Project) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("serve", "status", "register", "unregister"):
+    for name in ("serve", "status", "register", "unregister", "allow"):
         sp = sub.add_parser(name)
         sp.add_argument("--project", required=True, type=Path)
         if name == "status":
@@ -546,6 +629,9 @@ def main(argv=None) -> int:
             sp.add_argument("agent", choices=["claude", "show"])
         if name == "unregister":
             sp.add_argument("agent", nargs="?", choices=["claude", "all"], default="all")
+        if name == "allow":
+            sp.add_argument("level", choices=["edit"])
+            sp.add_argument("state", choices=["on", "off"])
     a = ap.parse_args(argv)
     p = Project(a.project)
     if a.cmd == "serve":
@@ -563,6 +649,16 @@ def main(argv=None) -> int:
         print("bridge: DwoBridge is not installed in this project. Install it: __dwookit.bat tool install bridge",
               file=sys.stderr)
         return 1
+    if a.cmd == "allow":
+        p.set_allowed(a.level, a.state == "on")
+        if a.state == "on":
+            print("bridge: editing allowed. Agents can now change the open editor's level and assets (object_set, "
+                  "actor_spawn, actor_delete, bp_compile, pie_start, pie_stop, undo, save). Each change is undoable "
+                  "with Ctrl+Z; nothing is saved unless an agent calls save. Running agents see the new tools after "
+                  "their next call.")
+        else:
+            print("bridge: editing off. Agents can only read.")
+        return 0
     if a.cmd == "register":
         if a.agent == "show":
             for agent, text in snippets(p).items():
@@ -580,6 +676,8 @@ def main(argv=None) -> int:
     print("registered      : " + (", ".join(AGENT_NAMES[x] for x, on in st["registered"].items() if on) or
                                   "none (__dwookit.bat bridge register claude; other agents: bridge register show)"))
     print("tools           : " + ", ".join(t["name"] for t in st["tools"]))
+    print("editing         : " + ("allowed (bridge allow edit off to stop)" if st["allow"]["edit"]
+                                  else "off (bridge allow edit on: agents may then change the open editor)"))
     print(f"editor          : {st['editor']}")
     for c in st["calls"][-5:]:
         print(f"  {c.get('at')} {c.get('tool')} {json.dumps(c.get('args'), ensure_ascii=False)} "

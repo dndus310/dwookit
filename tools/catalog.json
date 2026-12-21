@@ -713,10 +713,10 @@
       "tool": "bridge",
       "station": "ST-5",
       "kind": "build",
-      "status": "planned",
+      "status": "ready",
       "command": "(MCP) object_set, actor_spawn, actor_delete, bp_compile, pie_start, pie_stop, undo, save",
-      "invocation": "Only when the user allows editing; one undoable transaction per call; assets saved only by save. Changes the open level and assets",
-      "output": "changed level and assets, calls.jsonl"
+      "invocation": "Listed only while the user allows editing (window: tools > DwoBridge > allow editing, or bridge allow edit on; the plugin checks it again). Each change is one undoable transaction (undo takes back only DwoBridge's), the editor shows a notification, nothing is saved except by save. Changes the open level and assets",
+      "output": "changed level and assets (unsaved until save), calls.jsonl with the changed packages"
     },
     {
       "id": "bridge-python",

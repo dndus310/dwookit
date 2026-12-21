@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -2808,6 +2810,10 @@ class CatalogAndConfigTests(unittest.TestCase):
 
 # =============================================================================== DwoBridge (MCP server)
 
+def bm_catalog():
+    return json.loads((TOOLS / "catalog.json").read_text(encoding="utf-8"))["tools"]
+
+
 class BridgeTests(TempDir):
     """tools/bridge_mcp.py: the MCP messages, the tools a project gets, the call log, registration."""
 
@@ -2976,7 +2982,8 @@ class BridgeTests(TempDir):
         for ready in ("bridge-install", "bridge-server", "bridge-register", "bridge-offline-read", "bridge-agent-skill"):
             self.assertEqual(ids.get(ready), "ready", ready)
         self.assertEqual(ids.get("bridge-editor-read"), "ready")
-        self.assertEqual(ids.get("bridge-editor-edit"), "planned")
+        self.assertEqual(ids.get("bridge-editor-edit"), "ready")
+        self.assertEqual(ids.get("bridge-python"), "planned")
         self.assertTrue(any(c["tool"] == "bridge" for c in catalog["commands"]))
         self.assertIn("'Plugins/__DwoBridge/'", main)                       # hidden from git
         # the editor plugin: editor only, loopback only, token and Origin checked, the tools the server lists
@@ -3055,6 +3062,59 @@ class BridgeTests(TempDir):
         self.assertEqual(res["content"][0]["text"], "No asset at /Game/X")
         res = bm.call_tool(p, "asset_info", {"path": "/Game/X"})
         self.assertIn("refused the call (401)", res["content"][0]["text"])
+
+    EDIT = ["object_set", "actor_spawn", "actor_delete", "bp_compile", "pie_start", "pie_stop", "undo", "save"]
+
+    def test_edit_tools_only_when_the_user_allows_them(self):
+        bm, p, seen = self.editor(lambda body: (200, {"ok": True, "result": {
+            "object": "PointLight", "set": {"Intensity": "2.0"}, "changed": ["/Game/Lvl"], "undo": "DwoBridge: object_set PointLight"}}))
+        names = [t["name"] for t in bm.offered(p)]
+        self.assertFalse(set(self.EDIT) & set(names))                   # off by default: not listed
+        res = bm.call_tool(p, "object_set", {"object": "PointLight", "values": {"Intensity": 2}})
+        self.assertTrue(res["isError"])                                  # and refused by name, without asking the editor
+        self.assertIn("Editing is off", res["content"][0]["text"])
+        self.assertEqual(seen, [])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(bm.main(["allow", "edit", "on", "--project", str(p.root)]), 0)
+        self.assertIn("editing allowed", out.getvalue())
+        self.assertEqual(json.loads((p.forge / "bridge.json").read_text(encoding="utf-8"))["allow"], {"edit": True})
+        self.assertEqual([t["name"] for t in bm.offered(p)][-8:], self.EDIT)
+        res = bm.call_tool(p, "object_set", {"object": "PointLight", "values": {"Intensity": 2}})
+        self.assertFalse(res["isError"])
+        self.assertEqual(seen[-1][2]["tool"], "object_set")
+        call = json.loads((p.forge / "data" / "bridge" / "calls.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(call["changed"], ["/Game/Lvl"])                 # the window shows what an edit changed
+        self.assertTrue(bm.status(p)["allow"]["edit"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            bm.main(["allow", "edit", "off", "--project", str(p.root)])
+        self.assertFalse(set(self.EDIT) & {t["name"] for t in bm.offered(p)})
+
+    def test_the_agent_hears_when_the_tools_change(self):
+        bm, p, _ = self.editor(lambda body: (200, {"ok": True, "result": {}}))
+
+        def lines():
+            yield json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}).encode()
+            yield json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).encode()
+            p.set_allowed("edit", True)                                  # the user ticks "allow editing" meanwhile
+            yield json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "dwookit_status", "arguments": {}}}).encode()
+            yield json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}).encode()
+            yield json.dumps({"jsonrpc": "2.0", "id": 5, "method": "ping"}).encode()
+
+        out = io.BytesIO()
+        bm.serve(p, stdin=lines(), stdout=out)
+        msgs = [json.loads(l) for l in out.getvalue().decode("utf-8").splitlines()]
+        self.assertTrue(msgs[0]["result"]["capabilities"]["tools"]["listChanged"])
+        self.assertEqual([m.get("id", m.get("method")) for m in msgs], [1, 2, "notifications/tools/list_changed", 3, 4, 5])
+        self.assertIn("save", [t["name"] for t in msgs[4]["result"]["tools"]])
+
+    def test_edit_tools_in_the_plugin(self):
+        cpp = (ROOT / "plugin" / "DwoBridge" / "Source" / "DwoBridge" / "Private" / "DwoBridgeTools.cpp").read_text(encoding="utf-8")
+        for name in self.EDIT:
+            self.assertIn(f'TEXT("{name}")', cpp)
+        for needle in ("EditAllowed(OutError)", "FScopedTransaction", "StartsWith(TransactionPrefix)", "editor-task.json",
+                       "IsPlaySessionInProgress", "SavePackages(ToSave, true)", "AddNotification"):
+            self.assertIn(needle, cpp)
+        self.assertEqual(next(c for c in bm_catalog() if c["id"] == "bridge-editor-edit")["status"], "ready")
 
     def test_log_tail_continues_where_it_stopped(self):
         def reply(body):

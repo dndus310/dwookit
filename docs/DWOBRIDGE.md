@@ -115,7 +115,7 @@ Remote Control은 켜면 웹 서버(기본 30010)가 열리고 **아무 객체�
 - **에디터 메뉴:** 공용 dwookit 메뉴에 DwoBridge 섹션. 상태 한 줄, 허용 수준 바꾸기, 최근 호출 열기, 서버 다시 시작. 블루프린트 편집기 툴바 메뉴만으로는 레벨 작업 중에 찾기 어려우므로, 레벨 편집기 툴바에도 같은 dwookit 메뉴를 둘지 정합니다(결정 6).
 - 문구는 UX-WRITING을 따릅니다. "연결"은 프로젝트 연결에 쓰는 말이므로, 여기서는 "에이전트 등록", "에디터 실행 중"처럼 씁니다.
 
-## 9. 카탈로그 등록안 (모두 `tool: bridge`, `status: planned`)
+## 9. 카탈로그 등록안 (모두 `tool: bridge`. 지금 상태는 [tools/catalog.json](../tools/catalog.json))
 
 | id | station | kind | command | output |
 |---|---|---|---|---|
@@ -132,6 +132,8 @@ Remote Control은 켜면 웹 서버(기본 30010)가 열리고 **아무 객체�
 1단계 완료 (2026-12-21): 12의 결정 1~3은 추천안대로 두고 만들었습니다(이름 DwoBridge, MCP 서버는 DwoBridge 하나로 하고 DwoLens 조회는 `ctx` 명령 출력을 읽음, 지금은 읽기 도구만). 에이전트는 `__dwookit.bat bridge serve`로 시작하고, 실행 파일이 이 명령만 Python으로 바로 넘깁니다. 화면(도구 › DwoBridge)과 README 절도 1단계에 넣었습니다(4의 일부). QA 프로젝트에서 Claude Code 등록 → `claude mcp list` 연결됨 → 실제 호출 → 제거·연결 해제 때 등록이 빠지는 것까지 확인했습니다.
 
 2단계 완료 (2026-12-22): `plugin/DwoBridge`(HTTPServer, 127.0.0.1, 토큰, `Origin` 거부, 바인드 주소 확인)와 읽기 도구 6개. 에디터 도구는 플러그인이 설치되어 있으면 항상 목록에 두고, 에디터가 꺼져 있으면 그렇다고 답합니다(에디터를 켜고 끌 때마다 도구 목록이 바뀌면 에이전트가 새 세션을 열어야 하므로). 응답은 플러그인이 JSON으로 주고 MCP 서버가 그대로 넘깁니다(`log_tail`만 줄 글). QA 프로젝트에서 Claude Code가 "레벨의 라이트와 세기"를 `editor_state` → `level_actors` → `object_get`(컴포넌트)로 답했습니다.
+
+3단계 완료 (2026-12-22): 편집 도구 8개. 허용은 `__dwookit/bridge.json`의 `"allow": {"edit": true}`이고, 사용자만 바꿉니다(창의 "편집 허용" 체크, `bridge allow edit on|off`). MCP 도구로는 바꿀 수 없습니다. 꺼져 있으면 MCP 서버가 편집 도구를 목록에 올리지 않고, 이름으로 불러도 "편집이 꺼져 있음"으로 답합니다. 플러그인도 호출마다 다시 확인합니다(`endpoint.json`의 토큰은 같은 PC의 다른 프로그램도 읽을 수 있으므로). 허용이 바뀌면 MCP 서버가 다음 응답 앞에 `notifications/tools/list_changed`를 보내 에이전트가 목록을 다시 받습니다. 편집은 호출마다 트랜잭션 하나(`DwoBridge: <도구> <대상>`)이고, 에디터에 알림을 띄웁니다. `undo`는 마지막 트랜잭션이 DwoBridge의 것일 때만 되돌립니다(사용자가 한 변경은 거부). `save`만 저장하며, 한 번도 저장하지 않은 패키지(새 맵 등)는 저장하지 않습니다. PIE 중에는 편집 도구를 거부하고(`pie_*` 제외), 에디터 메뉴 작업(`editor-task.json`)이 이 에디터를 닫으려는 중이면 거부합니다. 호출 기록에 바뀐 패키지(`changed`)를 남기고 창에서 보여 줍니다. QA 프로젝트(World Partition 레벨)에서 Claude Code(Haiku)가 "PlayerStart 300 위에 포인트 라이트를 놓고 세기 8000, 저장하지 말 것"과 "DirectionalLight 세기를 5로 바꿨다가 되돌리고 확인"을 해냈습니다. 검증 중 고친 것: 숫자 속성에 `"abc"`가 0으로 들어가던 것(이제 값을 따로 읽어 보고 맞을 때만 넣음), 짧은 클래스 이름 조회가 엔진 경고와 콜스택을 로그에 남기던 것, 액터 편집의 `changed`가 맵 패키지로 나오던 것(액터의 외부 패키지로), 컴포넌트를 클래스나 속성 이름으로 찾지 못하던 것. DwoAssist 정리 중 거부, 에디터 메뉴의 DwoBridge 섹션(8), Python 수준은 아직입니다.
 
 1. 에디터 없는 서버: `bridge_mcp.py`(MCP stdio, `dwookit_status`, `bp_*`), `bridge register claude`, `Register-Tool`. 테스트: MCP 초기화·도구 목록·호출 왕복, 허용 수준별 목록.
 2. 플러그인 읽기 도구: HTTP 엔드포인트, 토큰, `endpoint.json`, loopback 확인, `Origin` 거부, 읽기 도구.
