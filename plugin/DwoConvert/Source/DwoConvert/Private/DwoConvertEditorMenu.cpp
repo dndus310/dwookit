@@ -319,7 +319,7 @@ namespace
 			FText::Format(LOCTEXT("MigrateConfirm",
 				"{0}을(를) C++로 전환합니다.\n\n"
 				"에디터를 닫은 뒤 dwookit 창에서 차례로 진행하고, 끝나면 에디터를 다시 엽니다 (몇 분 걸립니다).\n"
-				"1. 블루프린트 분석과 C++ 생성 (Source/<모듈>/DwoNative, 필요하면 Build.cs에 모듈 추가)\n"
+				"1. 블루프린트 분석과 C++ 생성 (Source/<모듈>/DwoNative, 필요하면 Build.cs에 모듈 추가. C++ 모듈이 없는 프로젝트는 모듈을 새로 만들고 .uproject에 등록)\n"
 				"2. C++ 빌드\n"
 				"3. 블루프린트를 생성한 C++ 클래스로 전환 (먼저 백업, 값이 하나라도 다르면 저장하지 않음)\n"
 				"4. 전환 전후 동작 비교\n\n"

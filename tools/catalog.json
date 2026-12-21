@@ -536,7 +536,7 @@
       "status": "ready",
       "command": "convert generate",
       "invocation": "convert_native.py generate",
-      "output": "Source/<Module>/DwoNative/<Name>/<Class>.h/.cpp, DwoNativeLiterals.h, <Name>.native.json, modules added to <Module>.Build.cs (backup kept)"
+      "output": "Source/<Module>/DwoNative/<Name>/<Class>.h/.cpp, DwoNativeLiterals.h, <Name>.native.json, modules added to <Module>.Build.cs (backup kept); a Blueprint-only project first gets its C++ module (Source/<Project>*.Target.cs, Source/<Project>/, .uproject Modules, backup kept)"
     },
     {
       "id": "convert-rebase",

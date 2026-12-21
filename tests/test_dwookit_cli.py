@@ -850,6 +850,56 @@ class ForgeCliTests(unittest.TestCase):
         self.assertEqual(tools["convert"]["reason"], "editor-menu-missing", "a binary-only copy from before the editor menu")
         self.assertEqual(tools["convert"]["detail"], "editor menu: off")
 
+    def test_convert_generate_makes_the_module_of_a_blueprint_only_project(self):
+        # FirstFPS: a Blueprint-only project had nowhere to put the generated class
+        uproject = self.project / "Game.uproject"
+        uproject.write_text('{\n\t"FileVersion": 3,\n\t"EngineAssociation": "5.7",\n\t"Category": "",\n'
+                            '\t"Plugins": [\n\t\t{\n\t\t\t"Name": "ModelingToolsEditorMode",\n\t\t\t"Enabled": true\n\t\t}\n\t]\n}\n',
+                            encoding="utf-8-sig")
+        names = ["New-GameModule", "Add-UprojectModule", "Write-ProjectText", "Get-NativeArg", "Say", "Fail"]
+        body = ("$NativeDir = Join-Path $ForgeDir 'native'\n"
+                "$u = [pscustomobject]@{ Path = '" + str(uproject) + "'; Name = 'Game'; Json = (Get-Content -Raw -Encoding UTF8 '" + str(uproject) + "' | ConvertFrom-Json) }\n"
+                "Write-Output \"module=$(New-GameModule $u)\"")
+        code, out = self.ps_functions(names, body)
+        self.assertEqual(code, 0, out)
+        self.assertIn("module=Game", out)
+        src = self.project / "Source"
+        for rel in ("Game.Target.cs", "GameEditor.Target.cs", "Game/Game.Build.cs", "Game/Game.h", "Game/Game.cpp"):
+            self.assertTrue((src / rel).exists(), rel)
+        self.assertIn("TargetType.Editor", (src / "GameEditor.Target.cs").read_text(encoding="utf-8"))
+        self.assertIn('ExtraModuleNames.Add("Game")', (src / "Game.Target.cs").read_text(encoding="utf-8"))
+        self.assertIn("IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, Game, \"Game\")",
+                      (src / "Game/Game.cpp").read_text(encoding="utf-8"))
+        raw = uproject.read_bytes()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "the .uproject keeps its BOM")
+        text = uproject.read_text(encoding="utf-8-sig")
+        doc = json.loads(text)
+        self.assertEqual(doc["Modules"], [{"Name": "Game", "Type": "Runtime", "LoadingPhase": "Default"}])
+        self.assertEqual([p["Name"] for p in doc["Plugins"]], ["ModelingToolsEditorMode"])
+        self.assertIn('\t"Modules": [\n\t\t{\n\t\t\t"Name": "Game",', text, "the engine's formatting")
+        backups = list((self.project / "__dwookit" / "native" / "backup").glob("*-module/Game.uproject"))
+        self.assertEqual(len(backups), 1, "the .uproject is backed up first")
+        # again: an existing module file and the Modules entry are kept, nothing is listed twice
+        write(src / "Game" / "Game.Build.cs", "// mine\n")
+        body2 = body.replace("Write-Output", "$null = New-GameModule $u; Write-Output")
+        code, out = self.ps_functions(names, body2)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(json.loads(uproject.read_text(encoding="utf-8-sig"))["Modules"]), 1)
+        self.assertEqual((src / "Game" / "Game.Build.cs").read_text(encoding="utf-8"), "// mine\n")
+        # an empty Modules list, an editor module only, no Plugins: the entry goes in and the file stays valid
+        for start in ('{\n\t"FileVersion": 3,\n\t"Modules": []\n}', '{\n\t"FileVersion": 3,\n\t"EngineAssociation": "5.7"\n}',
+                      '{\n\t"FileVersion": 3,\n\t"Modules": [\n\t\t{\n\t\t\t"Name": "Tools",\n\t\t\t"Type": "Editor"\n\t\t}\n\t]\n}'):
+            uproject.write_text(start, encoding="utf-8")
+            code, out = self.ps_functions(["Add-UprojectModule", "Write-ProjectText"],
+                                          f"Add-UprojectModule '{uproject}' 'Game'")
+            self.assertEqual(code, 0, out)
+            mods = json.loads(uproject.read_text(encoding="utf-8"))["Modules"]
+            self.assertIn({"Name": "Game", "Type": "Runtime", "LoadingPhase": "Default"}, mods, start)
+        # a project name that cannot name a module asks for --module
+        code, out = self.ps_functions(names, body.replace("Name = 'Game'", "Name = 'My-Game'"))
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("--module", out)
+
     def test_bp_refresh_brings_in_an_export_made_in_the_editor(self):
         # DwoLens's editor menu exports the open Blueprint into a scratch folder; bp refresh --from takes it in
         self.connect_fake()

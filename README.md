@@ -6,7 +6,7 @@
 |---|---|---|
 | **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
 | **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas`, `Plugins/__DwoCanvasRuntime` (숨김) |
-| **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs` |
+| **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs`. 블루프린트 전용 프로젝트는 C++ 모듈(`Source/`, `.uproject`의 `Modules`)을 새로 만듦 |
 | **DwoAssist** | 가지고 계신 **Blueprint Assist**(fpwong의 Fab 유료 플러그인, dwookit에 들어 있지 않음)로 블루프린트의 모든 그래프를 정리하거나, 정리 안 된 그래프를 찾음(바꾸지 않음). 블루프린트 편집기의 dwookit 메뉴, 콘텐츠 브라우저 우클릭(여러 개), 에디터 콘솔 `DwoAssist.Format`·`DwoAssist.Check` | `Plugins/__DwoAssist` (숨김, 에디터 전용), 프로젝트·엔진에 Blueprint Assist가 없으면 `Plugins/__BlueprintAssist` (사용자 사본, 숨김). **프로젝트를 바꿈**: 정리를 실행한 블루프린트(저장) |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
 
@@ -548,6 +548,8 @@ __dwookit.bat live off | status | rebuild
 C++를 새로 만들면 빌드와 에디터 재시작이 필요하므로, 에디터를 닫아야 하는 단계는 메뉴가 작업 파일(`__dwookit/data/editor-task.json`)을 쓰고 별도 창에서 `__dwookit.bat editor-task`를 실행합니다. 이 명령은 에디터가 닫히기를 기다렸다가 단계를 실행하고(실패하면 그 단계에서 멈춤), 결과를 `editor-task.result.json`에 남긴 뒤 에디터를 다시 엽니다. 다시 열린 에디터는 결과를 알림으로 보여 주고 보고서를 열 수 있게 합니다. 시작하기 전에 저장하지 않은 변경을 저장할지 묻습니다.
 
 블루프린트(액터·컴포넌트, 위젯, 애니메이션 블루프린트)의 구성 요소, 값, 노드 로직을 C++ 부모 클래스로 옮기고, 원래 블루프린트를 그 클래스를 상속하도록 바꿉니다(rebase). 에셋, 참조, 레벨에 놓인 인스턴스, 옮기지 못한 로직은 블루프린트에 그대로 남아 계속 동작합니다.
+
+**블루프린트 전용 프로젝트**: C++ 모듈이 없으면 `convert generate`가 에디터의 "새 C++ 클래스"와 같은 모듈을 만듭니다. 만드는 것은 `Source/<프로젝트>.Target.cs`, `Source/<프로젝트>Editor.Target.cs`, `Source/<프로젝트>/`(Build.cs, 모듈 파일), `.uproject`의 `Modules` 항목입니다. `.uproject`는 먼저 `__dwookit/native/backup/<시각>-module/`에 백업하고, 이미 있는 파일은 그대로 둡니다. 빈 모듈은 바로 빌드하므로(1분 안팎) 컴파일 전에 다른 블루프린트도 이어서 생성할 수 있습니다. 이때부터 C++ 프로젝트가 되어 에디터를 열기 전에 빌드(`compile`)해야 합니다. 프로젝트 이름이 모듈 이름이 될 수 없으면(`-` 등) `--module <이름>`으로 정합니다. `convert restore`는 이 모듈을 지우지 않습니다.
 
 ```bat
 __dwookit.bat convert plan     /Game/Props/BP_JumpPad        :: 무엇이 C++로 가고 무엇이 왜 남는지

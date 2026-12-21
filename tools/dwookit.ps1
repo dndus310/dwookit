@@ -1,7 +1,8 @@
 # dwookit control script. Runs from the dwookit install folder (a git clone or an extracted zip);
 # invoked by dwookit.bat, the GUI, or the project's __dwookit.bat launcher.
 # Windows PowerShell 5.1 compatible. Never modifies tracked project files, except DwoConvert, which the user runs
-# to migrate a Blueprint (it backs the asset up, writes Source\<Module>\DwoNative\ and adds modules to Build.cs).
+# to migrate a Blueprint (it backs the asset up, writes Source\<Module>\DwoNative\ and adds modules to Build.cs; a
+# Blueprint-only project first gets a C++ module: Source\ and a Modules entry in the .uproject, backed up).
 #
 # dwookit is a launcher: 'connect' prepares a project, then tools are installed, updated and removed one by one
 # ('tool install|update|remove <id>', 'tools' lists versions and updates):
@@ -2259,22 +2260,23 @@ function Get-PlayModes {
                        engine = $engine.Version; stateMonitor = $smMode; port = 47731; modes = $list }
 }
 
-function Invoke-EditorBuild($UProject, $Engine, [string]$Config) {
-    # Compiles the editor target in a configuration so standalone and PIE can run in it (play --build).
+function Invoke-EditorBuild($UProject, $Engine, [string]$Config, [string]$Who = 'play') {
+    # Compiles the editor target in a configuration so standalone and PIE can run in it (play --build); also the new
+    # module of a Blueprint-only project (convert generate).
     $cfg = Get-Config
     $target = Get-EditorTarget $UProject
     $logDir = Join-Path $DataDir 'logs'
     New-Item -ItemType Directory -Force $logDir | Out-Null
-    $log = Join-Path $logDir "play-build-$Config-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
+    $log = Join-Path $logDir "$(($Who -split ' ')[0])-build-$Config-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
     $buildBat = Join-Path $Engine.Root 'Engine\Build\BatchFiles\Build.bat'
     $timeout = [int](Get-ConfigValue $cfg.build 'compileTimeoutMinutes' 60)
     $stall = [int](Get-ConfigValue $cfg.build 'memoryStallSeconds' 180)
     $ubtArgs = "$target Win64 $Config -Project=`"$($UProject.Path)`" -WaitMutex -NoHotReloadFromIDE"
-    Say "play: compiling $target Win64 $Config before starting it (log $log)..."
+    Say "${Who}: compiling $target Win64 $Config$(if ($Who -eq 'play') { ' before starting it' }) (log $log)..."
     $code = Invoke-Logged $buildBat $ubtArgs $log $timeout $stall
     if ($code -eq -2) {
         $jobs = Get-BuildJobs
-        Say "play: no compile started for $stall s (Unreal Build Accelerator waiting for free memory). Building again without it, $jobs at a time."
+        Say "${Who}: no compile started for $stall s (Unreal Build Accelerator waiting for free memory). Building again without it, $jobs at a time."
         $code = Invoke-Logged $buildBat "$ubtArgs -NoUBA -MaxParallelActions=$jobs" $log $timeout
     }
     if ($code -ne 0) {
@@ -2282,7 +2284,7 @@ function Invoke-EditorBuild($UProject, $Engine, [string]$Config) {
         foreach ($e in $errors) { Say "  $e" }
         Fail "Compiling $target $Config failed (exit $code). Log: $log"
     }
-    Say "play: $target $Config compiled."
+    Say "${Who}: $target $Config compiled."
 }
 
 # Starts a program that must outlive this command. The dwookit window runs every command in a job object that kills
@@ -2728,7 +2730,8 @@ function Invoke-Bp {
 #   convert plan <bp>                 export it and show what moves to C++, and why the rest stays in Blueprint
 #   convert generate <bp> [--module M] [--class-name N] [--no-export]
 #                                    Source\<Module>\DwoNative\<Name>\ (your code from now on: commit it) and the
-#                                    modules it needs in <Module>.Build.cs (a backup is kept)
+#                                    modules it needs in <Module>.Build.cs (a backup is kept); a Blueprint-only
+#                                    project first gets the module (New-GameModule, --module names it)
 #   compile                          build the editor target with the new class
 #   convert rebase <bp> [--dry-run] [--force]
 #                                    back up the .uasset, rebase, verify; the backup goes back when it fails
@@ -2769,8 +2772,8 @@ function Get-GameModule($UProject, $Target = $null, [switch]$Planning) {
     if ($chosen) { return $chosen }
     $runtime = @($UProject.Json.Modules | Where-Object { "$($_.Type)" -eq 'Runtime' } | ForEach-Object { "$($_.Name)" })
     if (-not $runtime.Count) {
-        # plan only names the module (its export macro); a Blueprint-only project can still see what would move
-        if ($Planning) { Say "No runtime C++ module yet: the plan names the module '$($UProject.Name)'. Add C++ to the project (File > New C++ Class in the editor) before convert generate."; return $UProject.Name }
+        # plan only names the module (its export macro); generate makes it (New-GameModule)
+        if ($Planning) { Say "No runtime C++ module yet: convert generate makes the module '$($UProject.Name)' (Source\$($UProject.Name)\, listed in the .uproject)."; return $UProject.Name }
         Fail 'This project has no runtime C++ module. Add C++ to it first (File > New C++ Class in the editor), then try again.'
     }
     if ($Target -and (Test-Path $Target.Export)) {
@@ -2782,6 +2785,97 @@ function Get-GameModule($UProject, $Target = $null, [switch]$Planning) {
     $named = $runtime | Where-Object { $_ -eq $UProject.Name }
     if ($named) { return @($named)[0] }
     return $runtime[0]
+}
+
+function New-GameModule($UProject) {
+    # A Blueprint-only project gets the C++ module the editor's File > New C++ Class makes: <Name>.Target.cs and
+    # <Name>Editor.Target.cs, Source\<Name>\ (Build.cs, the primary game module) and its Modules entry in the .uproject
+    # (backed up first). Files already there are kept. Returns the module name.
+    $name = Get-NativeArg '--module'
+    if (-not $name) { $name = $UProject.Name }
+    if ($name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+        Fail "The project name '$name' cannot name a C++ module. Pass one: convert generate <Blueprint> --module <Name> (letters, digits, _)."
+    }
+    $src = Join-Path $Project 'Source'
+    $dir = Join-Path $src $name
+    $bk = Join-Path $NativeDir ('backup\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-module')
+    New-Item -ItemType Directory -Force $dir, $bk | Out-Null
+    Copy-Item $UProject.Path (Join-Path $bk (Split-Path -Leaf $UProject.Path)) -Force
+    $files = [ordered]@{}
+    if (-not (Get-ChildItem $src -Filter '*.Target.cs' -File -ErrorAction SilentlyContinue)) {
+        foreach ($t in @(@($UProject.Name, 'Game'), @("$($UProject.Name)Editor", 'Editor'))) {
+            $files["$($t[0]).Target.cs"] = @'
+using UnrealBuildTool;
+using System.Collections.Generic;
+
+public class {0}Target : TargetRules
+{{
+	public {0}Target(TargetInfo Target) : base(Target)
+	{{
+		Type = TargetType.{1};
+		DefaultBuildSettings = BuildSettingsVersion.Latest;
+		ExtraModuleNames.Add("{2}");
+	}}
+}}
+'@ -f $t[0], $t[1], $name
+        }
+    }
+    $files["$name\$name.Build.cs"] = @'
+using UnrealBuildTool;
+
+public class {0} : ModuleRules
+{{
+	public {0}(ReadOnlyTargetRules Target) : base(Target)
+	{{
+		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		PublicDependencyModuleNames.AddRange(new string[] {{ "Core", "CoreUObject", "Engine", "InputCore" }});
+	}}
+}}
+'@ -f $name
+    $files["$name\$name.h"] = "#pragma once`r`n`r`n#include `"CoreMinimal.h`"`r`n"
+    $files["$name\$name.cpp"] = "#include `"$name.h`"`r`n#include `"Modules/ModuleManager.h`"`r`n`r`nIMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, $name, `"$name`");`r`n"
+    $made = @()
+    foreach ($rel in $files.Keys) {
+        $path = Join-Path $src $rel
+        if (Test-Path $path) { continue }
+        [IO.File]::WriteAllText($path, ($files[$rel] -replace "(?<!`r)`n", "`r`n"), $Utf8)
+        $made += "Source\$rel"
+    }
+    if (-not (@($UProject.Json.Modules) | Where-Object { $_ -and "$($_.Name)" -eq $name })) {
+        Add-UprojectModule $UProject.Path $name
+        $made += "$(Split-Path -Leaf $UProject.Path) (Modules: $name)"
+    }
+    Say "Blueprint-only project: made the C++ module '$name' (the project builds from now on):"
+    foreach ($m in $made) { Say "  $m" }
+    Say "  .uproject backup: $bk"
+    return $name
+}
+
+function Add-UprojectModule([string]$Path, [string]$Name) {
+    # Adds a runtime module to the .uproject's Modules as text, so the rest keeps the engine's formatting and BOM.
+    $text = [IO.File]::ReadAllText($Path)
+    $nl = if ($text -match "`r`n") { "`r`n" } else { "`n" }
+    $ind = if ($text -match '(?m)^([ \t]+)"FileVersion"') { $Matches[1] } else { "`t" }
+    $i2 = $ind + $ind; $i3 = $i2 + $ind
+    $obj = $i2 + '{' + $nl + $i3 + '"Name": "' + $Name + '",' + $nl + $i3 + '"Type": "Runtime",' + $nl +
+           $i3 + '"LoadingPhase": "Default"' + $nl + $i2 + '}'
+    $empty = [regex]::Match($text, '"Modules"\s*:\s*\[\s*\]')
+    $list = [regex]::Match($text, '"Modules"\s*:\s*\[')
+    $plugins = [regex]::Match($text, '(?m)^[ \t]*"Plugins"\s*:')
+    if ($empty.Success) {
+        $text = $text.Remove($empty.Index, $empty.Length).Insert($empty.Index, '"Modules": [' + $nl + $obj + $nl + $ind + ']')
+    } elseif ($list.Success) {
+        $at = $list.Index + $list.Length
+        $text = $text.Insert($at, $nl + $obj + ',')
+    } elseif ($plugins.Success) {
+        $text = $text.Insert($plugins.Index, $ind + '"Modules": [' + $nl + $obj + $nl + $ind + '],' + $nl)
+    } else {
+        $end = $text.LastIndexOf('}')
+        $last = $text.Substring(0, $end).TrimEnd().Length
+        $text = $text.Insert($last, ',' + $nl + $ind + '"Modules": [' + $nl + $obj + $nl + $ind + ']')
+    }
+    $null = $text | ConvertFrom-Json   # stop with an error rather than write a broken .uproject
+    Write-ProjectText $Path $text
 }
 
 function Get-NativeTarget([string]$Arg) {
@@ -3045,7 +3139,15 @@ function Invoke-Native {
         'generate' {
             # --no-export: use the current export (after one bp export of everything, for several Blueprints in a row)
             if ($Rest -notcontains '--no-export' -or -not (Test-Path $target.Export)) { Update-NativeExport $target }
-            $module = Get-GameModule $uproject $target
+            $hasRuntime = @($uproject.Json.Modules | Where-Object { "$($_.Type)" -eq 'Runtime' }).Count -gt 0
+            if ($hasRuntime) { $module = Get-GameModule $uproject $target }
+            else {
+                $module = New-GameModule $uproject
+                # Exports load the project's modules (Assert-ModulesBuilt): build the empty one now, so another
+                # Blueprint can be generated before the next compile (the editor menu generates several, then compiles once)
+                $uproject = Get-UProject
+                Invoke-EditorBuild $uproject (Resolve-Engine $uproject.Json.EngineAssociation) 'Development' 'convert generate'
+            }
             $out = Join-Path $Project "Source\$module\DwoNative\$($target.Name)"
             $pyArgs = @($py, 'generate', $target.Export, '--module', $module, '--out', $out)
             $cls = Get-NativeArg '--class-name'

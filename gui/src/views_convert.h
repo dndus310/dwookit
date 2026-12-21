@@ -164,7 +164,7 @@ static bool NeedsInstall(App& app)
 	{
 		if (EmptyState(ICON_CODE, "DwoConvert가 설치되지 않았습니다",
 		               "블루프린트의 노드를 C++ 부모 클래스로 옮기고, 블루프린트를 그 클래스를 상속하게 바꾼 뒤 전후 동작을 비교합니다. "
-		               "프로젝트를 바꾸는 도구입니다(블루프린트는 백업 후 저장, Source/<모듈>/DwoNative, Build.cs). 블루프린트 목록은 DwoLens의 내보내기를 씁니다.",
+		               "프로젝트를 바꾸는 도구입니다(블루프린트는 백업 후 저장, Source/<모듈>/DwoNative, Build.cs. 블루프린트 전용 프로젝트에는 C++ 모듈과 .uproject 모듈 항목을 만듦). 블루프린트 목록은 DwoLens의 내보내기를 씁니다.",
 		               app.attached ? "설치" : nullptr) && !app.runner.running)
 			app.Run("tool install convert");
 		if (!app.attached) TextDim("먼저 런처에서 프로젝트를 연결하세요.");
