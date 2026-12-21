@@ -81,6 +81,7 @@ function Install-BaCopy($Ba) {
     if (Test-Path $BaDest) { Remove-Folder $BaDest 'Plugins\__BlueprintAssist' }
     New-Item -ItemType Directory -Force $BaDest | Out-Null
     Get-ChildItem -Force $Ba.Dir | Where-Object { $_.Name -notin @('Intermediate', 'Saved', '.git') } | ForEach-Object { Copy-Item -Recurse $_.FullName $BaDest }
+    Set-PluginRulesTime $BaDest
     [IO.File]::WriteAllText((Join-Path $BaDest $Marker), "Your Blueprint Assist, copied by dwookit (DwoAssist) from $($Ba.Dir). Removed by '__dwookit.bat tool remove assist'.`n", $Utf8)
     New-Item -ItemType Directory -Force $AppDataDir | Out-Null
     Write-Json $AssistPcFile ([ordered]@{ blueprintAssistFrom = $Ba.Dir; version = $Ba.Version; savedAt = (Get-Date).ToString('o') })
@@ -96,6 +97,7 @@ function Install-Assist($Engine) {
     }
     New-Item -ItemType Directory -Force $AssistDest | Out-Null
     Get-ChildItem $build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $AssistDest }
+    Set-PluginRulesTime $AssistDest
     $upluginPath = Join-Path $AssistDest 'DwoAssist.uplugin'
     $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
     $uplugin | Add-Member -NotePropertyName Installed -NotePropertyValue $false -Force

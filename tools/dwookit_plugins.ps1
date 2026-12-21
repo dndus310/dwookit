@@ -124,6 +124,14 @@ function Get-PluginBuild($Engine, [string]$Name = 'DwoLensInspector', [string]$M
     return [pscustomobject]@{ Dir = $cache; Hash = $hash }
 }
 
+function Set-PluginRulesTime([string]$Dest) {
+    # Copy-Item keeps a file's write time, and UnrealBuildTool recompiles a project's module rules only when a
+    # *.Build.cs is newer than its rules assembly. A changed Build.cs that is older than the project's last build
+    # would be ignored (its new module dependencies missing at link time), so installed ones count as written now.
+    $now = Get-Date
+    Get-ChildItem -Recurse -File -Filter *.Build.cs $Dest -ErrorAction SilentlyContinue | ForEach-Object { $_.LastWriteTime = $now }
+}
+
 function Copy-PluginExtras([string]$Name, [string]$Dest) {
     # BuildPlugin packages only Binaries, Source, Content, Resources and what FilterPlugin.ini lists. Everything else
     # the plugin ships next to them is needed at run time too: Config\Engine.ini carries [CoreRedirects],

@@ -351,6 +351,7 @@ function Install-Plugin($Build) {
     Remove-Plugin
     New-Item -ItemType Directory -Force $PluginDest | Out-Null
     Get-ChildItem $Build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $PluginDest }
+    Set-PluginRulesTime $PluginDest
     $upluginPath = Join-Path $PluginDest 'DwoLensInspector.uplugin'
     $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
     $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue ($menu -or (Test-LiveEnabled)) -Force
@@ -455,6 +456,7 @@ function Install-StateMonitor($Engine, [bool]$Runtime) {
     # Installed as a source plugin with prebuilt editor binaries: the editor opens without compiling, and
     # packaging (including Blueprint-only projects) builds a game target that contains DwoStateMonitor.
     Get-ChildItem $build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $SmDest }
+    Set-PluginRulesTime $SmDest
     Copy-PluginExtras 'DwoStateMonitor' $SmDest   # Config\Engine.ini: CoreRedirects /Script/StateMonitor -> /Script/DwoStateMonitor
     $upluginPath = Join-Path $SmDest 'DwoStateMonitor.uplugin'
     $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
@@ -632,6 +634,7 @@ function Sync-CanvasRuntime([switch]$Always) {
 function Install-CanvasPlugin($Build, [string]$Name, [string]$Dest, [bool]$EnabledByDefault, [string]$Note) {
     New-Item -ItemType Directory -Force $Dest | Out-Null
     Get-ChildItem $Build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $Dest }
+    Set-PluginRulesTime $Dest
     Copy-PluginExtras $Name $Dest     # Config\ (CoreRedirects), Schema\, Samples\, Tools\, README
     $upluginPath = Join-Path $Dest "$Name.uplugin"
     $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
@@ -1303,6 +1306,7 @@ function Install-Convert($Engine) {
     }
     New-Item -ItemType Directory -Force $ConvertDest | Out-Null
     Get-ChildItem $build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $ConvertDest }
+    Set-PluginRulesTime $ConvertDest
     $upluginPath = Join-Path $ConvertDest 'DwoConvert.uplugin'
     $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
     $uplugin | Add-Member -NotePropertyName EnabledByDefault -NotePropertyValue $menu -Force
