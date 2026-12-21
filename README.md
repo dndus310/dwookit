@@ -628,20 +628,43 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 
 ### 에이전트 안내 (`agent`)
 
-연결하면 Claude Code와 GitHub Copilot이 dwookit가 만든 자료를 알고 시작하도록 안내 파일을 둡니다. 모두 git exclude에 들어가 `git status`에 보이지 않고, `uninstall`이 지웁니다.
+연결하면 켠 에이전트(Claude Code, GitHub Copilot, Codex, Gemini CLI)가 dwookit가 만든 자료를 알고 시작하도록 안내 파일을 둡니다. 모두 git exclude에 들어가 `git status`에 보이지 않고, `uninstall`이 지웁니다.
+
+**에이전트 켜고 끄기.** 프로젝트마다 에이전트를 켜고 끕니다. 연결 전 프로젝트 화면(도구 목록 위 "AI 에이전트")과 홈 › AI 지침·스킬에서 고르고, 명령은 `__dwookit.bat agent use --targets claude,copilot,codex,gemini`(연결할 때 `connect --targets ...`)입니다. 고르지 않으면 Claude Code와 Copilot은 켜지고, Codex와 Gemini CLI는 이 PC에서 쓰고 있을 때(`~/.codex`·`CODEX_HOME`, `~/.gemini`, 또는 PATH에 있음) 켜집니다. 환경 변수 `DWOOKIT_AGENTS`로 기본값을 고정할 수 있습니다. 끈 에이전트의 파일은 지웁니다.
 
 | 파일 | 누가 읽나 | 내용 |
 |---|---|---|
 | `__dwookit/context/AGENT.md` | 둘 다 | 추적 블루프린트 현황(바뀐 것 표시), 읽는 순서(index → 개요 → parts → json), 큰 작업은 싼 서브에이전트(Haiku 등)에 부분별 요약을 맡기고 그 요약으로 설계할 것, 결과물은 C++(BlueprintCallable 등) 또는 정해진 형식의 에디터 체크리스트, "설명 없이 변경 목록만", 확인 명령. 연결·update·analyze·bp export 때 다시 씀 |
 | `CLAUDE.local.md` | Claude Code | 관리 블록 하나: `@__dwookit/context/AGENT.md`, `@.github/instructions/project.instructions.md`. 이미 있는 파일은 블록만 넣고 빼며(인코딩·줄바꿈 유지), git에 커밋된 파일은 건드리지 않음 |
-| `.github/instructions/dwookit.instructions.md` | Copilot (VS Code) | `applyTo: "**"`, AGENT.md를 먼저 읽으라는 안내 |
+| `.github/instructions/dwookit.instructions.md` | Copilot | `applyTo: "**"`, AGENT.md를 먼저 읽으라는 안내. GitHub 문서 기준으로 VS Code·Visual Studio·JetBrains IDE(Rider 포함)·Xcode의 Copilot 채팅, Copilot CLI, 클라우드 에이전트가 `.github/instructions/**/*.instructions.md`를 읽습니다(Eclipse 채팅은 `copilot-instructions.md`만) |
+| `AGENTS.md` | Codex | 프로젝트에 **없을 때만** 만듭니다. AGENT.md, 고른 지침서, 사용자 지침을 경로로 알려 줌. 커밋된 파일이나 사용자의 파일은 건드리지 않고, 넣을 한 줄만 알려 줍니다. library의 `AGENTS.md`를 고르면 그 파일이 대신 들어갑니다 |
+| `GEMINI.md` | Gemini CLI | 같은 규칙. `@./__dwookit/context/AGENT.md`처럼 `@`로 불러옵니다 |
 | `.github/instructions/project.instructions.md` | 둘 다 | **사용자 지침**. 빈 파일(머리말만)로 만들어 두고 다시 쓰지 않습니다. 네이밍, 폴더 구조, "Tick 금지" 같은 규칙을 적으면 AGENT.md보다 우선합니다. `uninstall`은 내용이 있으면 `%LOCALAPPDATA%\dwookit\uninstalled\<프로젝트-시각>\instructions\`에 백업한 뒤 지웁니다. 팀과 공유하려면 `git add -f`로 커밋하세요(커밋된 파일은 지우지 않음) |
 
 `agent off`는 안내 파일을 지우고 이후에도 쓰지 않습니다(사용자 지침은 남김). `agent on`으로 되돌립니다. `agent status`는 파일별 상태를 보여 줍니다.
 
+#### 도구별 에이전트 스킬
+
+도구마다 자기 스킬을 dwookit의 `agent-context/<도구>/`에 가지고 있습니다. **그 도구를 설치하면** 켠 에이전트의 예약 폴더에 복사하고, **도구를 제거하면**(`tool remove`, `agent off`, `uninstall`) 지웁니다. 스킬은 에이전트가 설명만 들고 있다가 일이 맞을 때 불러 읽으므로, 매 대화에 쓰이는 비용이 작습니다. `AGENT.md`에도 설치된 도구의 스킬 목록이 적힙니다.
+
+| 도구 | 스킬 | 언제 쓰나 |
+|---|---|---|
+| DwoConvert | `dwookit-convert` | 블루프린트 로직을 C++로 옮길 때: 직접 쓰지 않고 plan → generate → compile → rebase → verify |
+| DwoAssist | `dwookit-assist` | 그래프 정리·정리 검사 (노드 좌표를 직접 계산하지 않음) |
+| DwoCanvas | `dwookit-canvas` | UI 위젯을 디자인 파일로 쓰고 검사·가져오기 |
+
+| 에이전트 | 스킬 폴더 | 규칙 폴더 (`agent-context/<도구>/rules/`, 지금은 없음) |
+|---|---|---|
+| Claude Code | `.claude/skills/<이름>/` | `.claude/rules/<이름>.md` |
+| GitHub Copilot | `.github/skills/<이름>/` | `.github/instructions/<이름>.instructions.md` |
+| Codex, Gemini CLI | `.agents/skills/<이름>/` (둘이 함께 읽는 폴더, 하나만 복사) | 없음 (AGENT.md로 전달) |
+
+- 복사한 스킬 폴더에는 `.dwookit-tool` 표식이 있고, 넣은 경로는 `__dwookit/context/tool-context.json`과 `installed.json`에 적어 git exclude에 더합니다. 같은 이름의 폴더가 이미 있고 표식이 없거나 git이 추적하면 건드리지 않습니다.
+- 이름은 모두 `dwookit-`로 시작해 사용자의 스킬과 겹치지 않습니다. 새 도구는 `agent-context/<도구 id>/skills/dwookit-<이름>/SKILL.md`(앞머리 `name`, `description`)를 두고 카탈로그에 `<도구>-agent-skill`로 등록합니다. `python tools/dwookit_context.py list`가 형식을 검사합니다.
+
 ### 지침서·스킬 library (창: 홈 › AI 지침·스킬)
 
-팀 규칙 같은 **지침서**(에이전트가 항상 읽는 규칙)와 **스킬**(필요할 때 불러 쓰는 작업 절차)을 dwookit 폴더의 `library/`에 올려 두고, 프로젝트마다 골라 적용합니다. 대상 에이전트는 **Claude Code와 GitHub Copilot 두 가지뿐**이며, 프로젝트마다 둘 중 무엇에 적용할지 고릅니다. `library/`는 git에서 제외되어 dwookit 저장소에 섞이지 않습니다.
+팀 규칙 같은 **지침서**(에이전트가 항상 읽는 규칙)와 **스킬**(필요할 때 불러 쓰는 작업 절차)을 dwookit 폴더의 `library/`에 올려 두고, 프로젝트마다 골라 적용합니다. 대상 에이전트는 **Claude Code, GitHub Copilot, Codex, Gemini CLI**이며, 프로젝트마다 켠 에이전트에만 적용합니다. `library/`는 git에서 제외되어 dwookit 저장소에 섞이지 않습니다.
 
 | 단계 | 창 | 명령 |
 |---|---|---|
@@ -652,17 +675,19 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 | 연결 해제 | 연결 해제 | `uninstall`이 dwookit가 넣은 지침서·스킬을 모두 지움. library는 남음 |
 
 - 올릴 때 검사: 지침서는 256 KB 이하의 Markdown·텍스트. 스킬 이름은 소문자·숫자·하이픈(64자 이하)으로 바꾸고 폴더 이름과 맞춥니다(Copilot은 다르면 읽지 않음). SKILL.md에 `name`·`description`이 없으면 채웁니다(두 에이전트 모두 description으로 스킬을 고름). 스킬은 파일 200개·20 MB 이하, ZIP 안의 `..`·절대 경로는 거부합니다.
-- 프로젝트에 넣는 곳: Claude Code는 `CLAUDE.local.md` 관리 블록에 `@__dwookit/context/instructions/<이름>.md`를 더하고 스킬을 `.claude/skills/<이름>/`에, Copilot은 `.github/instructions/dwookit-<이름>.instructions.md`(지침서 앞머리의 `applyTo`, 없으면 `"**"`)와 `.github/skills/<이름>/`에 둡니다.
+- 프로젝트에 넣는 곳: Claude Code는 `CLAUDE.local.md` 관리 블록에 `@__dwookit/context/instructions/<이름>.md`를 더하고 스킬을 `.claude/skills/<이름>/`에, Copilot은 `.github/instructions/dwookit-<이름>.instructions.md`(지침서 앞머리의 `applyTo`, 없으면 `"**"`)와 `.github/skills/<이름>/`에 둡니다. Codex는 dwookit가 만든 `AGENTS.md`가 지침서 경로를 알려 주고, Gemini CLI는 `GEMINI.md`가 `@`로 불러옵니다. 두 에이전트의 스킬은 함께 읽는 `.agents/skills/<이름>/`에 한 번 넣습니다.
 - 같은 이름의 폴더·파일이 이미 있고 dwookit 표식(`.dwookit-managed`, 관리 주석)이 없거나 git에 커밋되어 있으면 건드리지 않고 알려 줍니다. 넣은 경로는 `__dwookit/context/installed.json`에 적어 git exclude에 더하므로 `git status`에 보이지 않습니다.
 - `DWOOKIT_LIBRARY` 환경 변수로 library 위치를 바꿀 수 있습니다(팀 공유 폴더 등).
 
 #### 에이전트 예약 폴더
 
-library는 두 에이전트가 저장소에서 읽는 **예약 폴더**를 그대로 따릅니다(Claude Code·GitHub Copilot 공식 문서 기준). 창은 열 때마다 library를 다시 읽어 파일마다 체크박스를 보여 주고, 체크한 파일은 프로젝트의 **같은 경로**에 복사합니다(폴더가 없으면 만듦). library 폴더에 파일을 직접 넣어도 목록에 나옵니다.
+library는 각 에이전트가 저장소에서 읽는 **예약 폴더**를 그대로 따릅니다(Claude Code·GitHub Copilot·Codex·Gemini CLI 공식 문서 기준). 창은 열 때마다 library를 다시 읽어 파일마다 체크박스를 보여 주고, 체크한 파일은 프로젝트의 **같은 경로**에 복사합니다(폴더가 없으면 만듦). library 폴더에 파일을 직접 넣어도 목록에 나옵니다.
 
 | library 경로 | 에이전트 | 프로젝트에 적용 |
 |---|---|---|
-| `AGENTS.md` | 둘 다 | `AGENTS.md` |
+| `AGENTS.md` | 공통 (Codex, Copilot 등) | `AGENTS.md` (고르면 dwookit가 Codex용으로 만드는 파일 대신 들어감) |
+| `.agents/skills/<이름>/SKILL.md` | Codex, Gemini CLI | `.agents/skills/<이름>/` |
+| `GEMINI.md` | Gemini CLI | `GEMINI.md` (고르면 dwookit가 만드는 파일 대신 들어감) |
 | `CLAUDE.md` | Claude Code | `CLAUDE.md` (이미 있으면 건드리지 않음) |
 | `.claude/rules/**/*.md` | Claude Code | `.claude/rules/` (앞머리 `paths` 선택) |
 | `.claude/skills/<이름>/SKILL.md` | Claude Code | `.claude/skills/<이름>/` |
@@ -684,7 +709,7 @@ library는 두 에이전트가 저장소에서 읽는 **예약 폴더**를 그�
 
 - 프로젝트에 이미 있는 파일 중 dwookit가 넣지 않은 것(`installed.json`에 없는 것)이나 git이 추적하는 파일은 덮어쓰지 않습니다. 넣은 경로는 `installed.json`에 적어 git exclude에 더하고, 체크를 빼거나 `uninstall`하면 지웁니다.
 - Claude 훅: 사용자가 `.claude/settings.local.json`에 적은 다른 설정은 그대로 두고, dwookit가 더한 훅만 `__dwookit/context/claude-hooks.json`에 기록해 정확히 그것만 뺍니다. 파일을 dwookit가 만들었고 비게 되면 지웁니다.
-- 체크한 에이전트(Claude Code, GitHub Copilot)의 예약 폴더만 적용합니다. `AGENTS.md`는 둘 중 하나만 골라도 적용합니다.
+- 켠 에이전트의 예약 폴더만 적용합니다. `AGENTS.md`는 어느 에이전트든 하나만 켜도 적용합니다.
 
 전체 목록과 계획 중인 도구(정적 분석 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, assist, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
 

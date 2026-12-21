@@ -20,6 +20,9 @@ TOOLS = ROOT / "tools"
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "raw_temp_proj"
 sys.path.insert(0, str(TOOLS))
 
+# The agents a project gets by default depend on what this PC has (~/.codex, ~/.gemini): fixed for the tests.
+os.environ["DWOOKIT_AGENTS"] = "claude,copilot"
+
 import lens_analyze as analyze  # noqa: E402
 import lens_behaviors as behaviors  # noqa: E402
 import lens_bp  # noqa: E402
@@ -1808,10 +1811,9 @@ class BlueprintContextTests(TempDir):
         self.assertIn("__dwookit.bat ctx refs <Symbol>", text)
         self.assertIn("fingerprint", text)
         self.assertIn("MSYS_NO_PATHCONV=1", text)                       # Git Bash rewrites /Game/... arguments
-        self.assertNotIn("let DwoConvert do it", text)                   # only when DwoConvert is installed
-        (self.tmp / "Plugins" / "__DwoConvert").mkdir(parents=True)
-        (self.tmp / "Plugins" / "__DwoConvert" / "DwoConvert.uplugin").write_text("{}", encoding="utf-8")
-        self.assertIn("let DwoConvert do it", lens_agent.agent_md(self.tmp, self.tmp))
+        self.assertNotIn("dwookit-convert", text)                        # only when DwoConvert is installed
+        write(self.tmp / "state.json", json.dumps({"tools": {"convert": {"version": "3.0.0"}}}))
+        self.assertIn("`dwookit-convert` (DwoConvert): Move Blueprint logic", lens_agent.agent_md(self.tmp, self.tmp))
 
 
 class LibraryTests(TempDir):
@@ -1927,7 +1929,7 @@ class LibraryTests(TempDir):
     def test_reserved_folders_match_the_window(self):
         import lens_library
         gui = (ROOT / "gui" / "src" / "views_agentlib.h").read_text(encoding="utf-8")
-        rows = re.findall(r'\{ "([a-z-]+)", "(claude|copilot|both)", "[^"]*", "([^"]*)", "([^"]*)"', gui)
+        rows = re.findall(r'\{ "([a-z-]+)", "([a-z,]+)", "[^"]*", "([^"]*)", "([^"]*)"', gui)
         self.assertEqual([(i, a, d, g) for i, a, d, g in rows],
                          [(k["id"], k["agent"], k["dir"], k["glob"]) for k in lens_library.RESERVED])
 
@@ -2018,6 +2020,171 @@ class LibraryTests(TempDir):
         self.assertTrue((self.project / ".claude" / "settings.local.json").exists())
         lens_agent.main(["remove", "--project", str(self.project)])
         self.assertFalse((self.project / ".claude").exists())
+
+
+class AgentTargetTests(LibraryTests):
+    """Four agents: Codex and Gemini CLI get a root pointer file (only when the project has none) and share
+    .agents/skills; a committed AGENTS.md is never touched."""
+
+    def test_codex_and_gemini_pointers_and_shared_skills(self):
+        import lens_agent
+        import lens_library
+        _, n2, _ = self.add_samples()
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        self.assertEqual(lens_agent.main(["use", "--project", str(self.project), "--targets", "codex,gemini"]), 0)
+        agents = (self.project / "AGENTS.md").read_text(encoding="utf-8")
+        gemini = (self.project / "GEMINI.md").read_text(encoding="utf-8")
+        self.assertIn("`__dwookit/context/AGENT.md`", agents)
+        self.assertIn("`__dwookit/context/instructions/team-rules.md`", agents)
+        self.assertIn("@./__dwookit/context/AGENT.md\n@./__dwookit/context/instructions/team-rules.md", gemini)
+        self.assertTrue((self.project / ".agents" / "skills" / n2 / ".dwookit-managed").exists())
+        self.assertFalse((self.project / ".claude").exists())
+        self.assertFalse((self.project / "CLAUDE.local.md").exists())
+        data = json.loads((self.forge / "context" / "installed.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["paths"], [".agents/skills/my-skill/", "AGENTS.md", "GEMINI.md"])
+        self.assertEqual(data["library"], [".agents/skills/my-skill/"])   # the pointers are not the library's
+
+        # Codex off: its pointer goes, the shared skill stays for Gemini; both off: everything goes
+        lens_agent.main(["use", "--project", str(self.project), "--targets", "gemini"])
+        self.assertFalse((self.project / "AGENTS.md").exists())
+        self.assertTrue((self.project / "GEMINI.md").exists())
+        self.assertTrue((self.project / ".agents" / "skills" / n2).is_dir())
+        lens_agent.main(["use", "--project", str(self.project), "--targets", "claude"])
+        for rel in ("GEMINI.md", ".agents"):
+            self.assertFalse((self.project / rel).exists(), rel)
+
+        # a committed AGENTS.md and the user's own GEMINI.md are left alone, and so is everything on uninstall
+        write(self.project / "AGENTS.md", "team rules\n")
+        subprocess.run(["git", "-C", str(self.project), "add", "AGENTS.md"], check=True)
+        write(self.project / "GEMINI.md", "mine\n")
+        lens_agent.main(["use", "--project", str(self.project), "--targets", "claude,copilot,codex,gemini"])
+        lens_agent.main(["remove", "--project", str(self.project)])
+        self.assertEqual((self.project / "AGENTS.md").read_text(encoding="utf-8"), "team rules\n")
+        self.assertEqual((self.project / "GEMINI.md").read_text(encoding="utf-8"), "mine\n")
+        self.assertEqual(lens_library.TARGETS, ("claude", "copilot", "codex", "gemini"))
+
+    def test_default_agents_follow_this_pc(self):
+        import lens_library
+        home = self.tmp / "home"
+        (home / ".gemini").mkdir(parents=True)
+        old_env, old_home, old_which = os.environ.pop("DWOOKIT_AGENTS"), lens_library.Path.home, lens_library.shutil.which
+        old_codex = os.environ.pop("CODEX_HOME", None)
+        try:
+            lens_library.Path.home = staticmethod(lambda: home)
+            lens_library.shutil.which = lambda name: None
+            self.assertEqual(lens_library.default_targets(), ["claude", "copilot", "gemini"])
+            lens_library.shutil.which = lambda name: "C:/bin/codex.exe" if name == "codex" else None
+            self.assertEqual(lens_library.default_targets(), ["claude", "copilot", "codex", "gemini"])
+        finally:
+            os.environ["DWOOKIT_AGENTS"] = old_env
+            if old_codex is not None:
+                os.environ["CODEX_HOME"] = old_codex
+            lens_library.Path.home, lens_library.shutil.which = old_home, old_which
+        self.assertEqual(lens_library.load_settings(self.lib)["targets"], ["claude", "copilot"])   # no library.json
+
+
+class ToolContextTests(LibraryTests):
+    """dwookit_context.py: each installed tool's skills and rules in the selected agents' reserved folders, removed
+    with the tool; the library never removes them."""
+
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        self.system = self.tmp / "dwookit"
+        write(self.system / "agent-context" / "convert" / "skills" / "dwookit-convert" / "SKILL.md",
+              "---\nname: dwookit-convert\ndescription: Move Blueprint logic to C++.\n---\n# steps\n")
+        write(self.system / "agent-context" / "convert" / "skills" / "dwookit-convert" / "ref.md", "more\n")
+        write(self.system / "agent-context" / "convert" / "rules" / "dwookit-convert-rule.md",
+              "---\napplyTo: \"Source/**\"\n---\nPrefer DwoConvert.\n")
+        write(self.system / "agent-context" / "assist" / "skills" / "Bad Name" / "SKILL.md", "x")
+
+    def state(self, *tools):
+        write(self.forge / "state.json", json.dumps({"tools": {t: {"version": "3.0.0"} for t in tools}}))
+
+    def sync(self, targets):
+        import dwookit_context
+        return dwookit_context.sync(self.project, self.forge, targets, lambda rel: False, self.system)
+
+    def test_installed_tool_gets_its_context_per_agent_and_loses_it(self):
+        import dwookit_context
+        src = dwookit_context.sources(self.system)
+        self.assertEqual(list(src["convert"]["skills"]), ["dwookit-convert"])
+        self.assertIn("must start with dwookit-", src["assist"]["problems"][0])
+        self.state("lens")
+        self.assertEqual(self.sync(["claude", "copilot", "codex", "gemini"]), ([], []))
+        self.state("lens", "convert")
+        notes, paths = self.sync(["claude", "copilot", "codex", "gemini"])
+        self.assertEqual(paths, [".agents/skills/dwookit-convert/", ".claude/rules/dwookit-convert-rule.md",
+                                 ".claude/skills/dwookit-convert/", ".github/instructions/dwookit-convert-rule.instructions.md",
+                                 ".github/skills/dwookit-convert/"])
+        self.assertTrue((self.project / ".claude/skills/dwookit-convert/ref.md").exists())
+        self.assertIn("convert", (self.project / ".claude/skills/dwookit-convert/.dwookit-tool").read_text(encoding="utf-8"))
+        cop = (self.project / ".github/instructions/dwookit-convert-rule.instructions.md").read_text(encoding="utf-8")
+        self.assertTrue(cop.startswith('---\napplyTo: "Source/**"\n---\n<!-- dwookit tool context (convert)'))
+        claude = (self.project / ".claude/rules/dwookit-convert-rule.md").read_text(encoding="utf-8")
+        self.assertNotIn("applyTo", claude)
+        self.assertEqual(self.sync(["claude", "copilot", "codex", "gemini"])[0], [])   # nothing changed, nothing written
+        # Copilot switched off: only its copies go
+        notes, paths = self.sync(["claude", "codex"])
+        self.assertFalse((self.project / ".github").exists())
+        self.assertTrue((self.project / ".agents/skills/dwookit-convert").is_dir())
+        # tool removed: everything goes, empty folders too
+        self.state("lens")
+        notes, paths = self.sync(["claude", "codex"])
+        self.assertEqual(paths, [])
+        for rel in (".claude", ".agents"):
+            self.assertFalse((self.project / rel).exists(), rel)
+        self.assertFalse((self.forge / "context" / "tool-context.json").exists())
+
+    def test_foreign_folders_are_left_alone(self):
+        theirs = write(self.project / ".claude/skills/dwookit-convert/SKILL.md", "theirs")
+        self.state("convert")
+        notes, paths = self.sync(["claude"])
+        self.assertIn(".claude/skills/dwookit-convert exists and is not dwookit's: left alone", notes)
+        self.assertEqual(theirs.read_text(encoding="utf-8"), "theirs")
+        self.state()
+        self.sync(["claude"])
+        self.assertEqual(theirs.read_text(encoding="utf-8"), "theirs")
+
+    def test_agent_write_keeps_tool_contexts_beside_the_library_and_uninstall_removes_them(self):
+        import dwookit_context
+        import lens_agent
+        old = dwookit_context.SYSTEM
+        dwookit_context.SYSTEM = self.system
+        try:
+            self.add_samples()
+            self.state("convert")
+            self.assertEqual(lens_agent.main(["write", "--project", str(self.project)]), 0)
+            rule = self.project / ".claude/rules/dwookit-convert-rule.md"
+            self.assertTrue(rule.exists())
+            data = json.loads((self.forge / "context" / "installed.json").read_text(encoding="utf-8"))
+            self.assertIn(".claude/rules/dwookit-convert-rule.md", data["paths"])          # git exclude block
+            self.assertNotIn(".claude/rules/dwookit-convert-rule.md", data["library"])
+            lens_agent.main(["write", "--project", str(self.project)])                   # the library sync again
+            self.assertTrue(rule.exists())
+            self.assertIn("dwookit-convert", (self.forge / "context" / "AGENT.md").read_text(encoding="utf-8"))
+            lens_agent.main(["off", "--project", str(self.project)])
+            self.assertFalse(rule.exists())
+            lens_agent.main(["on", "--project", str(self.project)])
+            self.assertTrue(rule.exists())
+            lens_agent.main(["remove", "--project", str(self.project)])
+            for rel in (".claude", ".github", "CLAUDE.local.md"):
+                self.assertFalse((self.project / rel).exists(), rel)
+        finally:
+            dwookit_context.SYSTEM = old
+
+    def test_shipped_contexts_are_valid(self):
+        import dwookit_context
+        src = dwookit_context.sources()
+        self.assertEqual(sorted(src), ["assist", "canvas", "convert"])
+        for tool, entry in src.items():
+            self.assertEqual(entry["problems"], [], tool)
+            self.assertIn(f"dwookit-{tool}", entry["skills"])
+            for folder in entry["skills"].values():
+                self.assertLess(len(dwookit_context.skill_description(folder)), 400)    # read by the agent on every task
+        catalog = json.loads((ROOT / "tools" / "catalog.json").read_text(encoding="utf-8"))
+        for tool in src:
+            self.assertTrue(any(t["tool"] == tool and t["id"] == f"{tool}-agent-skill" for t in catalog["tools"]), tool)
 
 
 class AgentContextTests(TempDir):

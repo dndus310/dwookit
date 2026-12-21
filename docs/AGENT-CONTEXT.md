@@ -129,6 +129,8 @@ event Construct
 
 ## 6. 정해야 할 것
 
+결정 (2026-12-21): 1번은 대상 에이전트를 Claude Code, GitHub Copilot, Codex, Gemini CLI로 넓히고, 연결할 때(연결 전 프로젝트 화면의 "AI 에이전트") 에이전트마다 켜고 끕니다. 고르지 않으면 Claude Code와 Copilot, 그리고 이 PC에서 쓰는 Codex·Gemini CLI가 켜집니다. 켠 에이전트의 예약 폴더에만 씁니다. 2번은 지금대로 유지합니다(Codex용 `AGENTS.md`, Gemini용 `GEMINI.md`도 프로젝트에 없을 때만 만듭니다). 설치한 도구의 스킬도 같은 방식으로 넣고 도구를 제거하면 지웁니다(README "도구별 에이전트 스킬", `tools/dwookit_context.py`). 4번은 GitHub 문서(custom-instructions-support)로 확인했습니다. 경로별 `.instructions.md`는 VS Code·Visual Studio·JetBrains IDE·Xcode의 Copilot 채팅, Copilot CLI, 클라우드 에이전트가 읽고, Eclipse 채팅은 읽지 않습니다. Rider는 JetBrains IDE로 묶여 있어 따로 적혀 있지 않습니다.
+
 1. **기본 대상**: Claude Code + Copilot을 기본으로 켤지, 연결할 때 물어볼지.
 2. **커밋된 `CLAUDE.md`/`AGENTS.md`가 있을 때**: 지금 설계는 손대지 않고 개인 파일(`CLAUDE.local.md`, `.github/instructions/`)만 씁니다. 팀 전체가 쓰게 하려면 사용자가 직접 커밋할 한 줄을 출력해 주는 정도로 둘지.
 3. **묶음 언어**: 에이전트는 한국어·영어 모두 읽습니다. README와 GUI가 한국어이므로 한국어로 쓰고, 키·명령·심볼 이름은 원문 그대로 둘지.

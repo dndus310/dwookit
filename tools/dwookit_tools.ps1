@@ -98,6 +98,9 @@ function Get-ToolStatus([string]$Id, $EngineVersion) {
 function Invoke-ToolAction([string]$Action, [string]$Id) {
     if ($Action -ne 'remove' -and -not (Test-ToolSource $Id)) { Fail "$($ToolDefs[$Id].Name) is not part of this dwookit install." }
     & $ToolDefs[$Id].Invoke $Action
+    # The tool's agent skills and rules (agent-context\<tool>) follow its record: copied into the agents' reserved
+    # folders once it is installed, removed with it (tools\dwookit_context.py, run by the agent context write).
+    Update-AgentContext
 }
 
 function Get-ToolUsage {

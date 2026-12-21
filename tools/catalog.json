@@ -109,8 +109,8 @@
       "kind": "build",
       "status": "ready",
       "command": "agent",
-      "invocation": "lens_agent.py write (on connect, update, analyze, bp export)",
-      "output": "__dwookit/context/AGENT.md, CLAUDE.local.md block, .github/instructions/dwookit.instructions.md, .github/instructions/project.instructions.md (user's, empty shell)"
+      "invocation": "lens_agent.py write (on connect, update, analyze, bp export, tool install|update|remove); agents switched on per project: Claude Code, GitHub Copilot, Codex, Gemini CLI (agent use --targets; by default Claude Code, Copilot and the ones found on this PC)",
+      "output": "__dwookit/context/AGENT.md, CLAUDE.local.md block (Claude Code), .github/instructions/dwookit.instructions.md (Copilot), AGENTS.md (Codex) and GEMINI.md (Gemini CLI) only when the project has none, .github/instructions/project.instructions.md (user's, empty shell), the installed tools' skills (dwookit_context.py)"
     },
     {
       "id": "asset-reference-scan",
@@ -509,6 +509,16 @@
       "output": "interactive"
     },
     {
+      "id": "canvas-agent-skill",
+      "tool": "canvas",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "tool install canvas",
+      "invocation": "agent-context/canvas copied by tools/dwookit_context.py into the reserved folders of each agent the project has on once DwoCanvas is installed; removed with it",
+      "output": "skill dwookit-canvas: .claude/skills/, .github/skills/, .agents/skills/; named in AGENT.md"
+    },
+    {
       "id": "convert-plan",
       "tool": "convert",
       "station": "ST-2",
@@ -599,6 +609,16 @@
       "output": "__dwookit/data/editor-task.json, editor-task.result.json (shown in the editor on its next start), logs/editor-task-*.log"
     },
     {
+      "id": "convert-agent-skill",
+      "tool": "convert",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "tool install convert",
+      "invocation": "agent-context/convert copied by tools/dwookit_context.py into the reserved folders of each agent the project has on (__dwookit/agent.json targets) once DwoConvert is installed; removed by tool remove convert, agent off and uninstall. Window: AI 지침·스킬 lists it under the tool",
+      "output": "skill dwookit-convert: .claude/skills/, .github/skills/, .agents/skills/ (Codex, Gemini CLI); named in __dwookit/context/AGENT.md"
+    },
+    {
       "id": "assist-install",
       "tool": "assist",
       "station": "OPS",
@@ -627,6 +647,16 @@
       "command": "assist check [paths]",
       "invocation": "Same entry points (console: DwoAssist.Check <paths or folders>; -DwoAssistQuit closes the editor when done). Formats each graph, measures how far nodes moved, undoes it: nothing is saved or changed. A graph whose nodes move is not formatted",
       "output": "__dwookit/data/assist/check-<time>.json (dwookit.assist/1: per graph status, nodes, moved, maxMove) and .md, latest-check.json"
+    },
+    {
+      "id": "assist-agent-skill",
+      "tool": "assist",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "tool install assist",
+      "invocation": "agent-context/assist copied by tools/dwookit_context.py into the reserved folders of each agent the project has on once DwoAssist is installed; removed with it",
+      "output": "skill dwookit-assist: .claude/skills/, .github/skills/, .agents/skills/; named in AGENT.md"
     },
     {
       "id": "editor-task",

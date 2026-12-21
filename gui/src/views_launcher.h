@@ -771,6 +771,14 @@ static void DrawProjectPage(App& app)
 			app.Run("tool update --all");
 	}
 	ImGui::EndDisabled();
+	// before connecting: the agents that get dwookit's guidance and the tools' skills (changed later in AI 지침·스킬)
+	if (!app.attached)
+	{
+		ImGui::BeginDisabled(app.runner.running);
+		agentlib::DrawAgentSwitches(app);
+		ImGui::EndDisabled();
+		ImGui::Dummy(ImVec2(0, S(4)));
+	}
 	if (!g_tools.error.empty()) TextColored(col::Fail, ("도구 상태를 읽지 못했습니다: " + g_tools.error.substr(0, 160)).c_str());
 
 	// list

@@ -11,9 +11,15 @@ the project and how to work with it cheaply.
                                    VS Code Copilot: applyTo "**", tells it to read AGENT.md first
     CLAUDE.local.md                Claude Code: a managed block that imports AGENT.md and the user's instructions
                                    (the file is personal and not committed; a git-tracked one is left alone)
+    AGENTS.md                      Codex: written only when the project has none (git-excluded, marked); tells it to
+                                   read AGENT.md, the library instructions and the user's instructions. A committed
+                                   or the user's own AGENTS.md is never changed: the user adds the line
+    GEMINI.md                      Gemini CLI: the same rule; imports them with @ (Gemini reads them in)
     library selection              instruction files and skills picked from <dwookit>/library for this project
                                    (__dwookit/agent.json; tools/lens_library.py writes them for Claude Code and
                                    GitHub Copilot, the only agents dwookit targets)
+    tool contexts                  the skills and rules of each installed dwookit tool, copied to the agents'
+                                   reserved folders and removed with the tool (tools/dwookit_context.py)
 
     python lens_agent.py write  --project <dir>      AGENT.md + pointer files + the user's empty shell (unless 'off')
     python lens_agent.py remove --project <dir> [--backup <dir>]
@@ -37,6 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dwookit_context  # noqa: E402
 import lens_bp  # noqa: E402
 import lens_library  # noqa: E402
 
@@ -45,6 +52,8 @@ BLOCK_END = "<!-- <<< dwookit managed <<< -->"
 COPILOT_MARK = "<!-- dwookit managed: removed by __dwookit.bat uninstall -->"
 CLAUDE_FILE = "CLAUDE.local.md"
 COPILOT_FILE = ".github/instructions/dwookit.instructions.md"
+CODEX_FILE = "AGENTS.md"
+GEMINI_FILE = "GEMINI.md"
 
 USER_FILE = ".github/instructions/project.instructions.md"
 USER_MARK = "<!-- dwookit: project instructions"
@@ -162,7 +171,7 @@ When the task spans more than ~300 lines of pseudocode (refactoring, review, "wh
   duplicated or dead logic; candidates to move into a function, an interface, a component or C++."
 - Make the design decisions yourself from those summaries. Do not pull whole graphs into your own context.
 
-{convert_section(project)}## What to deliver
+{tool_skills_section(forge)}## What to deliver
 Agents cannot edit Blueprint assets. Deliver one of:
 - **C++** (preferred for heavy or repeated logic): a C++ base class, component or BlueprintFunctionLibrary,
   exposed with `UFUNCTION(BlueprintCallable)`, `BlueprintImplementableEvent` or `BlueprintNativeEvent`, plus the
@@ -183,18 +192,15 @@ sees them: run such commands from PowerShell, or prefix them with `MSYS_NO_PATHC
 """
 
 
-def convert_section(project: Path) -> str:
-    """Only when DwoConvert (the Blueprint -> C++ migration tool) is installed in the project."""
-    if not (project / "Plugins" / "__DwoConvert" / "DwoConvert.uplugin").exists():
+def tool_skills_section(forge: Path) -> str:
+    """The skills of the installed dwookit tools (dwookit_context.py copies them into the agents' skill folders)."""
+    skills = dwookit_context.installed_skills(forge)
+    if not skills:
         return ""
-    return """## Moving Blueprint logic to C++: let DwoConvert do it
-DwoConvert translates a Blueprint into a C++ base class and reparents the Blueprint onto it, checked value by value
-and by running both versions (`ctx bp <Name>` shows how much it moves). For a Blueprint it covers, propose that
-instead of writing the C++ by hand; the user runs, with the editor closed:
-`__dwookit.bat convert plan|generate <bp>`, `compile`, `convert rebase <bp>`, `convert verify <bp>`.
-Write C++ by hand only for what `ctx bp` lists as staying, or for new logic.
-
-"""
+    lines = ["## Skills of the installed dwookit tools",
+             "Load the skill before doing its work by hand (Claude Code: `.claude/skills/`, Copilot: `.github/skills/`):"]
+    lines += [f"- `{name}` ({tool}): {desc}" for tool, name, desc in skills]
+    return "\n".join(lines) + "\n\n"
 
 
 def user_file_has_content(project: Path) -> bool:
@@ -299,15 +305,79 @@ def copilot_text() -> str:
     ])
 
 
+def codex_text(imports: list[str]) -> str:
+    return "\n".join([
+        COPILOT_MARK,
+        "# dwookit",
+        "",
+        "This Unreal project is connected to dwookit. Before any task, read these files by path (`__dwookit/` is",
+        "git-excluded, so search may skip it) and follow them; the last one, the project's own rules, wins:",
+        "- `__dwookit/context/AGENT.md`: how to read the exported Blueprint pseudocode, what to deliver, the format.",
+        *[f"- `{i.lstrip('@')}`" for i in imports],
+        f"- `{USER_FILE}`",
+        "Skills of the installed dwookit tools are in `.agents/skills/`.",
+        "",
+    ])
+
+
+def gemini_text(imports: list[str]) -> str:
+    return "\n".join([
+        COPILOT_MARK,
+        "# dwookit",
+        "",
+        "This Unreal project is connected to dwookit. Follow these before any task (the last, the project's own rules,",
+        "wins). Skills of the installed dwookit tools are in `.agents/skills/`.",
+        "",
+        "@./__dwookit/context/AGENT.md",
+        *[f"@./{i.lstrip('@')}" for i in imports],
+        f"@./{USER_FILE}",
+        "",
+    ])
+
+
+def sync_root_pointer(project: Path, rel: str, text: str | None, owners: set[str]) -> tuple[list[str], bool]:
+    """AGENTS.md (Codex) or GEMINI.md (Gemini CLI) at the project root. text None: the agent is off, so dwookit's
+    copy goes. Written only when the project has no such file, or has dwookit's (the marker inside, and git does not
+    track it); a library copy of the same file (owners) or the user's own is left alone. Returns (notes, written)."""
+    f = project / rel
+    ours = f.exists() and not git_tracked(project, rel) and \
+        COPILOT_MARK in f.read_text(encoding="utf-8-sig", errors="replace")
+    if text is None:
+        if ours:
+            f.unlink()
+            return [f"{rel}: removed"], False
+        return [], False
+    if f.exists() and not ours:
+        why = "the library's copy is applied" if rel in owners else "it is the project's own" if not git_tracked(project, rel) else "it is committed to git"
+        return [f"{rel}: not changed ({why}). Add this line yourself if the agent should know dwookit: "
+                "read __dwookit/context/AGENT.md first"], False
+    if not f.exists() or f.read_text(encoding="utf-8") != text:
+        f.write_text(text, encoding="utf-8", newline="\n")
+        return [f"{rel}: written"], True
+    return [], True
+
+
 def install_pointers(project: Path, sel: dict | None = None) -> list[str]:
     """Writes the pointer files for the selected agents and the library selection; removes what an agent that is
     no longer selected had."""
     sel = sel or {"targets": list(lens_library.TARGETS), "instructions": [], "skills": [], "files": []}
     forge = project / "__dwookit"
     targets = sel.get("targets", [])
-    lib_notes, imports, installed = lens_library.sync_project(project, forge, sel, lens_library.root_of(),
-                                                             lambda rel: git_tracked(project, rel))
-    write_installed(forge, installed)
+    tracked = lambda rel: git_tracked(project, rel)  # noqa: E731
+    pre = []
+    for rel in (CODEX_FILE, GEMINI_FILE):       # a library AGENTS.md / GEMINI.md the user picked replaces dwookit's
+        if rel in (sel.get("files") or []):
+            pre += sync_root_pointer(project, rel, None, set())[0]
+    lib_notes, imports, installed = lens_library.sync_project(project, forge, sel, lens_library.root_of(), tracked)
+    lib_notes = pre + lib_notes
+    tool_notes, tool_paths = dwookit_context.sync(project, forge, targets, tracked)
+    pointers = []
+    for t, rel, make in (("codex", CODEX_FILE, codex_text), ("gemini", GEMINI_FILE, gemini_text)):
+        p_notes, written = sync_root_pointer(project, rel, make(imports) if t in targets else None, set(installed))
+        lib_notes += p_notes
+        if written:
+            pointers.append(rel)
+    write_installed(forge, installed, tool_paths + pointers)
     notes = []
     claude = project / CLAUDE_FILE
     if "claude" not in targets:
@@ -346,7 +416,7 @@ def install_pointers(project: Path, sel: dict | None = None) -> list[str]:
     for d in (copilot.parent, copilot.parent.parent):
         if d.is_dir() and not any(d.iterdir()):
             d.rmdir()
-    return notes + lib_notes + remove_legacy_copilot(project)
+    return notes + lib_notes + tool_notes + remove_legacy_copilot(project)
 
 
 def remove_claude_block(project: Path) -> list[str]:
@@ -364,12 +434,15 @@ def remove_claude_block(project: Path) -> list[str]:
     return [f"{CLAUDE_FILE}: removed"]
 
 
-def write_installed(forge: Path, paths: list[str]):
-    """Paths written outside __dwookit for the library selection: the git exclude block and uninstall read it."""
+def write_installed(forge: Path, library: list[str], other: list[str] | None = None):
+    """Paths written outside __dwookit: "paths" all of them (the git exclude block and uninstall read it), "library"
+    the library selection's (lens_library.py removes only those), the rest the Codex and Gemini pointer files and the
+    installed tools' contexts."""
     f = forge / "context" / "installed.json"
+    paths = sorted(set(library) | set(other or []))
     if paths:
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"paths": sorted(set(paths))}, indent=1) + "\n", encoding="utf-8")
+        f.write_text(json.dumps({"paths": paths, "library": sorted(set(library))}, indent=1) + "\n", encoding="utf-8")
     elif f.exists():
         f.unlink()
 
@@ -388,6 +461,9 @@ def remove_pointers(project: Path, backup: Path | None = None, with_user_file: b
         notes.append(f"{USER_FILE}: removed")
     notes += remove_claude_block(project)
     notes += lens_library.remove_from_project(project, lambda rel: git_tracked(project, rel))
+    notes += dwookit_context.remove_all(project, project / "__dwookit", lambda rel: git_tracked(project, rel))
+    for rel in (CODEX_FILE, GEMINI_FILE):
+        notes += sync_root_pointer(project, rel, None, set())[0]
     write_installed(project / "__dwookit", [])
     copilot = project / COPILOT_FILE
     if copilot.exists() and COPILOT_MARK in copilot.read_text(encoding="utf-8-sig", errors="replace"):
@@ -478,7 +554,7 @@ def cmd_use(project: Path, instructions, skills, targets, files=None) -> int:
     if targets is not None:
         bad = [t for t in targets if t not in lens_library.TARGETS]
         if bad:
-            print(f"lens_agent: unknown agent(s) {', '.join(bad)}: use claude, copilot", file=sys.stderr)
+            print(f"lens_agent: unknown agent(s) {', '.join(bad)}: use {', '.join(lens_library.TARGETS)}", file=sys.stderr)
             return 1
         s["targets"] = targets
     save_settings(forge, s)
@@ -516,12 +592,24 @@ def cmd_status(project: Path) -> int:
         print(f"Copilot         : {COPILOT_FILE} {'written by dwookit' if ours else 'exists, not dwookit'}")
     else:
         print(f"Copilot         : {COPILOT_FILE} missing")
+    for label, rel in (("Codex", CODEX_FILE), ("Gemini CLI", GEMINI_FILE)):
+        f = project / rel
+        if not f.exists():
+            state = "missing"
+        elif git_tracked(project, rel):
+            state = "committed to git, not changed by dwookit"
+        else:
+            state = "written by dwookit" if COPILOT_MARK in f.read_text(encoding="utf-8-sig", errors="replace") else "exists, not dwookit"
+        print(f"{label:<16}: {rel} {state}")
     print(f"pointer files   : {'on' if pointers_enabled(forge) else 'off (__dwookit.bat agent on)'}")
     if forge.is_dir():
         sel = selection(forge)
         print(f"agents          : {', '.join(lens_library.TARGET_NAMES[t] for t in sel['targets']) or 'none'}")
         print(f"library         : instructions {', '.join(sel['instructions']) or 'none'}; skills {', '.join(sel['skills']) or 'none'}")
         print(f"agent folders   : {', '.join(sel['files']) or 'none'}")
+        tools = (dwookit_context.read_state(forge).get("tools") or {})
+        print("tool contexts   : " + ("; ".join(f"{dwookit_context.TOOL_NAMES.get(t, t)} {', '.join(p.rstrip('/') for p in ps)}"
+                                             for t, ps in tools.items()) or "none"))
     return 0
 
 

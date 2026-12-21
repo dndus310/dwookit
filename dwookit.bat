@@ -14,7 +14,7 @@ rem        build           compile, package
 rem    dwookit.bat ci-bundle ^| ci-install [--bundle zip] ^| ci-start ^| ci-stop ^| ci-status ^| ci-remove
 rem        DwoBuilder (Jenkins on this PC, offline bundle). Per project: __dwookit.bat ci-job / ci-trigger
 rem    dwookit.bat library [list] ^| add-instruction ^<file.md^> ^| add-skill ^<folder^|SKILL.md^|zip^> ^| remove ^<kind^> ^<name^>
-rem        AI instructions and skills for Claude Code and GitHub Copilot, applied per project on connect
+rem        AI instructions and skills for Claude Code, Copilot, Codex and Gemini CLI, per project on connect
 rem ============================================================================
 setlocal EnableExtensions
 set "HOME_DIR=%~dp0"

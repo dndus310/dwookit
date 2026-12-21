@@ -1,11 +1,12 @@
 // AI instructions and skills: the dwookit library (<dwookit>/library, tools/lens_library.py) and the selection a
-// project gets for Claude Code and GitHub Copilot (the only agents dwookit targets). Shown as the launcher's
-// "AI 지침·스킬" tab.
+// project gets for the agents switched on for it: Claude Code, GitHub Copilot, Codex, Gemini CLI (kAgents, the same
+// table as AGENTS in tools/dwookit_context.py). Shown as the launcher's "AI 지침·스킬" tab; the agent switches are
+// also on the project page before it is connected (DrawAgentSwitches), so the user picks them when connecting.
 //   - Upload: instruction files (.md, .txt) and skills (a folder with SKILL.md, that SKILL.md, or a .zip) are copied
 //     into the library by 'dwookit.ps1 library add-instruction|add-skill' (names and front matter are checked there).
 //   - Not connected yet: the ticks are the library defaults (library.json), applied when the project is connected.
 //   - Connected: the ticks are the project's selection (__dwookit/agent.json); 'agent use' applies a change.
-//   - Agent folders: the library also mirrors the folders Claude Code and GitHub Copilot reserve in a repository
+//   - Agent folders: the library also mirrors the folders the agents reserve in a repository
 //     (kKinds, the same table as RESERVED in tools/lens_library.py). Every file found there is listed with a checkbox
 //     and is copied to the same path in the project when applied ('library add --kind', 'library import').
 //   - The library is read again whenever this page is open (files dropped into the folder by hand show up too).
@@ -27,14 +28,16 @@ struct Item
 struct Kind
 {
 	const char* id;
-	const char* agent;    // claude | copilot | both
+	const char* agent;    // claude | copilot | gemini | codex,gemini | both (any agent)
 	const char* label;
 	const char* dir;      // folder in the library and in the project ("" = the root)
 	const char* glob;     // "**/*.md" any depth, "*.prompt.md" this folder, "*/SKILL.md" skill folders, or a file name
 	const char* hint;     // tooltip: what the agent does with it
 };
 static const Kind kKinds[] = {
-	{ "agents-md", "both", "AGENTS.md", "", "AGENTS.md", "저장소 루트의 에이전트 안내. Copilot 코딩 에이전트가 읽고, Claude Code는 CLAUDE.md가 없을 때 읽습니다." },
+	{ "agents-md", "both", "AGENTS.md", "", "AGENTS.md", "저장소 루트의 에이전트 안내. Codex와 Copilot이 읽습니다. 고르면 dwookit가 Codex용으로 만드는 AGENTS.md 대신 이 파일을 넣습니다." },
+	{ "agents-skills", "codex,gemini", "스킬", ".agents/skills", "*/SKILL.md", "Codex와 Gemini CLI가 함께 읽는 스킬 폴더 (SKILL.md가 있는 폴더)." },
+	{ "gemini-md", "gemini", "GEMINI.md", "", "GEMINI.md", "Gemini CLI가 세션마다 읽는 프로젝트 지침. 고르면 dwookit가 만드는 GEMINI.md 대신 이 파일을 넣습니다." },
 	{ "claude-md", "claude", "CLAUDE.md", "", "CLAUDE.md", "Claude Code가 세션마다 읽는 프로젝트 지침. 프로젝트에 이미 있으면 건드리지 않습니다." },
 	{ "claude-rules", "claude", "규칙", ".claude/rules", "**/*.md", "주제별 규칙 파일. 앞머리 paths가 있으면 그 파일을 다룰 때만 읽습니다." },
 	{ "claude-skills", "claude", "스킬", ".claude/skills", "*/SKILL.md", "필요할 때 불러 쓰는 작업 절차 (SKILL.md가 있는 폴더)." },
@@ -47,6 +50,20 @@ static const Kind kKinds[] = {
 	{ "copilot-agents", "copilot", "사용자 지정 에이전트", ".github/agents", "*.md", "사용자 지정 에이전트 (*.agent.md, 앞머리 description)." },
 	{ "copilot-skills", "copilot", "스킬", ".github/skills", "*/SKILL.md", "에이전트 스킬 (SKILL.md가 있는 폴더, name은 폴더 이름과 같아야 함)." },
 	{ "copilot-hooks", "copilot", "훅", ".github/hooks", "*.json", "{\"version\": 1, \"hooks\": {...}} 파일. 같은 이름의 폴더(스크립트)도 함께 복사합니다." },
+};
+
+// The agents dwookit writes for; keep in step with AGENTS in tools/dwookit_context.py.
+struct Agent
+{
+	const char* id;
+	const char* name;
+	const char* hint;
+};
+static const Agent kAgents[] = {
+	{ "claude", "Claude Code", "CLAUDE.local.md에 dwookit 안내와 지침서를 연결하고, 스킬을 .claude/skills에 넣습니다." },
+	{ "copilot", "GitHub Copilot", ".github/instructions에 안내와 지침서를, .github/skills에 스킬을 넣습니다 (VS Code, Visual Studio, JetBrains IDE의 Copilot 채팅)." },
+	{ "codex", "Codex", "프로젝트에 AGENTS.md가 없으면 dwookit 안내를 담아 만들고, 스킬을 .agents/skills에 넣습니다. 커밋된 AGENTS.md는 건드리지 않습니다." },
+	{ "gemini", "Gemini CLI", "프로젝트에 GEMINI.md가 없으면 dwookit 안내를 @로 불러오게 만들고, 스킬을 .agents/skills에 넣습니다." },
 };
 
 struct FileItem
@@ -62,13 +79,13 @@ struct State
 	std::vector<Item> instructions, skills;
 	std::vector<FileItem> files;         // reserved agent folders
 	std::set<std::string> defI, defS, defF;   // library defaults
-	bool defClaude = true, defCopilot = true;
+	std::set<std::string> defT = { "claude", "copilot" };   // agents a project gets when connected
 	double scannedAt = -100;
 	bool wasRunning = false;
 	// connected project: what it has (agent.json) and the edit in progress
 	fs::path project;
 	std::set<std::string> curI, curS, selI, selS, curF, selF;
-	bool curClaude = true, curCopilot = true, selClaude = true, selCopilot = true;
+	std::set<std::string> curT = { "claude", "copilot" }, selT = { "claude", "copilot" };
 	bool hasSelection = false;           // agent.json already holds a selection
 	std::string confirmKind, confirmName;
 	bool openConfirm = false;
@@ -224,6 +241,38 @@ static void ScanKind(const fs::path& root, const Kind& k, std::vector<FileItem>&
 	}
 }
 
+// What a project gets without a choice in library.json; tools/lens_library.py default_targets decides the same:
+// Claude Code and Copilot, and Codex and Gemini CLI when this PC has them (~/.codex or CODEX_HOME, ~/.gemini, or on
+// PATH). DWOOKIT_AGENTS fixes the answer.
+static std::set<std::string> DefaultAgents()
+{
+	wchar_t buf[1024];
+	DWORD n = GetEnvironmentVariableW(L"DWOOKIT_AGENTS", buf, 1024);
+	if (n > 0 && n < 1024)
+	{
+		std::set<std::string> out;
+		std::string v = PathUtf8(fs::path(buf)), item;
+		std::istringstream in(v);
+		while (std::getline(in, item, ','))
+		{
+			item.erase(0, item.find_first_not_of(" \t"));
+			item.erase(item.find_last_not_of(" \t") + 1);
+			if (!item.empty() && item != "none") out.insert(item);
+		}
+		return out;
+	}
+	std::set<std::string> out = { "claude", "copilot" };
+	fs::path home;
+	if (GetEnvironmentVariableW(L"USERPROFILE", buf, 1024) > 0) home = fs::path(buf);
+	std::error_code ec;
+	auto onPath = [&](const wchar_t* exe) { wchar_t found[MAX_PATH]; return SearchPathW(nullptr, exe, nullptr, MAX_PATH, found, nullptr) > 0; };
+	if (GetEnvironmentVariableW(L"CODEX_HOME", buf, 1024) > 0 || fs::is_directory(home / ".codex", ec) || onPath(L"codex.exe") || onPath(L"codex.cmd"))
+		out.insert("codex");
+	if (fs::is_directory(home / ".gemini", ec) || onPath(L"gemini.exe") || onPath(L"gemini.cmd"))
+		out.insert("gemini");
+	return out;
+}
+
 static void Scan(App& app, bool force)
 {
 	State& s = St();
@@ -285,13 +334,11 @@ static void Scan(App& app, bool force)
 	s.defI = NameSet(d.is_object() && d.contains("instructions") ? d["instructions"] : json());
 	s.defS = NameSet(d.is_object() && d.contains("skills") ? d["skills"] : json());
 	s.defF = NameSet(d.is_object() && d.contains("files") ? d["files"] : json());
-	std::set<std::string> targets = lib.contains("targets") ? NameSet(lib["targets"]) : std::set<std::string>{ "claude", "copilot" };
-	s.defClaude = targets.count("claude") > 0;
-	s.defCopilot = targets.count("copilot") > 0;
+	s.defT = lib.contains("targets") ? NameSet(lib["targets"]) : DefaultAgents();
 
 	// the connected project's selection; an edit in progress survives a rescan of the same project
 	bool sameProject = s.project == app.project;
-	bool editing = sameProject && (s.selI != s.curI || s.selS != s.curS || s.selF != s.curF || s.selClaude != s.curClaude || s.selCopilot != s.curCopilot);
+	bool editing = sameProject && (s.selI != s.curI || s.selS != s.curS || s.selF != s.curF || s.selT != s.curT);
 	s.project = app.project;
 	json agent = ReadJson(app.project / "__dwookit" / "agent.json").value_or(json::object());
 	s.hasSelection = agent.contains("instructions");
@@ -300,19 +347,16 @@ static void Scan(App& app, bool force)
 		s.curI = NameSet(agent["instructions"]);
 		s.curS = NameSet(agent.contains("skills") ? agent["skills"] : json());
 		s.curF = NameSet(agent.contains("files") ? agent["files"] : json());
-		std::set<std::string> t = agent.contains("targets") ? NameSet(agent["targets"]) : std::set<std::string>{ "claude", "copilot" };
-		s.curClaude = t.count("claude") > 0;
-		s.curCopilot = t.count("copilot") > 0;
+		s.curT = agent.contains("targets") ? NameSet(agent["targets"]) : s.defT;
 	}
 	else
 	{
 		s.curI = s.defI;
 		s.curS = s.defS;
 		s.curF = s.defF;
-		s.curClaude = s.defClaude;
-		s.curCopilot = s.defCopilot;
+		s.curT = s.defT;
 	}
-	if (!editing) { s.selI = s.curI; s.selS = s.curS; s.selF = s.curF; s.selClaude = s.curClaude; s.selCopilot = s.curCopilot; }
+	if (!editing) { s.selI = s.curI; s.selS = s.curS; s.selF = s.curF; s.selT = s.curT; }
 }
 
 static std::string Join(const std::set<std::string>& names)
@@ -322,10 +366,21 @@ static std::string Join(const std::set<std::string>& names)
 	return out.empty() ? "none" : out;
 }
 
-static std::string Targets(bool claude, bool copilot)
+// Agents in the table's order, for --targets ("none" when every agent is off).
+static std::string Targets(const std::set<std::string>& on)
 {
-	std::string t = std::string(claude ? "claude" : "") + (claude && copilot ? "," : "") + (copilot ? "copilot" : "");
+	std::string t;
+	for (auto& a : kAgents)
+		if (on.count(a.id)) t += (t.empty() ? "" : ",") + std::string(a.id);
 	return t.empty() ? "none" : t;
+}
+
+static std::string AgentNames(const std::set<std::string>& on)
+{
+	std::string t;
+	for (auto& a : kAgents)
+		if (on.count(a.id)) t += (t.empty() ? "" : ", ") + std::string(a.name);
+	return t.empty() ? "에이전트 없음" : t;
 }
 
 static void SaveDefaults(App& app)
@@ -336,15 +391,15 @@ static void SaveDefaults(App& app)
 	                    { "skills", std::vector<std::string>(s.selS.begin(), s.selS.end()) },
 	                    { "files", std::vector<std::string>(s.selF.begin(), s.selF.end()) } };
 	std::vector<std::string> t;
-	if (s.selClaude) t.push_back("claude");
-	if (s.selCopilot) t.push_back("copilot");
+	for (auto& a : kAgents)
+		if (s.selT.count(a.id)) t.push_back(a.id);
 	lib["targets"] = t;
 	std::error_code ec;
 	fs::create_directories(s.root, ec);
 	std::ofstream out(s.root / "library.json", std::ios::binary | std::ios::trunc);
 	out << lib.dump(2) << "\n";
-	s.defI = s.selI; s.defS = s.selS; s.defF = s.selF; s.defClaude = s.selClaude; s.defCopilot = s.selCopilot;
-	s.curI = s.selI; s.curS = s.selS; s.curF = s.selF; s.curClaude = s.selClaude; s.curCopilot = s.selCopilot;
+	s.defI = s.selI; s.defS = s.selS; s.defF = s.selF; s.defT = s.selT;
+	s.curI = s.selI; s.curS = s.selS; s.curF = s.selF; s.curT = s.selT;
 }
 
 static std::string SizeText(uintmax_t b)
@@ -488,6 +543,36 @@ static void Upload(App& app, const char* sub, const fs::path& p)
 	St().scannedAt = -100;
 }
 
+// One checkbox per agent. Not connected: the choice is this PC's default, applied by connect.
+static void AgentCheckboxes(App& app, bool connected)
+{
+	State& s = St();
+	for (size_t i = 0; i < sizeof(kAgents) / sizeof(kAgents[0]); ++i)
+	{
+		const Agent& a = kAgents[i];
+		if (i) ImGui::SameLine(0, S(20));
+		bool on = s.selT.count(a.id) > 0;
+		if (ImGui::Checkbox(a.name, &on))
+		{
+			if (on) s.selT.insert(a.id); else s.selT.erase(a.id);
+			if (!connected) SaveDefaults(app);
+		}
+		Tooltip(a.hint);
+	}
+}
+
+// The project page before connecting: which agents get dwookit's guidance and the installed tools' skills.
+static void DrawAgentSwitches(App& app)
+{
+	Scan(app, false);
+	ImGui::AlignTextToFramePadding();
+	TextBold("AI 에이전트");
+	ImGui::SameLine(0, S(12));
+	AgentCheckboxes(app, false);
+	TextDim("연결하면 켠 에이전트의 예약 폴더에 dwookit 안내와 설치한 도구의 스킬을 넣고, 도구를 제거하거나 연결을 해제하면 지웁니다. "
+	        "이 PC에서 쓰는 에이전트는 미리 켜져 있습니다. 지침서·스킬은 AI 지침·스킬 탭에서 고릅니다.");
+}
+
 static void Draw(App& app)
 {
 	State& s = St();
@@ -497,7 +582,7 @@ static void Draw(App& app)
 
 	ImGui::BeginChild("agentlib", ImVec2(0, 0), ImGuiChildFlags_None);
 	ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
-	TextDim("Claude Code와 GitHub Copilot이 이 프로젝트에서 따를 지침서와 쓸 스킬을 고릅니다. 지침서는 에이전트가 항상 읽는 규칙, "
+	TextDim("켠 에이전트(Claude Code, GitHub Copilot, Codex, Gemini CLI)가 이 프로젝트에서 따를 지침서와 쓸 스킬을 고릅니다. 지침서는 에이전트가 항상 읽는 규칙, "
 	        "스킬은 필요할 때 불러 쓰는 작업 절차입니다. 파일은 dwookit 폴더의 library에 올려 두고 프로젝트마다 골라 적용하며, "
 	        "연결을 해제하면 프로젝트에서 모두 지워집니다(library는 남음).");
 	ImGui::PopTextWrapPos();
@@ -519,11 +604,7 @@ static void Draw(App& app)
 
 	// agents
 	SectionHeader("적용할 에이전트");
-	if (ImGui::Checkbox("Claude Code", &s.selClaude) && !connected) SaveDefaults(app);
-	Tooltip("CLAUDE.local.md에 지침서를 연결하고, 스킬을 .claude/skills에 넣습니다.");
-	ImGui::SameLine(0, S(24));
-	if (ImGui::Checkbox("GitHub Copilot", &s.selCopilot) && !connected) SaveDefaults(app);
-	Tooltip(".github/instructions에 지침서를, .github/skills에 스킬을 넣습니다 (VS Code Copilot).");
+	AgentCheckboxes(app, connected);
 	ImGui::Dummy(ImVec2(0, S(8)));
 
 	// instructions
@@ -581,9 +662,11 @@ static void Draw(App& app)
 	        "프로젝트에 이미 있는 파일(dwookit가 넣지 않은 것)이나 git이 추적하는 파일은 덮어쓰지 않습니다.");
 	ImGui::PopTextWrapPos();
 	ImGui::Dummy(ImVec2(0, S(4)));
-	DrawAgentFolders(app, "both", "공통 (두 에이전트)", idle);
-	if (s.selClaude) DrawAgentFolders(app, "claude", "Claude Code 예약 폴더", idle);
-	if (s.selCopilot) DrawAgentFolders(app, "copilot", "GitHub Copilot 예약 폴더", idle);
+	DrawAgentFolders(app, "both", "공통 (모든 에이전트)", idle);
+	if (s.selT.count("claude")) DrawAgentFolders(app, "claude", "Claude Code 예약 폴더", idle);
+	if (s.selT.count("copilot")) DrawAgentFolders(app, "copilot", "GitHub Copilot 예약 폴더", idle);
+	if (s.selT.count("codex") || s.selT.count("gemini")) DrawAgentFolders(app, "codex,gemini", "Codex · Gemini CLI 공통 예약 폴더", idle);
+	if (s.selT.count("gemini")) DrawAgentFolders(app, "gemini", "Gemini CLI 예약 폴더", idle);
 	ImGui::Separator();
 	ImGui::Dummy(ImVec2(0, S(6)));
 
@@ -597,21 +680,20 @@ static void Draw(App& app)
 		TextDim("이 프로젝트는 연결되지 않았습니다. 고른 항목은 기본값으로 저장되어 연결할 때 적용됩니다.");
 		ImGui::BeginDisabled(!idle || app.legacyAttached);
 		if (PrimaryButton("연결하고 적용"))
-			app.Run("connect --instructions " + Join(s.selI) + " --skills " + Join(s.selS) + " --files " + Quoted(s.selF) + " --targets " + Targets(s.selClaude, s.selCopilot));
+			app.Run("connect --instructions " + Join(s.selI) + " --skills " + Join(s.selS) + " --files " + Quoted(s.selF) + " --targets " + Targets(s.selT));
 		ImGui::EndDisabled();
 	}
 	else
 	{
-		bool dirty = s.selI != s.curI || s.selS != s.curS || s.selF != s.curF || s.selClaude != s.curClaude || s.selCopilot != s.curCopilot || !s.hasSelection;
-		std::string now = std::string("이 프로젝트에 적용됨: ") + (s.curClaude ? "Claude Code" : "") + (s.curClaude && s.curCopilot ? ", " : "") +
-		                  (s.curCopilot ? "GitHub Copilot" : "") + (!s.curClaude && !s.curCopilot ? "에이전트 없음" : "") +
+		bool dirty = s.selI != s.curI || s.selS != s.curS || s.selF != s.curF || s.selT != s.curT || !s.hasSelection;
+		std::string now = std::string("이 프로젝트에 적용됨: ") + AgentNames(s.curT) +
 		                  Fmt(" · 지침서 %d개 · 스킬 %d개 · 예약 폴더 파일 %d개", (int)s.curI.size(), (int)s.curS.size(), (int)s.curF.size()) + (s.hasSelection ? "" : " (기본값, 아직 기록 전)");
 		TextDim(now);
 		ImGui::BeginDisabled(!idle || !dirty);
 		if (PrimaryButton("이 프로젝트에 적용"))
-			app.Run("agent use --instructions " + Join(s.selI) + " --skills " + Join(s.selS) + " --files " + Quoted(s.selF) + " --targets " + Targets(s.selClaude, s.selCopilot));
+			app.Run("agent use --instructions " + Join(s.selI) + " --skills " + Join(s.selS) + " --files " + Quoted(s.selF) + " --targets " + Targets(s.selT));
 		ImGui::SameLine();
-		if (ImGui::Button("되돌리기")) { s.selI = s.curI; s.selS = s.curS; s.selF = s.curF; s.selClaude = s.curClaude; s.selCopilot = s.curCopilot; }
+		if (ImGui::Button("되돌리기")) { s.selI = s.curI; s.selS = s.curS; s.selF = s.curF; s.selT = s.curT; }
 		ImGui::EndDisabled();
 	}
 	ImGui::EndChild();

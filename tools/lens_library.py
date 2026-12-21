@@ -1,6 +1,7 @@
 """dwookit library: instruction files and skills kept in the dwookit folder, applied to connected projects.
 
-Only Claude Code and GitHub Copilot are targets. The library lives in <dwookit>/library (git-ignored, so the files
+The agents are Claude Code, GitHub Copilot, Codex and Gemini CLI (dwookit_context.AGENTS), switched on per project.
+The library lives in <dwookit>/library (git-ignored, so the files
 users upload stay out of the dwookit repository):
 
     library/instructions/<name>.md        an instruction file (Markdown; front matter optional)
@@ -24,6 +25,8 @@ GitHub Copilot documentation). A file or skill folder found there is copied to t
     library/.github/agents/*.md (*.agent.md)       -> .github/agents/ (front matter description)
     library/.github/skills/<name>/SKILL.md         -> .github/skills/<name>/
     library/.github/hooks/<name>.json              -> .github/hooks/ (with the folder .github/hooks/<name>/)
+    library/.agents/skills/<name>/SKILL.md         -> .agents/skills/<name>/ (Codex, Gemini CLI)
+    library/GEMINI.md                              -> GEMINI.md (Gemini CLI)
 
 Missing folders are created. A path that already exists in the project and that dwookit did not write (it is not in
 installed.json), or that git tracks, is left alone. A project's choice of these is agent.json "files" (library paths).
@@ -38,6 +41,13 @@ What a connected project gets for its selection (__dwookit/agent.json: instructi
                      .claude/skills/<name>/ (a copy, with a .dwookit-managed marker)
     GitHub Copilot   .github/instructions/dwookit-<name>.instructions.md (applyTo from the file, else "**")
                      .github/skills/<name>/ (a copy, with a .dwookit-managed marker)
+    Codex            AGENTS.md (lens_agent.py, only when the project has none) names the instruction copies
+                     .agents/skills/<name>/ (a copy, with the marker; Codex reads skills only there)
+    Gemini CLI       GEMINI.md (lens_agent.py, only when the project has none) imports the instruction copies
+                     .agents/skills/<name>/ (the same copy as Codex: Gemini reads .agents/skills first)
+
+Without targets in library.json, a project gets Claude Code and GitHub Copilot, plus Codex and Gemini CLI when they
+are on this PC (default_targets).
 
 A folder or file that exists without dwookit's marker is never touched. Everything written outside __dwookit is listed
 in __dwookit/context/installed.json, which the git exclude block and uninstall read.
@@ -67,8 +77,11 @@ import zipfile
 from pathlib import Path
 
 SYSTEM = Path(__file__).resolve().parent.parent
-TARGETS = ("claude", "copilot")
-TARGET_NAMES = {"claude": "Claude Code", "copilot": "GitHub Copilot"}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dwookit_context  # noqa: E402
+
+TARGETS = tuple(dwookit_context.AGENTS)
+TARGET_NAMES = {t: a["name"] for t, a in dwookit_context.AGENTS.items()}
 MANAGED = ".dwookit-managed"
 COPILOT_PREFIX = "dwookit-"
 INSTRUCTION_MARK = "<!-- dwookit managed: removed by __dwookit.bat uninstall -->"
@@ -157,6 +170,21 @@ def root_of(system: Path | None = None) -> Path:
     return (system or SYSTEM) / "library"
 
 
+def default_targets() -> list[str]:
+    """Claude Code and GitHub Copilot, and the agents used on this PC: Codex and Gemini CLI keep their settings in
+    ~/.codex (CODEX_HOME) and ~/.gemini, or run from PATH. DWOOKIT_AGENTS (a comma list) fixes the answer (a team
+    setting, tests)."""
+    if os.environ.get("DWOOKIT_AGENTS") is not None:
+        return [t for t in parse_list(os.environ["DWOOKIT_AGENTS"]) or [] if t in TARGETS]
+    out = ["claude", "copilot"]
+    home = Path.home()
+    if os.environ.get("CODEX_HOME") or (home / ".codex").is_dir() or shutil.which("codex"):
+        out.append("codex")
+    if (home / ".gemini").is_dir() or shutil.which("gemini"):
+        out.append("gemini")
+    return out
+
+
 def load_settings(root: Path) -> dict:
     try:
         s = json.loads((root / "library.json").read_text(encoding="utf-8-sig"))
@@ -165,7 +193,7 @@ def load_settings(root: Path) -> dict:
     d = s.get("defaults") or {}
     return {"defaults": {"instructions": list(d.get("instructions") or []), "skills": list(d.get("skills") or []),
                          "files": list(d.get("files") or [])},
-            "targets": [t for t in (s.get("targets") if s.get("targets") is not None else TARGETS) if t in TARGETS]}
+            "targets": [t for t in (s.get("targets") if s.get("targets") is not None else default_targets()) if t in TARGETS]}
 
 
 def save_settings(root: Path, s: dict):
@@ -334,6 +362,8 @@ def set_defaults(root: Path, instructions=None, skills=None, targets=None, files
 #   id, agent (claude | copilot | both), folder, how an item is found under it, what an item is
 RESERVED = [
     {"id": "agents-md", "agent": "both", "label": "AGENTS.md", "dir": "", "glob": "AGENTS.md", "unit": "file"},
+    {"id": "agents-skills", "agent": "codex,gemini", "label": "스킬", "dir": ".agents/skills", "glob": "*/SKILL.md", "unit": "dir"},
+    {"id": "gemini-md", "agent": "gemini", "label": "GEMINI.md", "dir": "", "glob": "GEMINI.md", "unit": "file"},
     {"id": "claude-md", "agent": "claude", "label": "CLAUDE.md", "dir": "", "glob": "CLAUDE.md", "unit": "file"},
     {"id": "claude-rules", "agent": "claude", "label": "규칙", "dir": ".claude/rules", "glob": "**/*.md", "unit": "file"},
     {"id": "claude-skills", "agent": "claude", "label": "스킬", "dir": ".claude/skills", "glob": "*/SKILL.md", "unit": "dir"},
@@ -361,6 +391,13 @@ def _kind_items(base: Path, kind: dict) -> list[Path]:
     if kind["unit"] == "dir":
         found = [p.parent for p in found]
     return sorted(set(found))
+
+
+def kind_applies(kind: dict, targets: list[str]) -> bool:
+    """'both' (common: AGENTS.md) goes with any agent; otherwise one agent or a comma list."""
+    if kind["agent"] == "both":
+        return bool(targets)
+    return bool(set(kind["agent"].split(",")) & set(targets))
 
 
 def kind_of(rel: str) -> dict | None:
@@ -603,10 +640,14 @@ def _merge_claude_hooks(project: Path, forge: Path, hook_files: list[Path], trac
 
 
 def _read_installed(forge: Path) -> set[str]:
+    """The paths the library wrote. installed.json lists everything dwookit wrote outside __dwookit ("paths": the
+    git exclude block and uninstall read it); "library" is the library's part (the rest are the pointer files and the
+    installed tools' contexts, not the library's to remove). An older file has "paths" only, all the library's."""
     try:
-        return set(json.loads((forge / "context" / "installed.json").read_text(encoding="utf-8")).get("paths") or [])
+        data = json.loads((forge / "context" / "installed.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return set()
+    return set(data["library"] if "library" in data else (data.get("paths") or []))
 
 
 def sync_reserved(project: Path, forge: Path, files: list[str], targets: list[str], root: Path, tracked,
@@ -623,7 +664,7 @@ def sync_reserved(project: Path, forge: Path, files: list[str], targets: list[st
         if not kind:
             notes.append(f"'{rel}' is not a reserved agent path: skipped")
             continue
-        if kind["agent"] != "both" and kind["agent"] not in targets:
+        if not kind_applies(kind, targets):
             continue
         src = root / rel
         if not src.exists():
@@ -708,8 +749,12 @@ def copilot_instruction(project: Path, name: str) -> Path:
     return project / ".github" / "instructions" / f"{COPILOT_PREFIX}{name}.instructions.md"
 
 
-def skill_dirs(project: Path) -> dict[str, Path]:
-    return {"claude": project / ".claude" / "skills", "copilot": project / ".github" / "skills"}
+def skill_dirs(project: Path) -> dict[Path, set[str]]:
+    """Each agent skills folder and the agents that read it (Codex and Gemini CLI share .agents/skills)."""
+    out: dict[Path, set[str]] = {}
+    for t, a in dwookit_context.AGENTS.items():
+        out.setdefault(project / a["skills"], set()).add(t)
+    return out
 
 
 def _is_ours_dir(d: Path) -> bool:
@@ -758,7 +803,7 @@ def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> 
         elif not copy.exists():
             notes.append(f"instruction '{n}' is not in the library: skipped")
             continue
-        if "claude" in targets:
+        if targets:
             imports.append(f"@__dwookit/context/instructions/{n}.md")
     gi = project / ".github" / "instructions"
     for f in gi.glob(f"{COPILOT_PREFIX}*.instructions.md") if gi.is_dir() else []:
@@ -789,14 +834,15 @@ def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> 
             installed.append(rel)
 
     # skills: a copy per agent folder, marked so only dwookit's copies are ever replaced or removed
-    for t, base in skill_dirs(project).items():
+    for base, readers in skill_dirs(project).items():
+        on = bool(readers & set(targets))
         for d in sorted(base.iterdir()) if base.is_dir() else []:
             rel_d = d.relative_to(project).as_posix()
-            if d.is_dir() and _is_ours_dir(d) and (t not in targets or d.name not in names_s) and \
-                    not (rel_d in reserved_dirs and t in targets):
+            if d.is_dir() and _is_ours_dir(d) and (not on or d.name not in names_s) and \
+                    not (rel_d in reserved_dirs and on):
                 shutil.rmtree(d, ignore_errors=True)
                 notes.append(f"{d.relative_to(project).as_posix()}: removed")
-        if t not in targets:
+        if not on:
             continue
         for n in names_s:
             src = root / "skills" / n
@@ -817,11 +863,13 @@ def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> 
             (dest / MANAGED).write_text("Copied by dwookit from its library; removed by __dwookit.bat uninstall.\n", encoding="utf-8")
             installed.append(rel + "/")
         if names_s:
-            notes.append(f"{TARGET_NAMES[t]} skills: {', '.join(names_s)}")
+            who = ", ".join(TARGET_NAMES[t] for t in TARGETS if t in readers & set(targets))
+            notes.append(f"{who} skills: {', '.join(names_s)}")
     r_notes, r_installed = sync_reserved(project, forge, files, targets, root, tracked, set(installed))
     notes += r_notes
     installed += r_installed
-    _remove_empty(project / ".claude" / "skills", project / ".claude", project / ".github" / "skills")
+    _remove_empty(project / ".claude" / "skills", project / ".claude", project / ".github" / "skills",
+                  project / ".agents" / "skills", project / ".agents")
     return notes, imports, installed
 
 
@@ -834,12 +882,13 @@ def remove_from_project(project: Path, tracked) -> list[str]:
         if _is_ours_file(f) and not tracked(f.relative_to(project).as_posix()):
             f.unlink()
             notes.append(f"{f.relative_to(project).as_posix()}: removed")
-    for base in skill_dirs(project).values():
+    for base in skill_dirs(project):
         for d in sorted(base.iterdir()) if base.is_dir() else []:
             if d.is_dir() and _is_ours_dir(d):
                 shutil.rmtree(d, ignore_errors=True)
                 notes.append(f"{d.relative_to(project).as_posix()}: removed")
-    _remove_empty(project / ".claude" / "skills", project / ".claude", project / ".github" / "skills")
+    _remove_empty(project / ".claude" / "skills", project / ".claude", project / ".github" / "skills",
+                  project / ".agents" / "skills", project / ".agents")
     return notes
 
 
