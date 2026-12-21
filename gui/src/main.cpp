@@ -519,6 +519,8 @@ static void DrawMenuBar(App& app, bool& quit)
 		ImGui::Separator();
 		if (ImGui::MenuItem("가이드 문서")) OpenWithShell(app.home / "docs" / "guide.html");
 		if (ImGui::MenuItem("README")) OpenWithShell(app.home / "README.md");
+		if (ImGui::MenuItem("명령 참조 (모든 명령)")) OpenWithShell(app.home / "docs" / "COMMANDS.md");
+		if (ImGui::MenuItem("Dwo 명령 가이드 (명령 창, 에디터 Cmd 칸)")) OpenWithShell(app.home / "docs" / "DWO-COMMANDS.md");
 		if (ImGui::MenuItem("DwoStateMonitor 사용법")) OpenWithShell(app.home / "plugin" / "DwoStateMonitor" / "README.md");
 		if (ImGui::MenuItem("DwoCanvas 사용법")) OpenWithShell(app.home / "plugin" / "DwoCanvas" / "README.md");
 		if (ImGui::MenuItem("DwoCanvas 스키마 설계")) OpenWithShell(app.home / "canvas" / "docs" / "SchemaFirstArchitecture.md");

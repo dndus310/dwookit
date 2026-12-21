@@ -1010,7 +1010,7 @@ class ForgeCliTests(unittest.TestCase):
     def test_help_lists_every_command_by_tool_from_the_catalog(self):
         # CM-2: __dwookit.bat help printed nothing; agents had no command-line help
         catalog = json.loads((ROOT / "tools" / "catalog.json").read_text(encoding="utf-8"))
-        names = {c["command"] for c in catalog["commands"]}
+        names = {c["command"] for c in catalog["commands"] if "runs" not in c}   # runs: the launcher sends it elsewhere
         params = FORGE.read_text(encoding="utf-8").split("[ValidateSet(", 1)[1].split(")]", 1)[0]
         accepted = set(re.findall(r"'([^']+)'", params)) - {"-h", "--help"}
         self.assertEqual(accepted - names, set(), "every command of dwookit.ps1 is in catalog.json commands")

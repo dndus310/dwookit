@@ -1,9 +1,9 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.4.0",
+	"VersionName": "0.5.0",
 	"FriendlyName": "DwoBridge",
-	"Description": "dwookit tool (DwoBridge): lets coding agents read the open Unreal Editor through dwookit's MCP server (editor state, assets, level actors, property values, the output log). Listens on 127.0.0.1 only, with a token made per editor session. Edits (property values, actors, compile, Play In Editor, undo, save) only while the user allows editing; each is one undoable transaction and nothing is saved except by the save tool. Never referenced by project code.",
+	"Description": "dwookit tool (DwoBridge): lets coding agents read the open Unreal Editor through dwookit's MCP server (editor state, assets, level actors, property values, the output log). Listens on 127.0.0.1 only, with a token made per editor session. Edits (property values, actors, compile, Play In Editor, undo, save) only while the user allows editing; each is one undoable transaction and nothing is saved except by the save tool. The Dwo console command runs dwookit commands from the Cmd box (Dwo actors, Dwo status), with the answer in the Output Log. Never referenced by project code.",
 	"Category": "dwookit",
 	"CreatedBy": "dwookit",
 	"CanContainContent": false,

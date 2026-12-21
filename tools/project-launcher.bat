@@ -11,7 +11,8 @@ rem    DwoLens         analyze^|verify^|logs^|smoke^|perf^|sizes^|trace^|play [m
 rem                    sm-record [--port N] [--out file] [--seconds S]
 rem    DwoCanvas       canvas-validate ^<file^>^|canvas-import ^<file^> [--reset] [--doc Name]
 rem    DwoBuilder      compile^|package^|ci-trigger [--reason text] [--stages compile,lens,package]^|ci-status
-rem    DwoBridge       bridge [status]^|register claude^|show^|unregister^|serve (serve: the MCP server agents start)
+rem    DwoBridge       bridge [status]^|on^|off^|register claude^|show^|unregister^|allow edit on^|off^|serve (serve: the MCP server agents start)
+rem                    state^|actors^|get^|set^|spawn^|delete^|assets^|asset^|bpcompile^|pie^|undo^|save^|tail: the open editor
 rem    connect^|status^|doctor^|update^|uninstall [--keep-data^|--delete-data] [--force]
 rem ============================================================================
 setlocal EnableExtensions
@@ -55,6 +56,9 @@ if /i "%CMD%"=="bridge" if /i "%~2"=="serve" (
   python "%HOME_DIR%\tools\bridge_mcp.py" serve --project "%PROJ%"
   exit /b
 )
+rem ---- DwoBridge's editor commands (tools/bridge_cli.py): the same, the line goes to Python as typed (below, not in
+rem      a block, where a ) in a value would end it). Works while the editor runs; verbs() in bridge_cli.py keeps this list ----
+for %%V in (actor_delete actor_spawn actors asset asset_find asset_info assets bp_compile bp_context bp_find bp_refs bpcompile delete dwookit_status editor_state get level_actors log_tail object_get object_set pie pie_start pie_stop save set spawn state tail undo) do if /i "%CMD%"=="%%V" goto :editor_command
 
 set "DWOOKIT_FROM_BAT=1"
 set "DWO_FORGE_FROM_BAT="
@@ -77,3 +81,7 @@ if exist "%PROJ%\__dwookit\launcher.next" (
   (goto) 2>nul & move /y "%PROJ%\__dwookit\launcher.next" "%~f0" >nul
 )
 exit /b %RC%
+
+:editor_command
+python "%HOME_DIR%\tools\bridge_cli.py" --project "%PROJ%" %*
+exit /b

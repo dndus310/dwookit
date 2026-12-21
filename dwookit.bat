@@ -16,6 +16,8 @@ rem    dwookit.bat ci-bundle ^| ci-install [--bundle zip] ^| ci-start ^| ci-stop
 rem        DwoBuilder (Jenkins on this PC, offline bundle). Per project: __dwookit.bat ci-job / ci-trigger
 rem    dwookit.bat library [list] ^| add-instruction ^<file.md^> ^| add-skill ^<folder^|SKILL.md^|zip^> ^| remove ^<kind^> ^<name^>
 rem        AI instructions and skills for Claude Code, Copilot, Codex and Gemini CLI, per project on connect
+rem    dwookit.bat path [status] ^| on ^| off   Dwo (Dwo.cmd: dwookit commands in any project folder, also while the
+rem        Unreal Editor runs) in every command window: puts this folder in your user PATH or takes it out
 rem ============================================================================
 setlocal EnableExtensions
 set "HOME_DIR=%~dp0"
@@ -41,6 +43,7 @@ rem ---- DwoBuilder on this PC (no project needed): dwookit.bat ci-<command> [op
 set "C1=%~1"
 if /i "%C1:~0,3%"=="ci-" goto :ci
 if /i "%C1%"=="library" goto :library
+if /i "%C1%"=="path" goto :pathcmd
 
 rem ---- command line: dwookit.bat <command> <project> ----
 set "PROJ=%~2"
@@ -62,6 +65,11 @@ exit /b
 :library
 rem ---- AI instructions and skills library (no project needed) ----
 powershell -NoProfile -ExecutionPolicy Bypass -File "%HOME_DIR%\tools\dwookit.ps1" -Command library -Project "%HOME_DIR%" %2 %3 %4 %5 %6 %7 %8 %9
+exit /b %ERRORLEVEL%
+
+:pathcmd
+rem ---- Dwo in any command window: this folder in the user PATH (no project needed) ----
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HOME_DIR%\tools\dwookit.ps1" -Command path -Project "%HOME_DIR%" %2
 exit /b %ERRORLEVEL%
 
 :ci

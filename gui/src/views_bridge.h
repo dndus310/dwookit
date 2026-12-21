@@ -19,6 +19,7 @@ struct Call
 	std::vector<std::string> changed;      // packages an edit tool changed (not saved unless the tool was save)
 	long long chars = 0, ms = 0;
 	bool error = false;
+	std::string via;                       // "" an agent (MCP), "command" Dwo or __dwookit.bat, "editor-console" Dwo
 };
 
 struct State
@@ -36,6 +37,7 @@ struct State
 	bool edit = false;                     // bridge.json allow.edit
 	bool enabled = true;                   // bridge.json enabled (missing: on)
 	int edits = 0;                         // calls in calls.jsonl that changed something
+	bool dwoPath = false;                  // the dwookit folder is in the user PATH (dwookit.bat path on)
 };
 
 static State& St()
@@ -45,6 +47,36 @@ static State& St()
 }
 
 static fs::path Dir(const App& app) { return app.project / "__dwookit" / "data" / "bridge"; }
+
+#pragma comment(lib, "advapi32.lib")
+
+// dwookit.bat path on: the dwookit folder is an entry of HKCU\Environment Path (what new command windows get).
+static bool InUserPath(const fs::path& folder)
+{
+	DWORD size = 0;
+	if (RegGetValueW(HKEY_CURRENT_USER, L"Environment", L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, nullptr, &size) != ERROR_SUCCESS) return false;
+	std::wstring raw(size / sizeof(wchar_t) + 1, L'\0');
+	if (RegGetValueW(HKEY_CURRENT_USER, L"Environment", L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, raw.data(), &size) != ERROR_SUCCESS) return false;
+	raw.resize(wcslen(raw.c_str()));
+	std::wstring want = folder.wstring();
+	while (!want.empty() && (want.back() == L'\\' || want.back() == L'/')) want.pop_back();
+	size_t at = 0;
+	while (at <= raw.size())
+	{
+		size_t end = raw.find(L';', at);
+		if (end == std::wstring::npos) end = raw.size();
+		std::wstring part = raw.substr(at, end - at);
+		wchar_t expanded[2048] = {};
+		if (!part.empty() && ExpandEnvironmentStringsW(part.c_str(), expanded, 2048))
+		{
+			std::wstring e = expanded;
+			while (!e.empty() && (e.back() == L'\\' || e.back() == L'/')) e.pop_back();
+			if (_wcsicmp(e.c_str(), want.c_str()) == 0) return true;
+		}
+		at = end + 1;
+	}
+	return false;
+}
 
 static bool Installed(const App& app)
 {
@@ -70,6 +102,7 @@ static void Scan(App& app, bool force)
 	s.edit = cfg.contains("allow") && cfg["allow"].is_object() && cfg["allow"].value("edit", false) == true;
 	std::error_code ec;
 	s.plugin = fs::exists(app.project / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin", ec);
+	s.dwoPath = InUserPath(app.home);
 	json ep = ReadJson(Dir(app) / "endpoint.json").value_or(json::object());
 	s.editor = 0;
 	s.editorDetail.clear();
@@ -102,6 +135,7 @@ static void Scan(App& app, bool force)
 		c.chars = Num(j, "chars");
 		c.ms = Num(j, "ms");
 		c.error = j.value("error", false);
+		c.via = Str(j, "via");
 		if (j.contains("changed") && j["changed"].is_array())
 			for (auto& x : j["changed"]) if (x.is_string()) c.changed.push_back(x.get<std::string>());
 		if (!c.changed.empty() && c.tool != "save" && !c.error) ++s.edits;
@@ -223,6 +257,27 @@ static void DrawNav(App& app)
 		else TextDim("꺼짐: 에이전트는 읽기만 합니다.");
 		ImGui::PopTextWrapPos();
 		if (s.edits) TextDim(Fmt("바꾼 호출 %d (기록의 changed)", s.edits));
+	}
+	ImGui::Spacing();
+	SectionHeader("명령으로 쓰기", "Dwo");
+	ImGui::PushTextWrapPos(0);
+	ImGui::TextUnformatted("명령 창: Dwo actors Light");
+	Tooltip("프로젝트 폴더(또는 그 아래)의 명령 창에서 dwo와 명령을 씁니다. dwookit 창을 열지 않고, 에디터가 열려 있어도 됩니다.\n"
+	        "예: Dwo state, Dwo get DirectionalLight Intensity component=LightComponent0, Dwo set ..., Dwo undo\n"
+	        "dwookit의 다른 명령도 같습니다: Dwo status, Dwo bp find Player, Dwo help(전체 목록).");
+	ImGui::TextUnformatted("에디터 Cmd 칸: Dwo actors Light");
+	Tooltip("언리얼 에디터 아래쪽 Cmd 칸에 Dwo와 명령을 씁니다. 답은 출력 로그(LogDwo)에 나옵니다.\n"
+	        "&, |, <, >, ^, %가 든 명령은 명령 창에서 쓰세요.");
+	TextDim("소문자 dwo도 됩니다. 에이전트와 같은 규칙(켜기, 편집 허용)을 따르고 기록에 남습니다.");
+	ImGui::PopTextWrapPos();
+	{
+		bool on = s.dwoPath;
+		ImGui::BeginDisabled(!idle);
+		if (ImGui::Checkbox("어느 명령 창에서나 Dwo", &on)) { app.Run(on ? "path on" : "path off"); s.scannedAt = -100; }
+		ImGui::EndDisabled();
+		Tooltip(("사용자 PATH에 dwookit 폴더를 넣습니다(" + PathUtf8(app.home) + "). 새로 연 명령 창부터 적용됩니다.\n"
+		         "끄면 PATH에서 빼고, 그때는 Dwo.cmd를 전체 경로로 부릅니다.\n명령: dwookit.bat path on|off").c_str());
+		TextDim(s.dwoPath ? "켜짐: 새 명령 창에서 Dwo" : "꺼짐: Dwo.cmd를 전체 경로로");
 	}
 	ImGui::Spacing();
 	SectionHeader("에이전트 등록");
@@ -360,6 +415,7 @@ static void DrawMain(App& app)
 			StatusDot(c.error ? col::Fail : col::Pass);
 			ImGui::SameLine();
 			ImGui::TextUnformatted(c.tool.c_str());
+			if (!c.via.empty()) { ImGui::SameLine(); TextDim(c.via == "editor-console" ? "에디터" : "명령 창"); }
 			ImGui::TableNextColumn();
 			TextDim(c.args == "{}" ? "-" : c.args);
 			ImGui::TableNextColumn();
@@ -383,6 +439,7 @@ static void DrawInspector(App& app)
 		SectionHeader(c.tool.c_str());
 		KeyValue("시각", c.at, 70);
 		KeyValue("결과", c.error ? "오류" : "성공", 70);
+		KeyValue("호출한 곳", c.via == "editor-console" ? "에디터 Cmd 칸 (Dwo)" : c.via == "command" ? "명령 창 (Dwo)" : c.via.empty() ? "에이전트 (MCP)" : c.via, 70);
 		KeyValue("응답", Fmt("%lld자", c.chars), 70);
 		KeyValue("시간", Fmt("%lld ms", c.ms), 70);
 		ImGui::Spacing();
@@ -410,7 +467,7 @@ static void DrawInspector(App& app)
 	fs::path log = Dir(app) / "calls.jsonl";
 	std::error_code ec;
 	if (fs::exists(log, ec) && ImGui::Selectable((std::string(ICON_PAGE) + "  calls.jsonl").c_str())) OpenWithShell(log);
-	Tooltip("호출마다 at, tool, args, chars, error, ms");
+	Tooltip("호출마다 at, tool, args, chars, error, ms (바꾼 패키지는 changed, 명령으로 부른 것은 via)");
 	if (ImGui::Selectable((std::string(ICON_FOLDER) + "  기록 폴더 열기").c_str())) OpenWithShell(Dir(app));
 }
 } // namespace bridgeview

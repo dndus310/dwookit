@@ -144,7 +144,8 @@ class Project:
         t = load_json(self.forge / "agent.json").get("targets")
         return [x for x in t if x in AGENT_NAMES] if isinstance(t, list) else ["claude", "copilot"]
 
-    def log_call(self, tool: str, args: dict, text: str, error: bool, ms: int, changed: list | None = None):
+    def log_call(self, tool: str, args: dict, text: str, error: bool, ms: int, changed: list | None = None,
+                 via: str = "mcp"):
         d = self.forge / "data" / "bridge"
         try:
             d.mkdir(parents=True, exist_ok=True)
@@ -154,6 +155,8 @@ class Project:
                 entry = {"at": now_utc(), "tool": tool, "args": short, "chars": len(text), "error": error, "ms": ms}
                 if changed:
                     entry["changed"] = changed[:50]
+                if via != "mcp":
+                    entry["via"] = via                     # a person or script: dwo, or Dwo in the editor console
                 out.write(json.dumps(entry, ensure_ascii=False) + "\n")
             if f.stat().st_size > 400_000:                                    # keep the last CALL_LOG_KEEP calls
                 lines = f.read_text(encoding="utf-8").splitlines()[-CALL_LOG_KEEP:]
@@ -457,7 +460,7 @@ EDIT_OFF = ("Editing is off for this project. Only the user turns it on: dwookit
             "editing) or __dwookit.bat bridge allow edit on. Tell the user what you would change instead.")
 
 
-def call_tool(p: Project, name: str, args: dict) -> dict:
+def call_tool(p: Project, name: str, args: dict, via: str = "mcp") -> dict:
     tool = next((t for t in offered(p) if t["name"] == name), None)
     start = time.monotonic()
     changed: list = []
@@ -475,7 +478,7 @@ def call_tool(p: Project, name: str, args: dict) -> dict:
         except Exception as e:          # an answer, not a dead server
             text, error = f"{type(e).__name__}: {e}", True
     text = cap(text)
-    p.log_call(name, args or {}, text, error, int((time.monotonic() - start) * 1000), changed)
+    p.log_call(name, args or {}, text, error, int((time.monotonic() - start) * 1000), changed, via)
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 

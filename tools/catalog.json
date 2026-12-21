@@ -719,6 +719,16 @@
       "output": "changed level and assets (unsaved until save), calls.jsonl with the changed packages"
     },
     {
+      "id": "bridge-commands",
+      "tool": "bridge",
+      "station": "OPS",
+      "kind": "wrap",
+      "status": "ready",
+      "command": "state, actors, get, set, spawn, delete, assets, asset, bpcompile, pie, undo, save, tail",
+      "invocation": "Dwo <command> in a command window, Dwo <command> in the editor's Cmd box, or __dwookit.bat <command>: tools/bridge_cli.py calls the same tools as the agents (off: no answer; edits only while editing is allowed)",
+      "output": "console or the Output Log (LogDwo); calls.jsonl with via"
+    },
+    {
       "id": "bridge-python",
       "tool": "bridge",
       "station": "ST-5",
@@ -771,6 +781,18 @@
       "output": "console"
     },
     {
+      "id": "cli-dwo",
+      "tool": "forge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "Dwo",
+      "surface": "명령줄 전용 (DwoBridge 화면에 사용법)",
+      "description": "명령줄 전용. Dwo.cmd in the dwookit folder: any dwookit command for the project of the current folder (or DWOOKIT_PROJECT), also while the Unreal Editor runs; dwookit.bat path on puts the folder in the user PATH.",
+      "invocation": "Dwo <command> [options] (the project's __dwookit.bat <command>)",
+      "output": "console"
+    },
+    {
       "id": "ubt-editor-compile",
       "tool": "builder",
       "station": "BUILD",
@@ -807,7 +829,7 @@
       "kind": "build",
       "status": "ready",
       "command": "ci-install / ci-job / ci-trigger",
-      "invocation": "Jenkins LTS + Temurin 21 JRE from an offline bundle, 127.0.0.1 only, git hooks",
+      "invocation": "Jenkins LTS + Temurin 21 JRE, 127.0.0.1 only, git hooks. tool install builder installs and configures it when missing: from the offline bundle in bundles\\ (dwookit-ci-bundle-*.zip, or dwo-forge-ci-bundle-*.zip), or a bundle it downloads first (not with --offline)",
       "output": "%LOCALAPPDATA%/dwookit/ci"
     }
   ],
@@ -817,6 +839,12 @@
       "command": "help",
       "usage": "help",
       "summary": "This list (also -h, --help)."
+    },
+    {
+      "tool": "forge",
+      "command": "path",
+      "usage": "path [status] | on | off   (dwookit.bat, no project)",
+      "summary": "Dwo in every command window: puts the dwookit folder in your user PATH or takes it out. Dwo <command> runs a dwookit command for the project of the current folder, also while the editor runs."
     },
     {
       "tool": "forge",
@@ -857,7 +885,7 @@
     {
       "tool": "forge",
       "command": "tool",
-      "usage": "tool install|update|remove <lens|canvas|convert|builder> [--runtime]",
+      "usage": "tool install|update|remove <lens|canvas|convert|assist|bridge|builder> [--runtime] [--offline]",
       "summary": "Install, update or remove one tool (tool update --all)."
     },
     {
@@ -899,8 +927,22 @@
     {
       "tool": "bridge",
       "command": "bridge",
-      "usage": "bridge [status] | register claude|show | unregister | serve",
-      "summary": "DwoBridge, the MCP server for coding agents: status and recent calls, register it with Claude Code (or show the settings for Copilot, Codex, Gemini CLI), take registrations out; serve is what the agent starts."
+      "usage": "bridge [status] | on | off | register claude|show | unregister | allow edit on|off | serve",
+      "summary": "DwoBridge, the MCP server for coding agents: status and recent calls, turn it on or off, register it with Claude Code (or show the settings for Copilot, Codex, Gemini CLI), take registrations out, let agents edit the open editor; serve is what the agent starts."
+    },
+    {
+      "tool": "bridge",
+      "command": "state",
+      "usage": "state | actors [name] [class=..] | get <object> [Property ..] | assets [/Game/..] | asset <path> | tail [error]",
+      "summary": "The open editor, read (also as Dwo <command> in any command window and Dwo <command> in the editor's Cmd box).",
+      "runs": "tools/bridge_cli.py (the project launcher sends these words there; not a dwookit.ps1 command)"
+    },
+    {
+      "tool": "bridge",
+      "command": "set",
+      "usage": "set <object> Property=Value .. [component=..] | spawn <class> [location=\"X Y Z\"] | delete <label> | bpcompile <path> | pie start|stop | undo | save <package>",
+      "summary": "The open editor, changed: only while editing is allowed (bridge allow edit on); each change is undoable and nothing is saved except by save.",
+      "runs": "tools/bridge_cli.py (the project launcher sends these words there; not a dwookit.ps1 command)"
     },
     {
       "tool": "forge",
@@ -1079,8 +1121,8 @@
     {
       "tool": "builder",
       "command": "ci-install",
-      "usage": "ci-install [--bundle zip] [--no-start]",
-      "summary": "Install the local Jenkins from an offline bundle (this PC)."
+      "usage": "ci-install [--bundle zip] [--no-start] [--offline] [--port N]",
+      "summary": "Install the local Jenkins on this PC (127.0.0.1 only) from the offline bundle in bundles\\; with none it first downloads one (ci-bundle), unless --offline. tool install builder runs it when Jenkins is missing."
     },
     {
       "tool": "builder",

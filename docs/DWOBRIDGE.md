@@ -137,6 +137,8 @@ Remote Control은 켜면 웹 서버(기본 30010)가 열리고 **아무 객체�
 
 3단계 보완 (2026-12-22): 켜고 끄기(`bridge on|off`, 창의 "켜기", `bridge.json` `enabled`). 끄면 MCP 서버는 도구를 0개 주고, 플러그인은 1초마다 설정을 읽어 라우트를 풀고 `endpoint.json`을 지웁니다(엔진 HTTP 리스너는 다른 플러그인과 함께 쓰므로 포트는 남고 404). 켜면 새 토큰으로 다시 엽니다. DwoAssist가 실행 중에 `data/assist/running.json`을 쓰고(도구끼리는 결과 파일로만 연결), DwoBridge가 그동안 편집을 거부합니다. QA 에디터에서 확인: 끄기·켜기(에디터 재시작 없이), `editor-task.json` 거부, 실제 `DwoAssist.Check` 동안 거부(5초가량)와 끝난 뒤 정상, 한 번도 저장하지 않은 새 맵(`/Temp/Untitled_1`)은 `save`가 건너뜀, 에디터 오른쪽 아래 알림과 창 화면.
 
+명령 (2026-12-22): 사람과 스크립트가 같은 도구를 명령으로 씁니다. 명령 창은 dwookit 폴더의 `Dwo.cmd`(지금 폴더 위의 프로젝트를 찾아 `__dwookit.bat`을 부름, `dwookit.bat path on`이면 어디서나), 에디터는 Cmd 칸의 `Dwo` 콘솔 명령(플러그인 0.5.0, 같은 줄을 `__dwookit.bat`으로 숨겨 실행하고 출력 로그 `LogDwo`에 냄). 에디터 명령(`state`, `actors`, `get`, `set` …)은 실행 파일이 PowerShell 없이 `tools/bridge_cli.py`로 넘기고, 이것이 MCP 서버의 `call_tool`을 그대로 부르므로 켜기·편집 허용·기록 규칙이 같습니다(기록에 `via`). dwookit의 다른 명령도 `Dwo <명령>`, `Dwo <명령>`으로 됩니다.
+
 1. 에디터 없는 서버: `bridge_mcp.py`(MCP stdio, `dwookit_status`, `bp_*`), `bridge register claude`, `Register-Tool`. 테스트: MCP 초기화·도구 목록·호출 왕복, 허용 수준별 목록.
 2. 플러그인 읽기 도구: HTTP 엔드포인트, 토큰, `endpoint.json`, loopback 확인, `Origin` 거부, 읽기 도구.
 3. 편집 도구: 트랜잭션, `undo`, `save`, 알림, 호출 기록, 다른 작업 중 거부.

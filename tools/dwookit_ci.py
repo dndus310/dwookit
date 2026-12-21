@@ -254,7 +254,8 @@ def sha256(path: Path) -> str:
 def verify_bundle(root: Path) -> dict:
     """Checks every file listed in manifest.json against its SHA-256. Returns the manifest or raises."""
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8-sig"))
-    if manifest.get("schema") != "dwookit.ci-bundle/1":
+    # dwo-forge.ci-bundle/1: the same bundle, made before dwookit was renamed
+    if manifest.get("schema") not in ("dwookit.ci-bundle/1", "dwo-forge.ci-bundle/1"):
         raise ValueError("manifest.json is not a dwookit CI bundle")
     bad = [rel for rel, digest in manifest.get("files", {}).items()
            if not (root / rel).is_file() or sha256(root / rel) != digest]

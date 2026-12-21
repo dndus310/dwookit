@@ -3146,6 +3146,120 @@ class BridgeTests(TempDir):
         job = (ROOT / "plugin" / "DwoAssist" / "Source" / "DwoAssist" / "Private" / "DwoAssistJob.cpp").read_text(encoding="utf-8")
         self.assertIn("__dwookit/data/assist/running.json", job)       # DwoAssist writes it, DwoBridge only reads it
 
+    def test_commands_call_the_same_tools(self):
+        """Dwo state / Dwo set ...: tools/bridge_cli.py turns words into the MCP tools' arguments and calls them
+        like an agent: same on/off and edit rules, logged with via."""
+        import bridge_cli
+        self.assertEqual(bridge_cli.parse(["actors", "Light", "class=PointLight", "limit=5"]),
+                         ("level_actors", {"name": "Light", "class": "PointLight", "limit": 5}))
+        self.assertEqual(bridge_cli.parse(["set", "Lamp", "component=LightComponent0", "Intensity=5", "location=0 0 100"]),
+                         ("object_set", {"object": "Lamp", "component": "LightComponent0",
+                                         "values": {"Intensity": "5", "location": "0 0 100"}}))
+        self.assertEqual(bridge_cli.parse(["get", "Lamp", "Intensity", "LightColor"]),
+                         ("object_get", {"object": "Lamp", "properties": ["Intensity", "LightColor"]}))
+        self.assertEqual(bridge_cli.parse(["delete", "A", "B"]), ("actor_delete", {"actors": ["A", "B"]}))
+        self.assertEqual(bridge_cli.parse(["pie", "STOP"]), ("pie_stop", {}))
+        self.assertEqual(bridge_cli.parse(["assets", "/Game/A=B"]), ("asset_find", {"path": "/Game/A=B"}))
+        self.assertEqual(bridge_cli.parse(["bp_find", "text=Foo"]), ("bp_find", {"text": "Foo"}))
+        for bad in (["nope"], ["pie"], ["undo", "x"], ["actors", "a", "b"], ["tail", "limit=x"], []):
+            with self.assertRaises(ValueError):
+                bridge_cli.parse(bad)
+        # every word the project launcher sends to Python is one bridge_cli knows, and the other way round
+        bat = (TOOLS / "project-launcher.bat").read_text(encoding="ascii")
+        listed = re.search(r"for %%V in \(([^)]*)\) do if /i \"%CMD%\"==\"%%V\" goto :editor_command", bat).group(1).split()
+        self.assertEqual(sorted(listed), bridge_cli.verbs())
+        self.assertIn('python "%HOME_DIR%\\tools\\bridge_cli.py" --project "%PROJ%" %*', bat)
+        commands = {c["command"] for c in json.loads((TOOLS / "catalog.json").read_text(encoding="utf-8"))["commands"]}
+        self.assertFalse(set(bridge_cli.verbs()) & (commands - {"state", "set"}))   # no dwookit command is shadowed
+
+        bm, p, seen = self.editor(lambda body: (200, {"ok": True, "result": {"done": body["tool"]}}))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(bridge_cli.main(["--project", str(p.root), "set", "Lamp", "Intensity=5"]), 1)
+        self.assertIn("editing", err.getvalue().lower())                     # not allowed: refused, nothing sent
+        self.assertEqual(seen, [])
+        p.set_allowed("edit", True)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(bridge_cli.main(["--project", str(p.root), "set", "Lamp", "Intensity=5"]), 0)
+        self.assertEqual(seen[-1][2], {"tool": "object_set", "args": {"object": "Lamp", "values": {"Intensity": "5"}}})
+        p.set_enabled(False)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(bridge_cli.main(["--project", str(p.root), "state"]), 1)
+        self.assertEqual(len(seen), 1)                                       # off: the editor is not asked
+        log = [json.loads(l) for l in (p.forge / "data" / "bridge" / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([c.get("via") for c in log], ["command"] * 3)
+        self.assertTrue(log[1].get("changed") is None or isinstance(log[1]["changed"], list))
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(bridge_cli.main(["--project", str(self.tmp / "none"), "state"]), 1)   # not installed
+
+    def test_dwo_and_the_console_command(self):
+        Dwo = (ROOT / "Dwo.cmd").read_bytes()
+        self.assertIn(b"\r\n", Dwo)
+        text = Dwo.decode("ascii")
+        for needle in ('*.uproject', 'DWOOKIT_PROJECT', 'call "%PROJ%\\__dwookit.bat" %*', 'goto :none'):
+            self.assertIn(needle, text)
+        self.assertNotIn("(\r\n  echo", text)                               # no ( ) blocks around a folder name
+        bat = (ROOT / "dwookit.bat").read_text(encoding="ascii")
+        self.assertIn('if /i "%C1%"=="path" goto :pathcmd', bat)
+        ps = (TOOLS / "dwookit.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("function Invoke-Path", ps)
+        self.assertIn("RegistryValueKind]::ExpandString", ps)               # %USERPROFILE%\... entries keep expanding
+        src = ROOT / "plugin" / "DwoBridge" / "Source" / "DwoBridge" / "Private"
+        console = (src / "DwoBridgeConsole.cpp").read_text(encoding="utf-8")
+        for needle in ('TEXT("Dwo")', "DWO_VIA=editor-console", "__dwookit.bat", "FMonitoredProcess", 'TEXT("&|<>^%")'):
+            self.assertIn(needle, console)
+        module = (src / "DwoBridgeModule.cpp").read_text(encoding="utf-8")
+        self.assertIn("DwoBridgeConsole::Register()", module)
+        self.assertIn("DwoBridgeConsole::Unregister()", module)
+        ids = {c["id"]: c for c in bm_catalog()}
+        self.assertEqual(ids["bridge-commands"]["status"], "ready")
+        self.assertIn("명령줄 전용", ids["cli-dwo"]["surface"])
+        gui = (ROOT / "gui" / "src" / "views_bridge.h").read_text(encoding="utf-8")
+        for needle in ('"path on"', '"path off"', "명령으로 쓰기", "editor-console"):
+            self.assertIn(needle, gui)
+
+    def test_command_reference_names_every_command(self):
+        """docs/COMMANDS.md (도움말 > 명령 참조) lists every command of the catalog; the 도움말 menu opens it and the Dwo guide."""
+        ref = (ROOT / "docs" / "COMMANDS.md").read_text(encoding="utf-8")
+        cmds = json.loads((TOOLS / "catalog.json").read_text(encoding="utf-8"))["commands"]
+        missing = [c["command"] for c in cmds if f"`{c['command']}" not in ref]
+        self.assertEqual(missing, [])
+        guide = (ROOT / "docs" / "DWO-COMMANDS.md").read_text(encoding="utf-8")
+        for needle in ("dookit.bat path on", "Dwo set", "LogDwo", "calls.jsonl", "소문자 `dwo`"):
+            self.assertIn(needle.replace("dookit", "dwookit"), guide)
+        self.assertTrue((ROOT / "docs" / "images" / "dwo-editor-console.jpg").exists())
+        menu = (ROOT / "gui" / "src" / "main.cpp").read_text(encoding="utf-8")
+        self.assertIn('"docs" / "COMMANDS.md"', menu)
+        self.assertIn('"docs" / "DWO-COMMANDS.md"', menu)
+        console = (ROOT / "plugin" / "DwoBridge" / "Source" / "DwoBridge" / "Private" / "DwoBridgeConsole.cpp").read_text(encoding="utf-8")
+        for closed in ("compile", "canvas-import", "uninstall", "sm-install"):   # need this editor closed: refused in its console
+            self.assertIn(f'TEXT("{closed}")', console)
+        self.assertIn("needs this editor closed", console)
+
+    def test_builder_installs_jenkins_by_itself(self):
+        ci = (TOOLS / "ci.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("dwo-forge-ci-bundle-*.zip", ci)                       # a bundle made before the rename is found
+        self.assertIn("$bundle = Find-Bundle -Quiet", ci)
+        self.assertIn("Invoke-Bundle", ci[ci.index("function Invoke-Install"):])   # none: download one first
+        self.assertIn("Has '--offline'", ci)
+        ps = (TOOLS / "dwookit.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("'--offline', '--no-start'", ps[ps.index("function Invoke-CiTool"):])
+        # a bundle made before the rename says dwo-forge.ci-bundle/1 in its manifest: still a bundle
+        import tempfile, hashlib
+        sys.path.insert(0, str(TOOLS))
+        import dwookit_ci
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "jenkins.war").write_bytes(b"war")
+            files = {"jenkins.war": hashlib.sha256(b"war").hexdigest()}
+            for schema, ok in (("dwookit.ci-bundle/1", True), ("dwo-forge.ci-bundle/1", True), ("other/1", False)):
+                (root / "manifest.json").write_text(json.dumps({"schema": schema, "files": files}), encoding="utf-8")
+                if ok:
+                    self.assertEqual(dwookit_ci.verify_bundle(root)["schema"], schema)
+                else:
+                    with self.assertRaises(ValueError):
+                        dwookit_ci.verify_bundle(root)
+
     def test_edit_tools_in_the_plugin(self):
         cpp = (ROOT / "plugin" / "DwoBridge" / "Source" / "DwoBridge" / "Private" / "DwoBridgeTools.cpp").read_text(encoding="utf-8")
         for name in self.EDIT:

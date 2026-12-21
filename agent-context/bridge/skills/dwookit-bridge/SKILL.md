@@ -45,6 +45,8 @@ and that the user can allow editing (tools > DwoBridge); never ask them to edit 
 ## Rules
 - If the dwookit tools are gone or answer that DwoBridge is off, the user turned it off: work from the project
   files and do not ask them to turn it on unless the task needs the open editor.
+- `Dwo` / `__dwookit.bat` editor commands (`Dwo set ...`) follow the same rules; never run `bridge allow edit`,
+  `bridge on` or `path on` yourself: those are the user's switches.
 - Without the editing tools nothing is changed or saved. Do not tell the user you changed something you did not.
 - Answers are capped at 8000 characters; ask a narrower question instead of paging through everything.
 - Every call is logged in `__dwookit/data/bridge/calls.jsonl` (the user sees it in the dwookit window).

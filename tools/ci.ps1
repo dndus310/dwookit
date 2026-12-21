@@ -4,7 +4,8 @@
 #
 #   ci-bundle  [--out <dir>]                        (internet PC) download Jenkins LTS, a Java runtime and the plugins
 #                                                    into dwookit-ci-bundle-<version>.zip
-#   ci-install [--bundle <zip>] [--no-start]        install from the bundle (no network access)
+#   ci-install [--bundle <zip>] [--no-start] [--offline]   install from the bundle; with no bundle in <dwookit>\bundles
+#                                                    it first makes one (ci-bundle: downloads), unless --offline
 #   ci-start | ci-stop | ci-status [--json]
 #   ci-remove  [--keep-data|--delete-data]          stop, remove every project's job and hooks, delete the install
 #   ci-job     [--remove]                           (project) create/update the project's job and git hooks
@@ -156,6 +157,8 @@ function Get-WarVersion([string]$War) {
 
 function Invoke-Bundle {
     $outDir = Opt '--out' (Join-Path $SystemDir 'bundles')
+    Say ('Downloading Jenkins LTS (get.jenkins.io), an Eclipse Temurin 21 Java runtime (api.adoptium.net) and the plugins ' +
+         "$($Plugins -join ', ') with their dependencies (updates.jenkins.io), about 150 MB, into one offline bundle.")
     $stage = Join-Path ([IO.Path]::GetTempPath()) ("dwookit-ci-bundle-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force $stage, $outDir | Out-Null
     $dl = Join-Path $stage '_downloads'
@@ -217,15 +220,18 @@ function Invoke-Bundle {
 }
 
 # ---------------------------------------------------------------- install / start / stop
-function Find-Bundle {
+function Find-Bundle([switch]$Quiet) {
     $b = Opt '--bundle'
     if ($b) {
         if (-not (Test-Path $b)) { Fail "Bundle not found: $b" }
         return (Resolve-Path $b).Path
     }
-    $found = @(Get-ChildItem (Join-Path $SystemDir 'bundles') -Filter 'dwookit-ci-bundle-*.zip' -File -ErrorAction SilentlyContinue |
+    # dwo-forge-ci-bundle-*.zip: the same bundle made before dwookit was renamed
+    $found = @(Get-ChildItem (Join-Path $SystemDir 'bundles') -File -ErrorAction SilentlyContinue |
+               Where-Object { $_.Name -like 'dwookit-ci-bundle-*.zip' -or $_.Name -like 'dwo-forge-ci-bundle-*.zip' } |
                Sort-Object LastWriteTime -Descending)
     if ($found.Count) { return $found[0].FullName }
+    if ($Quiet) { return $null }
     Fail ("No CI bundle. Put dwookit-ci-bundle-<version>.zip in $(Join-Path $SystemDir 'bundles') or pass --bundle <zip>. " +
           'Make one on a PC with internet: dwookit.bat ci-bundle')
 }
@@ -279,7 +285,14 @@ j.save()
 }
 
 function Invoke-Install {
-    $bundle = Find-Bundle
+    # No bundle yet: make one here (needs internet) so one command sets up the local Jenkins; --offline only uses a bundle.
+    $bundle = Find-Bundle -Quiet
+    if (-not $bundle) {
+        if (Has '--offline') { $null = Find-Bundle }
+        Say 'No offline bundle in bundles\: making one first (internet). On a closed network copy a bundle there and use --offline.'
+        Invoke-Bundle
+        $bundle = Find-Bundle
+    }
     # Always stop: a Jenkins that runs but rejects our account still locks the runtime files.
     Stop-Jenkins
     $stage = Join-Path $CiDir '_staging'
@@ -358,7 +371,12 @@ function Start-Jenkins {
     $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
     $cmd = "cmd.exe /d /c `"`"$java`" $javaArgs > `"$log`" 2>&1`""
     $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $CiDir; ProcessStartupInformation = $startup }
-    if ($r.ReturnValue -ne 0) { Fail "Could not start Jenkins (Win32_Process.Create returned $($r.ReturnValue))" }
+    if ($r.ReturnValue -ne 0) {
+        # Seen when dwookit runs inside a packaged (MSIX) app: its %LOCALAPPDATA% writes go to a private copy that
+        # the process WMI starts cannot see.
+        Fail ("Could not start Jenkins (Win32_Process.Create returned $($r.ReturnValue)). If you ran this from inside another app " +
+              "(an AI app's shell, for example), run it from a command window, or set DWOOKIT_CI_HOME to a folder outside AppData.")
+    }
     Say "starting Jenkins on $(Get-BaseUrl)/ ..."
     $deadline = (Get-Date).AddSeconds(240)
     $javaPid = $null

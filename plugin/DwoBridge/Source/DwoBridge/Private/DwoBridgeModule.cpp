@@ -13,6 +13,9 @@
 //
 // On and off: __dwookit/bridge.json "enabled": false (bridge off, or the dwookit window) turns it off. It is read once
 // a second, so the route is unbound and endpoint.json removed (or bound again with a new token) while the editor runs.
+//
+// The Dwo console command (DwoBridgeConsole.cpp) runs dwookit commands from the editor's Cmd box, the editor's own
+// tools included (they come back to this route through tools/bridge_cli.py).
 
 #include "CoreMinimal.h"
 #include "Modules/ModuleManager.h"
@@ -40,6 +43,7 @@
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Containers/Ticker.h"
 
+#include "DwoBridgeConsole.h"
 #include "DwoBridgeLog.h"
 #include "DwoBridgeTools.h"
 
@@ -124,7 +128,7 @@ private:
 		Obj->SetStringField(TEXT("project"), FApp::GetProjectName());
 		Obj->SetStringField(TEXT("engine"), FEngineVersion::Current().ToString(EVersionComponent::Patch));
 		Obj->SetStringField(TEXT("startedAt"), FDateTime::UtcNow().ToIso8601());
-		Obj->SetStringField(TEXT("plugin"), TEXT("0.4.0"));
+		Obj->SetStringField(TEXT("plugin"), TEXT("0.5.0"));
 		FFileHelper::SaveStringToFile(ToJson(Obj), *EndpointFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	}
 
@@ -151,6 +155,7 @@ private:
 
 		Log = MakeUnique<FDwoBridgeLog>();   // kept while off too, so log_tail has the lines once it is on again
 		GLog->AddOutputDevice(Log.Get());
+		DwoBridgeConsole::Register();        // Dwo in the Cmd box; also while off (Dwo bridge on turns it on)
 
 		SettingsStamp = IFileManager::Get().GetTimeStamp(*SettingsFile);
 		bEnabled = ReadEnabled();
@@ -227,6 +232,7 @@ private:
 			Watch.Reset();
 		}
 		StopListening();
+		DwoBridgeConsole::Unregister();
 		if (Log.IsValid())
 		{
 			if (GLog) GLog->RemoveOutputDevice(Log.Get());

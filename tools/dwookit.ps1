@@ -16,7 +16,7 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('connect', 'tool', 'attach', 'update', 'status', 'analyze', 'verify', 'logs', 'smoke', 'perf', 'sizes', 'trace', 'play', 'tools', 'gui',
                  'sm-install', 'sm-remove', 'sm-record', 'help', '-h', '--help', 'canvas-install', 'canvas-remove', 'canvas-import', 'canvas-validate',
-                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'native', 'convert', 'assist', 'bridge',
+                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'path', 'native', 'convert', 'assist', 'bridge',
                  'editor-task', 'ci-job', 'ci-trigger', 'ci-hook', 'ci-hooks', 'ci-status', 'ci-install', 'ci-start', 'ci-stop', 'ci-remove', 'ci-bundle')]
     [string]$Command,
     [Parameter(Mandatory = $true)]
@@ -230,12 +230,19 @@ function Invoke-Git([string[]]$GitArgs) {
 #   none   - no git; nothing to hide, so no exclude is written
 function Get-Vcs {
     $top = Invoke-Git @('rev-parse', '--show-toplevel')
-    if (-not $top) { return [pscustomobject]@{ Kind = 'none'; Top = $null; Prefix = ''; Exclude = $null } }
+    if (-not $top) { return [pscustomobject]@{ Kind = 'none'; Top = $null; Prefix = ''; Exclude = $null; Ignored = $false } }
     # Prefix comparison stays correct through junctions, symlinks and redirected profile paths.
     $prefix = ((Invoke-Utf8 { & git -C $Project rev-parse --show-prefix 2>$null }) | Out-String).Trim()
     $excl = Invoke-Git @('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude')
-    return [pscustomobject]@{ Kind = $(if ($prefix) { 'parent' } else { 'own' }); Top = "$top"; Prefix = $prefix
-                              Exclude = $(if ($excl) { ("$excl" -replace '/', '\') } else { $null }) }
+    $exclude = $(if ($excl) { ("$excl" -replace '/', '\') } else { $null })
+    # A repository at the user folder or a drive root (dotfiles, or a git init there by mistake) is not the project's:
+    # no exclude entries go there. Ignored = $true still names its exclude file so a block written before is removed.
+    $topWin = ("$top" -replace '/', '\').TrimEnd('\')
+    $userDir = "$env:USERPROFILE".TrimEnd('\')
+    if ($prefix -and (($userDir -and $topWin -ieq $userDir) -or $topWin -match '^[A-Za-z]:$')) {
+        return [pscustomobject]@{ Kind = 'none'; Top = "$top"; Prefix = $prefix; Exclude = $exclude; Ignored = $true }
+    }
+    return [pscustomobject]@{ Kind = $(if ($prefix) { 'parent' } else { 'own' }); Top = "$top"; Prefix = $prefix; Exclude = $exclude; Ignored = $false }
 }
 
 function Get-ExcludeLines([string]$Path) {
@@ -248,6 +255,7 @@ function Get-BlockId($Vcs) { if ($Vcs.Prefix) { return $Vcs.Prefix } else { retu
 
 function Set-ExcludeBlock {
     $vcs = Get-Vcs
+    if ($vcs.Ignored) { $null = Clear-ExcludeBlock; return $vcs }
     if ($vcs.Kind -eq 'none' -or -not $vcs.Exclude) { return $vcs }
     $id = Get-BlockId $vcs
     $lines = Get-ExcludeLines $vcs.Exclude
@@ -284,7 +292,7 @@ function Remove-Block([string[]]$Lines, [string]$Id) {
 
 function Clear-ExcludeBlock {
     $vcs = Get-Vcs
-    if ($vcs.Kind -eq 'none' -or -not $vcs.Exclude -or -not (Test-Path $vcs.Exclude)) { return $false }
+    if (($vcs.Kind -eq 'none' -and -not $vcs.Ignored) -or -not $vcs.Exclude -or -not (Test-Path $vcs.Exclude)) { return $false }
     $lines = Get-ExcludeLines $vcs.Exclude
     $kept = Remove-Block $lines (Get-BlockId $vcs)
     if ($kept.Count -eq ($lines | Where-Object { $_ -ne $null }).Count) { return $false }
@@ -297,7 +305,7 @@ function Clear-ExcludeBlock {
 function Test-BlockPresent([switch]$Legacy) {
     # Default: the current dwookit block. -Legacy: a block written by an earlier name (dwo-Forge, dwo-Lens 1.x).
     $vcs = Get-Vcs
-    if ($vcs.Kind -eq 'none' -or -not $vcs.Exclude -or -not (Test-Path $vcs.Exclude)) { return $false }
+    if (($vcs.Kind -eq 'none' -and -not $vcs.Ignored) -or -not $vcs.Exclude -or -not (Test-Path $vcs.Exclude)) { return $false }
     $id = Get-BlockId $vcs
     $text = Get-Content -Raw $vcs.Exclude
     if (-not $text) { return $false }
@@ -1372,8 +1380,14 @@ function Update-StateMonitor($Engine) {
 function Invoke-CiTool([string]$Action) {
     $ci = Join-Path $SystemDir 'tools\ci.ps1'
     if ($Action -eq 'install' -and -not (Get-PcStatus).jenkins.installed) {
-        Say 'DwoBuilder needs the PC-wide Jenkins first: installing it from the offline bundle...'
-        & $ci -Command ci-install -Project $Project -Rest @()
+        Say 'DwoBuilder needs the PC-wide Jenkins first: installing it on this PC (127.0.0.1 only), from the offline bundle in bundles\ or, without one, from a bundle it downloads now...'
+        $pass = @()
+        $a = @($Rest)
+        for ($i = 0; $i -lt $a.Count; $i++) {
+            if ($a[$i] -in @('--offline', '--no-start')) { $pass += $a[$i] }
+            elseif ($a[$i] -in @('--bundle', '--port') -and $i + 1 -lt $a.Count) { $pass += @($a[$i], $a[$i + 1]); $i++ }
+        }
+        & $ci -Command ci-install -Project $Project -Rest $pass
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     $rest = if ($Action -eq 'remove') { @('--remove') } else { @() }
@@ -1501,7 +1515,8 @@ function Invoke-Doctor {
     $engine = Resolve-Engine $uproject.Json.EngineAssociation
     Check "engine UE $($engine.Version)" (Test-Path $engine.Cmd) 'UnrealEditor-Cmd.exe not found'
     $vcs = Get-Vcs
-    if ($vcs.Kind -eq 'none') { Write-Host '  [info] no version control: exclude not needed' }
+    if ($vcs.Ignored) { Write-Host "  [info] inside the git repository $($vcs.Top) (your user folder or a drive root): not the project's, exclude not written there" }
+    elseif ($vcs.Kind -eq 'none') { Write-Host '  [info] no version control: exclude not needed' }
     else {
         if ($vcs.Kind -eq 'parent') { Write-Host "  [info] inside the git repository $($vcs.Top) (entries prefixed /$($vcs.Prefix))" }
         Check 'exclude block present' (Test-BlockPresent) 'run: __dwookit.bat connect'
@@ -3231,6 +3246,33 @@ function Invoke-Library {
     exit $LASTEXITCODE
 }
 
+function Invoke-Path {
+    # path [status] | on | off: the dwookit folder in the user's PATH, so Dwo (Dwo.cmd) runs in any command window.
+    # Changes HKCU\Environment Path only (kept as an expandable string, other entries untouched); new windows see it.
+    $mode = if ($Rest.Count) { "$($Rest[0])" } else { 'status' }
+    if ($mode -notin @('status', 'on', 'off')) { Fail 'Usage: dwookit.bat path [status] | on | off' }
+    $folder = $SystemDir.TrimEnd('\')
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    try {
+        $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $parts = @($raw -split ';' | Where-Object { $_ })
+        $ours = @($parts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $folder })
+        if ($mode -eq 'status') {
+            if ($ours.Count) { Say "path: on. Dwo runs in any new command window ($folder is in your user PATH)." }
+            else { Say "path: off. Dwo runs as $folder\dwo.cmd, or in any window after: dwookit.bat path on" }
+            return
+        }
+        if ($mode -eq 'on' -and $ours.Count) { Say 'path: already on.'; return }
+        if ($mode -eq 'off' -and -not $ours.Count) { Say 'path: already off.'; return }
+        $new = if ($mode -eq 'on') { @($parts) + $folder } else { @($parts | Where-Object { $_ -notin $ours }) }
+        $key.SetValue('Path', ($new -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    } finally { $key.Close() }
+    # Tell Explorer and new windows that the environment changed (SetEnvironmentVariable broadcasts WM_SETTINGCHANGE).
+    [Environment]::SetEnvironmentVariable('DWOOKIT_HOME', $folder, 'User')
+    if ($mode -eq 'on') { Say "path: on. Open a new command window and type Dwo in a project folder (Dwo help lists the commands)." }
+    else { Say 'path: off. dwookit is no longer in your user PATH (new windows).' }
+}
+
 function Invoke-Agent {
     $action = if ($Rest.Count) { $Rest[0] } else { 'refresh' }
     if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
@@ -3859,8 +3901,8 @@ function Invoke-Uninstall {
 # Every command first migrates what dwo-Lens 1.x left in the project ('tools' does not touch a project).
 # 'bridge serve' is the MCP server: an agent reads its stdout, so nothing else may write there.
 if ($Command -eq 'bridge' -and $Rest.Count -and "$($Rest[0])" -eq 'serve') { Invoke-Bridge }
-if ($Command -notin @('tools', 'tool', 'library', 'help') -and $Command -notlike 'ci-*') { Invoke-Migration }
-if ($Command -notin @('tools', 'tool', 'library', 'help', 'uninstall', 'detach', 'connect', 'attach', 'update') -and $Command -notlike 'ci-*') { Sync-ConnectionFiles }
+if ($Command -notin @('tools', 'tool', 'library', 'path', 'help') -and $Command -notlike 'ci-*') { Invoke-Migration }
+if ($Command -notin @('tools', 'tool', 'library', 'path', 'help', 'uninstall', 'detach', 'connect', 'attach', 'update') -and $Command -notlike 'ci-*') { Sync-ConnectionFiles }
 
 switch ($Command) {
     'connect' { Invoke-Attach 'connect' }
@@ -3879,6 +3921,7 @@ switch ($Command) {
     'editor-task' { Invoke-EditorTask }
     'agent'   { Invoke-Agent }
     'library' { Invoke-Library }
+    'path'    { Invoke-Path }
     'live'    { Invoke-Live }
     'live-ingest' { Invoke-LiveIngest }
     'compile' { Invoke-Compile }

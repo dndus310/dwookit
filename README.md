@@ -96,7 +96,7 @@ __dwookit.bat canvas-import <파일> [--reset] [--doc 이름]  :: 위젯 블루�
 __dwookit.bat compile            :: C++ 컴파일 (UnrealBuildTool, 에디터 대상). 에디터를 닫고 실행. 설치 불필요
 __dwookit.bat package [--config DebugGame|Shipping]   :: 패키지 빌드 (RunUAT BuildCookRun). 구성 기본은 설정 build.configuration. 결과물은 최근 3개만 보관. 설치 불필요
 dwookit.bat ci-bundle                     :: (인터넷 PC) Jenkins·Java·플러그인 오프라인 번들 만들기
-dwookit.bat ci-install [--bundle <zip>] [--port N]   :: 번들로 설치 (네트워크 불필요). ci-start / ci-stop / ci-status / ci-remove
+dwookit.bat ci-install [--bundle <zip>] [--port N] [--offline]   :: 번들로 설치. 번들이 없으면 먼저 내려받아 만듦(--offline이면 번들만). ci-start / ci-stop / ci-status / ci-remove
 __dwookit.bat ci-job [--remove]           :: 이 프로젝트의 CI 작업과 git 훅 등록 (해제) = tool install|remove ci
 __dwookit.bat ci-hooks [--remove]         :: git 훅만 다시 설치 (clone·reset 뒤) 또는 제거
 __dwookit.bat ci-trigger [--reason 내용] [--stages compile,lens,package]   :: 빌드 요청 (외부 이벤트 주입)
@@ -754,6 +754,7 @@ __dwookit.bat bridge [status]            :: 등록 상태, 제공 중인 MCP 도
 __dwookit.bat bridge unregister          :: 등록 해제 (tool remove bridge, uninstall도 해제함)
 __dwookit.bat bridge allow edit on|off   :: 에이전트가 열린 에디터를 바꿔도 되는지 (기본 꺼짐. 창의 "편집 허용" 체크와 같음)
 __dwookit.bat bridge off | on            :: 지우지 않고 끄고 켜기 (창의 "켜기" 체크와 같음)
+Dwo actors Light                         :: 사람이 명령 창에서 같은 도구를 (아래 "명령으로 쓰기"). 에디터 Cmd 칸에서는 Dwo actors Light
 ```
 
 - 에이전트는 서버를 `cmd /c <프로젝트>\__dwookit.bat bridge serve`로 시작합니다. 실행 파일은 이 명령만 PowerShell을 거치지 않고 Python으로 바로 실행합니다(stdout은 에이전트와 주고받는 통로라 다른 출력이 섞이면 안 되고, 시작도 빠름. 실측 0.4초 안).
@@ -792,7 +793,28 @@ __dwookit.bat bridge off | on            :: 지우지 않고 끄고 켜기 (창�
 - **바꾸는 것:** 편집이 꺼져 있으면 없음(`object_get`은 읽을 에셋을 메모리에 불러올 수 있음). 켜면 에이전트가 부른 편집 도구만큼 열린 레벨과 에셋을 바꾸고, `save`를 불렀을 때만 디스크에 씁니다.
 - 도구 정의는 10개에 4,456자(약 1,100토큰, QA 프로젝트, DwoLens와 에디터 플러그인이 있을 때), 편집을 허용하면 18개에 6,999자(약 1,750토큰)이고, 호출은 대부분 0.1~0.35초입니다. 에디터가 백그라운드에서 느리게 돌 때도 같았습니다.
 - 호출마다 `__dwookit/data/bridge/calls.jsonl`에 시각, 도구, 인자, 응답 크기, 오류, 걸린 시간을 남깁니다.
-- 창 (도구 › DwoBridge): 왼쪽에 DwoBridge 켜기, 에디터 상태(실행 중·실행 안 됨·열지 않음과 이유), Claude Code 등록·해제, 다른 에이전트 설정 복사. 편집 허용 체크. 가운데는 MCP 도구별 상태(제공 중 · 에디터를 열면 · 편집 꺼짐 · DwoLens 필요 · 계획 중)와 최근 호출, 오른쪽은 고른 호출(바꾼·저장한 패키지)과 결과 파일입니다.
+### 명령으로 쓰기: `Dwo` (명령 창과 에디터 Cmd 칸)
+
+에이전트 없이 사람이나 스크립트가 같은 도구를 씁니다. dwookit 창을 열지 않고, 에디터가 열려 있는 동안에도 됩니다. 명령 이름은 `Dwo`이고 소문자 `dwo`도 같습니다(명령 창도 언리얼 콘솔도 대소문자를 가리지 않음). 자세한 사용법은 [docs/DWO-COMMANDS.md](docs/DWO-COMMANDS.md).
+
+```bat
+Dwo state                                     :: 열린 맵, PIE, 저장 안 한 패키지, 선택
+Dwo actors Light                              :: 레벨 액터 (이름 일부, class=PointLight, folder=...)
+Dwo get DirectionalLight Intensity component=LightComponent0
+Dwo set DirectionalLight Intensity=5 component=LightComponent0    :: 편집 허용이 켜져 있을 때만
+Dwo spawn PointLight location="0 0 300" label=Lamp
+Dwo delete Lamp | Dwo undo | Dwo save /Game/Maps/Main
+Dwo assets /Game/Characters class=Blueprint | Dwo asset /Game/BP_Player | Dwo bpcompile /Game/BP_Player
+Dwo pie start | Dwo pie stop | Dwo tail error
+Dwo status | Dwo bp find Player | Dwo help   :: dwookit의 다른 명령도 모두 (__dwookit.bat <명령>과 같음)
+dwookit.bat path on | off                     :: 어느 명령 창에서나 Dwo (사용자 PATH에 dwookit 폴더를 넣고 뺌)
+```
+
+- `Dwo`는 dwookit 폴더의 `Dwo.cmd`입니다. 지금 폴더나 그 위 폴더에서 `.uproject`를 찾고(또는 `DWOOKIT_PROJECT`), 그 프로젝트의 `__dwookit.bat`을 부릅니다. PATH에 넣지 않았으면 전체 경로로 부릅니다(`C:\...\dwookit\dwo.cmd state`).
+- 에디터 명령(`state`, `actors`, `get`, `set`, `spawn`, `delete`, `assets`, `asset`, `bpcompile`, `pie`, `undo`, `save`, `tail`, 그리고 MCP 도구 이름 그대로)은 PowerShell을 거치지 않고 `tools/bridge_cli.py`가 MCP 도구와 같은 경로로 부릅니다. 규칙도 같습니다: DwoBridge가 꺼져 있으면 답하지 않고, 편집은 편집 허용이 켜져 있을 때만, 변경마다 되돌릴 수 있고 `save` 말고는 저장하지 않습니다. 호출 기록에는 `"via": "command"`가 붙습니다. `--json`은 도구 응답을 그대로 찍습니다.
+- 에디터 아래쪽 Cmd 칸에서는 `Dwo actors Light`처럼 씁니다(DwoBridge 플러그인). 같은 줄을 `__dwookit.bat`으로 숨겨 실행하고 출력을 출력 로그(`LogDwo`)에 냅니다. 기록에는 `"via": "editor-console"`. `&`, `|`, `<`, `>`, `^`, `%`가 든 줄과 `bridge serve`, `editor-task`, `gui`는 콘솔에서 받지 않습니다. DwoBridge가 꺼져 있어도 `Dwo bridge on`은 됩니다.
+
+- 창 (도구 › DwoBridge): 왼쪽에 DwoBridge 켜기, 에디터 상태(실행 중·실행 안 됨·열지 않음과 이유), Claude Code 등록·해제, 다른 에이전트 설정 복사. 편집 허용 체크. 가운데는 MCP 도구별 상태(제공 중 · 에디터를 열면 · 편집 꺼짐 · DwoLens 필요 · 계획 중), 명령으로 쓰기(`Dwo` 사용법과 "어느 명령 창에서나 Dwo 쓰기" 체크)와 최근 호출(명령으로 부른 것은 명령 창·에디터 표시), 오른쪽은 고른 호출(바꾼·저장한 패키지)과 결과 파일입니다.
 - 등록은 에이전트의 사용자 설정에 들어가고 프로젝트 파일(`.mcp.json`, `.vscode/mcp.json`)은 만들지 않습니다. 설치하면 스킬 `dwookit-bridge`가 켠 에이전트의 폴더에 들어갑니다.
 - 업데이트·제거는 이 프로젝트를 연 에디터가 닫혀 있어야 합니다(플러그인 DLL을 에디터가 쥐고 있음). 1단계로 설치한 프로젝트는 `tool update bridge`가 플러그인을 더합니다.
 
@@ -810,8 +832,8 @@ __dwookit.bat bridge off | on            :: 지우지 않고 끄고 켜기 (창�
 
 | 단계 | 하는 일 |
 |---|---|
-| 1. 번들 만들기 (인터넷 PC, 한 번) | `dwookit.bat ci-bundle` → `bundles/dwookit-ci-bundle-<버전>.zip`. Jenkins LTS(war, SHA-256 확인), Eclipse Temurin 21 JRE(체크섬 확인), 플러그인(`workflow-aggregator`, `junit`과 의존성)을 묶고 파일마다 SHA-256을 `manifest.json`에 기록 |
-| 2. 설치 (폐쇄망 PC) | 번들을 `bundles/`에 두거나 `dwookit.bat ci-install --bundle <zip>`. 체크섬을 확인한 뒤 설치하고 시작합니다. 네트워크에 접속하지 않고 관리자 권한도 필요 없습니다. 창에서는 런처의 **PC 구성요소 > Jenkins (DwoBuilder)** `설치`. 프로젝트에 DwoBuilder 도구를 설치할 때 Jenkins가 없으면 자동으로 함께 설치합니다 |
+| 1. 번들 만들기 (인터넷 PC, 한 번) | `dwookit.bat ci-bundle` → `bundles/dwookit-ci-bundle-<버전>.zip` (인터넷 PC에서 설치하면 이 단계는 자동). Jenkins LTS(war, SHA-256 확인), Eclipse Temurin 21 JRE(체크섬 확인), 플러그인(`workflow-aggregator`, `junit`과 의존성)을 묶고 파일마다 SHA-256을 `manifest.json`에 기록 |
+| 2. 설치 (폐쇄망 PC) | 번들을 `bundles/`에 두거나 `dwookit.bat ci-install --bundle <zip>`. 체크섬을 확인한 뒤 설치하고 시작합니다. 네트워크에 접속하지 않고 관리자 권한도 필요 없습니다. 창에서는 런처의 **PC 구성요소 > Jenkins (DwoBuilder)** `설치`. 프로젝트에 DwoBuilder 도구를 설치할 때(`tool install builder`, 창의 `설치`) Jenkins가 없으면 자동으로 함께 설치하고 127.0.0.1 전용으로 구성합니다(계정, 플러그인, 업데이트 확인 끔). `bundles/`에 번들이 없으면 이때 인터넷에서 번들을 먼저 만들고(약 150MB: get.jenkins.io, api.adoptium.net, updates.jenkins.io, 체크섬 확인) 설치합니다. 폐쇄망에서는 번들을 `bundles/`에 두고 `--offline`을 붙이면 내려받지 않습니다. 예전 이름의 번들(`dwo-forge-ci-bundle-*.zip`)도 찾습니다 |
 | 3. 프로젝트에 설치 | 런처의 도구 목록에서 **DwoBuilder** `설치` (`__dwookit.bat tool install builder`, 예전 명령 `ci-job`). Jenkins 파이프라인 작업과 git 훅(`post-commit`, `post-merge`, `pre-push`, `reference-transaction`)을 설치합니다. 기존 훅(git-lfs 등)은 `<훅>.dwookit-orig`로 보존되어 먼저 실행됩니다. 프로젝트 이름이 한글이거나 같은 프로젝트를 두 곳에 받아 둔 경우 작업 이름 뒤에 경로 기반 8자리 식별자가 붙어 서로 겹치지 않습니다 |
 
 **트리거** (기본값, `ci.triggers`에서 변경)
@@ -834,7 +856,7 @@ __dwookit.bat bridge off | on            :: 지우지 않고 끄고 켜기 (창�
 
 **결과 보기**: 런처에서 DwoBuilder를 `열기`하면 나오는 화면에서 빌드 목록·결과·실시간 로그를 보고, `지금 빌드`로 단계를 골라 실행합니다. 같은 내용을 Jenkins 화면(`http://127.0.0.1:8098/`, 계정은 `계정 복사`)에서도 볼 수 있고, 각 빌드에는 JUnit 추세와 DwoLens 리포트가 첨부됩니다. DwoLens 검사가 fail이면 빌드는 UNSTABLE, 컴파일·패키지 실패는 FAILURE입니다.
 
-**다른 PC에 설치할 때**: 따로 설치하거나 설정할 것은 Python 3.10 이상(dwookit 공통 요구 사항)뿐입니다. Java·Jenkins·플러그인은 번들에 들어 있고, 관리자 권한·서비스 등록·방화벽 허용·인터넷이 필요 없습니다. Python이 없거나 Microsoft Store 바로 가기만 있으면 설치 전에 그렇게 알려 줍니다. 8098 포트를 다른 프로그램이 쓰고 있으면 `ci-install --port 8099`처럼 다른 포트로 설치합니다. 한국어 Windows(코드 페이지 949)에서 사용자 이름·dwookit 폴더·프로젝트 경로에 한글이나 공백이 있어도 동작합니다(Jenkins 단계는 경로를 스크립트에 넣지 않고 환경 변수로 넘깁니다).
+**다른 PC에 설치할 때**: 따로 설치하거나 설정할 것은 Python 3.10 이상(dwookit 공통 요구 사항)뿐입니다. Java·Jenkins·플러그인은 번들에 들어 있고, 관리자 권한·서비스 등록·방화벽 허용·인터넷이 필요 없습니다. Python이 없거나 Microsoft Store 바로 가기만 있으면 설치 전에 그렇게 알려 줍니다. 8098 포트를 다른 프로그램이 쓰고 있으면 `ci-install --port 8099`처럼 다른 포트로 설치합니다. 한국어 Windows(코드 페이지 949)에서 사용자 이름·dwookit 폴더·프로젝트 경로에 한글이나 공백이 있어도 동작합니다(Jenkins 단계는 경로를 스크립트에 넣지 않고 환경 변수로 넘깁니다). 스토어 앱(MSIX)으로 설치된 다른 앱의 셸 안에서 설치하면 그 앱이 `%LOCALAPPDATA%`를 자기 폴더로 돌려 Jenkins가 시작되지 않습니다("Could not start Jenkins"). 명령 창에서 실행하거나 `DWOOKIT_CI_HOME`을 AppData 밖 폴더로 지정합니다.
 
 **보안**: Jenkins는 `127.0.0.1`에서만 열리고(원격 에이전트 포트도 열지 않음), 설치할 때 만든 무작위 비밀번호의 계정으로만 접근합니다. 사용 통계 전송과 업데이트 사이트 접속은 꺼 둡니다(업데이트 사이트를 등록하지 않으므로 Jenkins가 외부로 연결하지 않습니다).
 
@@ -879,7 +901,8 @@ __dwookit.bat bridge off | on            :: 지우지 않고 끄고 켜기 (창�
 | `plugin/DwoLensInspector` | DwoLens 추출 Commandlet (읽기 전용, 패키지를 저장하지 않음) |
 | `plugin/DwoConvert`, `tools/convert_native.py` | DwoConvert: 블루프린트 → C++ 변환기(Python), rebase·동작 비교·네트워크 검사(플러그인). rebase는 백업 뒤 에셋을 저장 |
 | `plugin/DwoAssist`, `tools/dwookit_assist.ps1` | DwoAssist: 사용자의 Blueprint Assist로 그래프 정리·검사(에디터 플러그인), 설치·제거(사용자 사본 찾기·복사) |
-| `plugin/DwoBridge`, `tools/bridge_mcp.py`, `tools/dwookit_bridge.ps1` | DwoBridge: 에디터 플러그인(127.0.0.1 HTTP, 읽기 도구), MCP stdio 서버(표준 라이브러리만), 설치·제거·에이전트 등록 |
+| `plugin/DwoBridge`, `tools/bridge_mcp.py`, `tools/bridge_cli.py`, `tools/dwookit_bridge.ps1` | DwoBridge: 에디터 플러그인(127.0.0.1 HTTP, 읽기·편집 도구, `Dwo` 콘솔 명령), MCP stdio 서버(표준 라이브러리만), 사람용 명령(`Dwo state` …), 설치·제거·에이전트 등록 |
+| `Dwo.cmd` | 명령 창에서 지금 폴더의 프로젝트에 dwookit 명령 (`dwookit.bat path on`이면 어디서나) |
 | `tests/qa-plugin/DwoQA`, `tests/qa-lab.ps1` | dwookit 자체 QA 전용: JSON 명세로 테스트 블루프린트를 만드는 플러그인(사용자 프로젝트에는 설치하지 않음) |
 | `plugin/DwoStateMonitor` | DwoStateMonitor 런타임 플러그인 |
 | `plugin/DwoCanvas`, `plugin/DwoCanvasRuntime`, `canvas/` | DwoCanvas 에디터·런타임 플러그인, 검사기(`canvas/python`), 어댑터, 설계 문서 |
