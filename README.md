@@ -8,7 +8,7 @@
 | **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas`, `Plugins/__DwoCanvasRuntime` (숨김) |
 | **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs`. 블루프린트 전용 프로젝트는 C++ 모듈(`Source/`, `.uproject`의 `Modules`)을 새로 만듦 |
 | **DwoAssist** | 가지고 계신 **Blueprint Assist**(fpwong의 Fab 유료 플러그인, dwookit에 들어 있지 않음)로 블루프린트의 모든 그래프를 정리하거나, 정리 안 된 그래프를 찾음(바꾸지 않음). 블루프린트 편집기의 dwookit 메뉴, 콘텐츠 브라우저 우클릭(여러 개), 에디터 콘솔 `DwoAssist.Format`·`DwoAssist.Check` | `Plugins/__DwoAssist` (숨김, 에디터 전용), 프로젝트·엔진에 Blueprint Assist가 없으면 `Plugins/__BlueprintAssist` (사용자 사본, 숨김). **프로젝트를 바꿈**: 정리를 실행한 블루프린트(저장) |
-| **DwoBridge** | AI 에이전트(Claude Code, Copilot, Codex, Gemini CLI)가 MCP 도구로 이 프로젝트의 dwookit 결과를 묻게 하는 서버. 지금은 결과 파일만 읽음(`dwookit_status`, DwoLens가 있으면 블루프린트 조회 `bp_find`·`bp_context`·`bp_refs`). 열린 에디터 조회·편집은 계획 중 | 없음 (호출 기록 `__dwookit/data/bridge/`, 에이전트 등록은 그 에이전트의 사용자 설정) |
+| **DwoBridge** | AI 에이전트(Claude Code, Copilot, Codex, Gemini CLI)가 MCP 도구로 이 프로젝트의 dwookit 결과(`dwookit_status`, DwoLens가 있으면 블루프린트 조회 `bp_*`)와 **열린 언리얼 에디터**(상태, 에셋, 레벨 액터, 속성 값, 출력 로그)를 읽게 하는 서버. 읽기만 함. 에디터 편집은 계획 중 | `Plugins/__DwoBridge` (숨김, 에디터 전용, 127.0.0.1에서만 들음). 에이전트 등록은 그 에이전트의 사용자 설정 |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
 
 모든 도구는 선택 설치입니다. 프로젝트 연결은 도구와 별개로, `__dwookit` 폴더와 실행 파일을 만들고 git에서 숨기는 일만 합니다.
@@ -342,6 +342,7 @@ A/
 │  ├─ data/canvas/                # canvas-import 엔진 로그, 마지막 가져오기 (last.json)
 │  ├─ data/assist/                # (DwoAssist) 그래프 정리·검사 결과 (check-<시각>.md/.json, latest-*.json)
 │  ├─ data/bridge/calls.jsonl     # (DwoBridge) MCP 호출 기록
+│  ├─ data/bridge/endpoint.json   # (DwoBridge) 에디터가 열려 있는 동안 플러그인의 포트·세션 토큰 (닫으면 지움)
 │  ├─ bridge.json                 # (DwoBridge) 등록한 에이전트
 │  ├─ bp-track.txt                # (bp add) 추적 중인 블루프린트 목록
 │  ├─ blueprints/                 # (bp export) 블루프린트별 폴더: <이름>.md 의사코드, <이름>.json 전체, 큰 것은 parts/,
@@ -367,6 +368,7 @@ A/
 ├─ Plugins/__DwoCanvasRuntime/    # (DwoCanvas) 런타임 플러그인, 쓰는 곳이 있을 때만 패키지에 포함, 숨김
 ├─ Plugins/__DwoConvert/          # (DwoConvert) 에디터 플러그인, 숨김
 ├─ Plugins/__DwoAssist/           # (DwoAssist) 에디터 플러그인, 숨김
+├─ Plugins/__DwoBridge/           # (DwoBridge) 에디터 플러그인, 숨김 (127.0.0.1에서만 들음)
 └─ Plugins/__BlueprintAssist/     # (DwoAssist) 사용자의 Blueprint Assist 사본 (프로젝트·엔진에 없을 때만), 숨김
 ```
 
@@ -655,7 +657,7 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 | DwoConvert | `dwookit-convert` | 블루프린트 로직을 C++로 옮길 때: 직접 쓰지 않고 plan → generate → compile → rebase → verify |
 | DwoAssist | `dwookit-assist` | 그래프 정리·정리 검사 (노드 좌표를 직접 계산하지 않음) |
 | DwoCanvas | `dwookit-canvas` | UI 위젯을 디자인 파일로 쓰고 검사·가져오기 |
-| DwoBridge | `dwookit-bridge` | MCP 도구를 싼 순서로 쓰기: `dwookit_status` → `bp_find` → `bp_context` → `bp_refs` → 그때만 결과 파일 |
+| DwoBridge | `dwookit-bridge` | MCP 도구를 싼 순서로 쓰기: `dwookit_status` → `bp_find` → `bp_context` → `bp_refs` → 그때만 결과 파일. 에디터 도구는 "지금 상태"가 필요할 때만 |
 
 | 에이전트 | 스킬 폴더 | 규칙 폴더 (`agent-context/<도구>/rules/`, 지금은 없음) |
 |---|---|---|
@@ -740,30 +742,39 @@ Blueprint Assist는 fpwong이 만든 Fab 유료 플러그인입니다. dwookit�
 - 자동 실행: `UnrealEditor <uproject> -DwoAssistQuit -ExecCmds="DwoAssist.Check /Game/폴더"`는 검사 뒤 에디터를 닫습니다(CI, 에이전트용). 그래프를 그려야 하므로 창이 있는 에디터가 필요합니다(`-nullrhi` 불가).
 - 결과: `__dwookit/data/assist/check-<시각>.md`(사람·AI가 먼저 읽는 요약: 움직인 노드가 많은 그래프 순)와 `.json`(`dwookit.assist/1`: 그래프마다 상태, 노드 수, 움직인 노드 수, 최대·평균 이동), `latest-check.json`·`latest-format.json`.
 
-## DwoBridge: AI 에이전트용 MCP 서버 (1단계)
+## DwoBridge: AI 에이전트용 MCP 서버
 
-AI 에이전트가 dwookit의 결과를 MCP 도구로 바로 묻게 합니다. 에이전트가 결과 파일을 찾아 읽는 대신 짧은 답(8000자 상한)을 받으므로 토큰이 적게 듭니다. 설계와 다음 단계(열린 에디터 조회·편집)는 [docs/DWOBRIDGE.md](docs/DWOBRIDGE.md)에 있습니다.
+AI 에이전트가 dwookit의 결과와 열린 언리얼 에디터를 MCP 도구로 바로 묻게 합니다. 에이전트가 파일을 찾아 읽거나 사용자에게 화면을 묻는 대신 짧은 답(8000자 상한)을 받습니다. 지금은 **읽기만** 합니다. 에디터 편집(트랜잭션, 되돌리기, 저장은 따로)은 다음 단계이고, 설계는 [docs/DWOBRIDGE.md](docs/DWOBRIDGE.md)에 있습니다.
 
 ```bat
-__dwookit.bat tool install bridge        :: 설치: 프로젝트에는 아무것도 넣지 않음 (기록과 __dwookit/data/bridge만)
+__dwookit.bat tool install bridge        :: 설치: Plugins/__DwoBridge (미리 빌드, 에디터 전용, git에서 숨김). 프로젝트 파일은 그대로
 __dwookit.bat bridge register claude     :: Claude Code에 등록 (claude mcp add --scope local: ~/.claude.json, 이 프로젝트에서만)
 __dwookit.bat bridge register show       :: Copilot(VS Code), Codex, Gemini CLI에 붙여 넣을 설정
-__dwookit.bat bridge [status]            :: 등록 상태, 제공 중인 MCP 도구, 최근 호출
+__dwookit.bat bridge [status]            :: 등록 상태, 제공 중인 MCP 도구, 에디터 실행 여부, 최근 호출
 __dwookit.bat bridge unregister          :: 등록 해제 (tool remove bridge, uninstall도 해제함)
 ```
 
 - 에이전트는 서버를 `cmd /c <프로젝트>\__dwookit.bat bridge serve`로 시작합니다. 실행 파일은 이 명령만 PowerShell을 거치지 않고 Python으로 바로 실행합니다(stdout은 에이전트와 주고받는 통로라 다른 출력이 섞이면 안 되고, 시작도 빠름. 실측 0.4초 안).
-- MCP 도구 (모두 읽기, 에디터 불필요):
+- 에디터가 꺼져 있어도 등록은 그대로입니다. 결과 파일 도구는 그대로 답하고, 에디터 도구는 "에디터를 여세요"라고 답합니다.
 
-| 도구 | 답 |
-|---|---|
-| `dwookit_status` | 엔진, 설치된 도구, 블루프린트 결과의 신선도(`ctx stale`), 먼저 읽을 것 |
-| `bp_find`, `bp_context`, `bp_refs` | DwoLens의 `ctx find`·`bp`·`refs` 결과. DwoLens가 설치되어 있을 때만 목록에 나옴 |
+| 도구 | 에디터 | 답 |
+|---|---|---|
+| `dwookit_status` | 불필요 | 엔진, 설치된 도구, 블루프린트 결과의 신선도(`ctx stale`), 에디터 실행 여부, 먼저 읽을 것 |
+| `bp_find`, `bp_context`, `bp_refs` | 불필요 | DwoLens의 `ctx find`·`bp`·`refs` 결과. DwoLens가 설치되어 있을 때만 목록에 나옴 |
+| `editor_state` | 필요 | 열린 맵, PIE 여부, 저장 안 한 패키지, 열린 에셋 편집기, 선택한 액터·에셋 |
+| `asset_find` | 필요 | Asset Registry에서 콘텐츠 경로 아래 에셋을 클래스·이름으로 (`limit`·`cursor` 페이지) |
+| `asset_info` | 필요 | 에셋 하나의 클래스, 태그(바이너리는 크기만), 디스크 크기, 의존·참조. DwoLens 결과가 있으면 그 경로(`dwookitExport`) |
+| `level_actors` | 필요 | 열린 레벨의 액터: 라벨, 클래스, 아웃라이너 폴더, 위치 (클래스·이름·폴더로 거름, 페이지) |
+| `object_get` | 필요 | 액터, 그 컴포넌트, 에셋(블루프린트는 클래스 기본값)의 속성 값. 속성 이름이나 디테일 패널의 이름으로 |
+| `log_tail` | 필요 | 출력 로그: 지난 호출 이후 줄만(플러그인이 마지막 5000줄을 보관), 경고·오류만 고를 수 있음 |
 
-- 도구 정의는 1,424자(약 360토큰)로, 매 턴 에이전트에 들어가는 비용이 작습니다(QA 프로젝트, 도구 4개 기준).
+- **안전:** 플러그인은 에디터가 뜨면 `127.0.0.1`의 47780~47799 중 빈 포트에서 듣고, 포트와 에디터 세션마다 새로 만든 토큰을 `__dwookit/data/bridge/endpoint.json`에 씁니다(에디터를 닫으면 지움). 토큰이 없거나 틀린 요청(401), `Origin` 헤더가 있는 요청(403, 브라우저의 웹 페이지), 다른 주소에서 온 요청은 거부합니다. 프로젝트의 `Engine.ini`가 HTTP 서버를 localhost가 아닌 곳에 바인드하게 하면(`[HTTPServer.Listeners]`) 열지 않고 이유를 endpoint.json과 창에 남깁니다. 커맨드릿과 `-unattended` 실행에서는 시작하지 않습니다.
+- **바꾸는 것:** 없음. 에디터 도구는 읽기만 하고 저장하지 않습니다(`object_get`은 읽을 에셋을 메모리에 불러올 수 있음).
+- 도구 정의는 10개에 4,456자(약 1,100토큰, QA 프로젝트, DwoLens와 에디터 플러그인이 있을 때)이고, 호출은 대부분 0.1~0.35초입니다. 에디터가 백그라운드에서 느리게 돌 때도 같았습니다.
 - 호출마다 `__dwookit/data/bridge/calls.jsonl`에 시각, 도구, 인자, 응답 크기, 오류, 걸린 시간을 남깁니다.
-- 창 (도구 › DwoBridge): 왼쪽에서 Claude Code 등록·해제와 다른 에이전트 설정 복사, 가운데는 MCP 도구별 상태(제공 중 · DwoLens 필요 · 계획 중)와 최근 호출, 오른쪽은 고른 호출과 결과 파일입니다.
+- 창 (도구 › DwoBridge): 왼쪽에 에디터 상태(실행 중·실행 안 됨·열지 않음과 이유), Claude Code 등록·해제, 다른 에이전트 설정 복사. 가운데는 MCP 도구별 상태(제공 중 · 에디터를 열면 · DwoLens 필요 · 계획 중)와 최근 호출, 오른쪽은 고른 호출과 결과 파일입니다.
 - 등록은 에이전트의 사용자 설정에 들어가고 프로젝트 파일(`.mcp.json`, `.vscode/mcp.json`)은 만들지 않습니다. 설치하면 스킬 `dwookit-bridge`가 켠 에이전트의 폴더에 들어갑니다.
+- 업데이트·제거는 이 프로젝트를 연 에디터가 닫혀 있어야 합니다(플러그인 DLL을 에디터가 쥐고 있음). 1단계로 설치한 프로젝트는 `tool update bridge`가 플러그인을 더합니다.
 
 ## DwoBuilder (Jenkins, 폐쇄망 지원)
 
@@ -848,7 +859,7 @@ __dwookit.bat bridge unregister          :: 등록 해제 (tool remove bridge, u
 | `plugin/DwoLensInspector` | DwoLens 추출 Commandlet (읽기 전용, 패키지를 저장하지 않음) |
 | `plugin/DwoConvert`, `tools/convert_native.py` | DwoConvert: 블루프린트 → C++ 변환기(Python), rebase·동작 비교·네트워크 검사(플러그인). rebase는 백업 뒤 에셋을 저장 |
 | `plugin/DwoAssist`, `tools/dwookit_assist.ps1` | DwoAssist: 사용자의 Blueprint Assist로 그래프 정리·검사(에디터 플러그인), 설치·제거(사용자 사본 찾기·복사) |
-| `tools/bridge_mcp.py`, `tools/dwookit_bridge.ps1` | DwoBridge: MCP stdio 서버(표준 라이브러리만), 설치·제거·에이전트 등록 |
+| `plugin/DwoBridge`, `tools/bridge_mcp.py`, `tools/dwookit_bridge.ps1` | DwoBridge: 에디터 플러그인(127.0.0.1 HTTP, 읽기 도구), MCP stdio 서버(표준 라이브러리만), 설치·제거·에이전트 등록 |
 | `tests/qa-plugin/DwoQA`, `tests/qa-lab.ps1` | dwookit 자체 QA 전용: JSON 명세로 테스트 블루프린트를 만드는 플러그인(사용자 프로젝트에는 설치하지 않음) |
 | `plugin/DwoStateMonitor` | DwoStateMonitor 런타임 플러그인 |
 | `plugin/DwoCanvas`, `plugin/DwoCanvasRuntime`, `canvas/` | DwoCanvas 에디터·런타임 플러그인, 검사기(`canvas/python`), 어댑터, 설계 문서 |

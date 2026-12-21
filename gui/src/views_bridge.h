@@ -1,9 +1,11 @@
 // DwoBridge's screen: the MCP server coding agents use to ask dwookit about this project (tools/bridge_mcp.py).
 //   __dwookit/bridge.json             which agents 'bridge register' added it to
 //   __dwookit/data/bridge/calls.jsonl every call: at, tool, args, chars, error, ms
+//   __dwookit/data/bridge/endpoint.json  written by the editor plugin (Plugins/__DwoBridge) while the editor runs:
+//                                     port, token, pid, or "refused" with the reason it did not open
 // Registration goes through 'bridge register claude' (claude mcp add --scope local: the user's ~/.claude.json) and
-// 'bridge unregister'; Copilot, Codex and Gemini CLI get settings to copy. The tools that read and edit the open
-// Unreal Editor are planned (catalog: bridge-editor-read, bridge-editor-edit, bridge-python).
+// 'bridge unregister'; Copilot, Codex and Gemini CLI get settings to copy. The editor tools read the open editor;
+// the ones that change it are planned (catalog: bridge-editor-edit, bridge-python).
 #pragma once
 
 #include "app.h"
@@ -26,6 +28,9 @@ struct State
 	std::vector<Call> calls;               // newest first
 	int selected = -1;
 	int show = 0;                          // 0 all, 1 errors
+	int editor = 0;                        // 0 not running, 1 running, 2 refused
+	std::string editorDetail;
+	bool plugin = false;
 };
 
 static State& St()
@@ -56,6 +61,24 @@ static void Scan(App& app, bool force)
 	json cfg = ReadJson(app.project / "__dwookit" / "bridge.json").value_or(json::object());
 	if (cfg.contains("registered") && cfg["registered"].is_object())
 		for (auto it = cfg["registered"].begin(); it != cfg["registered"].end(); ++it) s.registered.push_back(it.key());
+	std::error_code ec;
+	s.plugin = fs::exists(app.project / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin", ec);
+	json ep = ReadJson(Dir(app) / "endpoint.json").value_or(json::object());
+	s.editor = 0;
+	s.editorDetail.clear();
+	if (!Str(ep, "refused").empty()) { s.editor = 2; s.editorDetail = Str(ep, "refused"); }
+	else if (ep.contains("pid") && ep["pid"].is_number())
+	{
+		DWORD pid = (DWORD)ep["pid"].get<long long>();
+		HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+		DWORD code = 0;
+		if (h && GetExitCodeProcess(h, &code) && code == STILL_ACTIVE)
+		{
+			s.editor = 1;
+			s.editorDetail = Fmt("UE %s, 127.0.0.1:%lld, pid %lu", Str(ep, "engine").c_str(), Num(ep, "port"), (unsigned long)pid);
+		}
+		if (h) CloseHandle(h);
+	}
 	s.calls.clear();
 	std::istringstream in(ReadText(Dir(app) / "calls.jsonl"));
 	std::string line;
@@ -116,8 +139,8 @@ static bool NeedsInstall(App& app)
 	if (!Installed(app))
 	{
 		bool clicked = EmptyState(ICON_NETWORK, "DwoBridge가 설치되지 않았습니다",
-		                          "Claude Code, Copilot, Codex, Gemini CLI 같은 AI 에이전트가 MCP 도구로 이 프로젝트의 dwookit 결과(블루프린트 조회 등)를 묻게 합니다. "
-		                          "프로젝트에는 아무것도 넣지 않습니다. 설치한 뒤 에이전트에 등록합니다.",
+		                          "Claude Code, Copilot, Codex, Gemini CLI 같은 AI 에이전트가 MCP 도구로 이 프로젝트의 dwookit 결과(블루프린트 조회 등)와 "
+		                          "열린 에디터(상태·에셋·레벨 액터·속성 값·로그)를 읽게 합니다. Plugins/__DwoBridge(편집기 전용)를 넣고, 설치한 뒤 에이전트에 등록합니다.",
 		                          app.attached && !app.runner.running ? "설치" : nullptr);
 		if (clicked) app.Run("tool install bridge");
 		if (!app.attached) TextDim("먼저 런처에서 프로젝트를 연결하세요.");
@@ -146,6 +169,21 @@ static void DrawNav(App& app)
 	Scan(app, false);
 	bool ready = app.hasUProject && Installed(app) && app.attached;
 	bool idle = !app.runner.running;
+	SectionHeader("언리얼 에디터");
+	StatusDot(s.editor == 1 ? col::Pass : s.editor == 2 ? col::Fail : col::Muted);
+	ImGui::SameLine();
+	ImGui::TextUnformatted(!s.plugin ? "에디터 플러그인 없음" : s.editor == 1 ? "실행 중: 에디터 도구 제공" : s.editor == 2 ? "열지 않음" : "실행 안 됨");
+	if (!s.editorDetail.empty()) Tooltip(s.editorDetail.c_str());
+	if (!s.plugin)
+	{
+		ImGui::BeginDisabled(!ready || !idle);
+		if (ImGui::Button("업데이트 (에디터 플러그인 설치)", ImVec2(-FLT_MIN, 0))) app.Run("tool update bridge");
+		Tooltip("Plugins/__DwoBridge를 넣습니다(편집기 전용, git에서 숨김). 이 프로젝트를 연 에디터는 닫아 두세요.\n명령: tool update bridge");
+		ImGui::EndDisabled();
+	}
+	else if (s.editor == 0) TextDim("에디터를 열면 에디터 도구가 답합니다.");
+	else if (s.editor == 2) { ImGui::PushTextWrapPos(0); TextDim(s.editorDetail); ImGui::PopTextWrapPos(); }
+	ImGui::Spacing();
 	SectionHeader("에이전트 등록");
 	StatusDot(Registered("claude") ? col::Pass : col::Muted);
 	ImGui::SameLine();
@@ -184,15 +222,20 @@ struct ToolRow
 	const char* name;
 	const char* level;
 	const char* what;
-	int need;   // 0 ready, 1 needs DwoLens, 2 planned
+	int need;   // 0 ready, 1 needs DwoLens, 2 planned, 3 needs the editor open
 };
 
 static const ToolRow kRows[] = {
-	{ "dwookit_status", "읽기", "엔진, 설치된 도구, 블루프린트 결과가 에셋보다 오래됐는지, 먼저 읽을 것", 0 },
+	{ "dwookit_status", "읽기", "엔진, 설치된 도구, 블루프린트 결과가 에셋보다 오래됐는지, 에디터 실행 여부, 먼저 읽을 것", 0 },
 	{ "bp_find", "읽기", "이름 일부로 추적 중인 블루프린트와 변수·함수·이벤트 찾기 (DwoLens ctx find)", 1 },
 	{ "bp_context", "읽기", "블루프린트 하나의 결과 파일, 이벤트·함수가 든 부분, C++로 옮길 수 있는 양 (ctx bp)", 1 },
 	{ "bp_refs", "읽기", "변수·함수·이벤트를 읽고 쓰고 부르는 곳 전부 (ctx refs)", 1 },
-	{ "editor_state, asset_*, level_actors, object_get, log_tail", "읽기", "열린 언리얼 에디터 조회", 2 },
+	{ "editor_state", "읽기", "열린 맵, PIE 실행 여부, 저장 안 한 패키지, 열린 에셋 편집기, 선택한 액터·에셋", 3 },
+	{ "asset_find", "읽기", "콘텐츠 경로 아래 에셋을 클래스·이름으로 찾기 (페이지 단위)", 3 },
+	{ "asset_info", "읽기", "에셋 하나의 클래스, 태그, 디스크 크기, 의존·참조 (DwoLens 결과가 있으면 그 경로)", 3 },
+	{ "level_actors", "읽기", "열린 레벨의 액터: 라벨, 클래스, 폴더, 위치 (페이지 단위)", 3 },
+	{ "object_get", "읽기", "액터·컴포넌트·에셋(블루프린트는 클래스 기본값)의 속성 값", 3 },
+	{ "log_tail", "읽기", "출력 로그: 지난 호출 이후 줄만, 경고·오류만 고를 수 있음", 3 },
 	{ "object_set, actor_*, bp_compile, pie_*, undo, save", "편집", "열린 레벨·에셋 바꾸기 (사용자가 켰을 때만, 저장은 save 때만)", 2 },
 	{ "python_exec", "Python", "에디터 Python 실행 (따로 켰을 때만)", 2 },
 };
@@ -222,11 +265,13 @@ static void DrawMain(App& app)
 			ImGui::TableNextColumn();
 			ImGui::TextWrapped("%s", r.what);
 			ImGui::TableNextColumn();
-			bool on = r.need == 0 || (r.need == 1 && app.lensInstalled);
-			StatusDot(on ? col::Pass : r.need == 2 ? col::Muted : col::Warn);
+			bool on = r.need == 0 || (r.need == 1 && app.lensInstalled) || (r.need == 3 && s.plugin && s.editor == 1);
+			bool waiting = r.need == 3 && s.plugin && s.editor != 1;
+			StatusDot(on ? col::Pass : r.need == 2 ? col::Muted : waiting ? col::Info : col::Warn);
 			ImGui::SameLine();
-			ImGui::TextUnformatted(on ? "제공 중" : r.need == 1 ? "DwoLens 필요" : "계획 중");
+			ImGui::TextUnformatted(on ? "제공 중" : r.need == 1 ? "DwoLens 필요" : r.need == 2 ? "계획 중" : waiting ? "에디터를 열면" : "플러그인 필요");
 			if (r.need == 1 && !on) Tooltip("DwoLens를 설치하면 목록에 나옵니다. 블루프린트 결과는 bp add, bp export로 만듭니다.");
+			if (waiting) Tooltip("에이전트 목록에는 있고, 에디터가 꺼져 있으면 '에디터를 여세요'라고 답합니다.");
 		}
 		ImGui::EndTable();
 	}
@@ -299,8 +344,8 @@ static void DrawInspector(App& app)
 	else TextDim("가운데 목록에서 호출을 고르면 자세히 봅니다.");
 	SectionHeader("바꾸는 것");
 	ImGui::PushTextWrapPos(0);
-	TextDim("프로젝트에는 아무것도 넣지 않습니다. 에이전트 등록은 그 에이전트의 사용자 설정에 들어가고, 도구 제거·연결 해제 때 빠집니다. "
-	        "지금 MCP 도구는 결과 파일만 읽습니다.");
+	TextDim("Plugins/__DwoBridge(편집기 전용, git에서 숨김)만 넣고 프로젝트 파일은 바꾸지 않습니다. 에디터 도구는 읽기만 하고 아무것도 저장하지 않습니다. "
+	        "플러그인은 127.0.0.1에서만 듣고 에디터 세션마다 새 토큰을 씁니다. 에이전트 등록은 그 에이전트의 사용자 설정에 들어가고, 도구 제거·연결 해제 때 빠집니다.");
 	ImGui::PopTextWrapPos();
 	ImGui::Spacing();
 	SectionHeader("결과 파일");

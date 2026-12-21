@@ -27,8 +27,8 @@ static const ToolMeta kToolMeta[] = {
 	{ "convert", "DwoConvert", "Cn", ICON_CODE, col::Warn, "블루프린트를 C++로 옮기고 전환 전후 동작 비교 (프로젝트를 바꿈: 블루프린트·Source·Build.cs, C++ 모듈이 없으면 .uproject)", Activity::Convert, "Plugins/__DwoConvert (편집기 전용, 기본 꺼짐)" },
 	// DwoAssist uses the user's own Blueprint Assist (a Fab plugin dwookit does not ship): install asks for its folder
 	{ "assist", "DwoAssist", "As", ICON_GRAPH, col::Info, "Blueprint Assist로 블루프린트 그래프 정리, 정리 안 된 그래프 검사 (정리는 블루프린트를 저장함)", Activity::Assist, "Plugins/__DwoAssist (편집기 전용), Plugins/__BlueprintAssist (가지고 계신 Blueprint Assist 사본)" },
-	// DwoBridge puts nothing into the project yet (the editor plugin comes with its editor tools): the MCP server runs from dwookit
-	{ "bridge", "DwoBridge", "Br", ICON_NETWORK, col::Pass, "AI 에이전트(Claude Code 등)가 MCP로 dwookit 결과를 묻는 서버. 지금은 결과 파일만 읽고, 열린 에디터 조회·편집은 계획 중", Activity::Bridge, "없음 (__dwookit/data/bridge의 호출 기록, 에이전트 등록은 에이전트의 사용자 설정)" },
+	// the MCP server runs from dwookit; the editor plugin answers the editor tools while the editor is open
+	{ "bridge", "DwoBridge", "Br", ICON_NETWORK, col::Pass, "AI 에이전트(Claude Code 등)가 MCP로 dwookit 결과와 열린 에디터(상태·에셋·레벨 액터·속성 값·로그)를 읽음. 아무것도 바꾸지 않음. 편집은 계획 중", Activity::Bridge, "Plugins/__DwoBridge (편집기 전용, 127.0.0.1에서만 들음). 에이전트 등록은 그 에이전트의 사용자 설정" },
 	{ "builder", "DwoBuilder", "Bd", ICON_PACKAGE, col::Teal, "C++ 컴파일·패키지 빌드, push·merge·커밋 때 자동 빌드(Jenkins)", Activity::Ci, "Jenkins 작업, .git/hooks (Jenkins는 PC에 하나)" },
 };
 static const int kToolCount = 6;
@@ -165,7 +165,7 @@ static std::vector<ToolView> ToolViews(App& app)
 			bool installed = id == "lens" ? app.lensInstalled : id == "statemonitor" ? app.stateMonitor == 1 : id == "canvas" ? app.canvas == 1
 			               : id == "convert" ? fs::exists(app.project / "Plugins" / "__DwoConvert" / "DwoConvert.uplugin", ec)
 			               : id == "assist" ? fs::exists(app.project / "Plugins" / "__DwoAssist" / "DwoAssist.uplugin", ec)
-			               : id == "bridge" ? fs::exists(app.project / "__dwookit" / "data" / "bridge", ec) : app.ciInstalled;
+			               : id == "bridge" ? fs::exists(app.project / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin", ec) : app.ciInstalled;
 			bool own = id == "statemonitor" ? app.stateMonitor == 2 : id == "canvas" ? app.canvas == 2 : false;
 			v.state = own ? "own" : id == "statemonitor" && app.stateMonitorLegacy ? "legacy" : installed ? "installed" : "none";
 		}

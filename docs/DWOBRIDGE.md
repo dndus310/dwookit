@@ -46,7 +46,7 @@ Remote Control은 켜면 웹 서버(기본 30010)가 열리고 **아무 객체�
 
 ### 3.3 에디터와 연결
 
-- 플러그인은 에디터가 시작되면 빈 포트(기본 8765부터)에서 듣고, `__dwookit/data/bridge/endpoint.json`에 `{port, token, pid, engine, startedAt}`을 씁니다. 토큰은 에디터 세션마다 새로 만들고, 에디터가 닫히면 파일을 지웁니다.
+- 플러그인은 에디터가 시작되면 빈 포트(47780~47799, dwookit의 다른 포트 47740 근처, 흔한 8765 등과 겹치지 않게)에서 듣고, `__dwookit/data/bridge/endpoint.json`에 `{port, token, path, tools, pid, project, engine, startedAt}`을 씁니다. 토큰은 에디터 세션마다 새로 만들고, 에디터가 닫히면 파일을 지웁니다.
 - `bridge serve`는 이 파일로 에디터를 찾습니다. pid가 살아 있지 않으면 에디터가 없는 것으로 봅니다.
 - 시작할 때 실제 바인드 주소가 loopback이 아니면(프로젝트 ini가 `any` 등으로 바꾼 경우) **서버를 열지 않고** 이유를 로그와 상태에 남깁니다.
 
@@ -130,6 +130,8 @@ Remote Control은 켜면 웹 서버(기본 30010)가 열리고 **아무 객체�
 ## 10. 구현 순서
 
 1단계 완료 (2026-12-21): 12의 결정 1~3은 추천안대로 두고 만들었습니다(이름 DwoBridge, MCP 서버는 DwoBridge 하나로 하고 DwoLens 조회는 `ctx` 명령 출력을 읽음, 지금은 읽기 도구만). 에이전트는 `__dwookit.bat bridge serve`로 시작하고, 실행 파일이 이 명령만 Python으로 바로 넘깁니다. 화면(도구 › DwoBridge)과 README 절도 1단계에 넣었습니다(4의 일부). QA 프로젝트에서 Claude Code 등록 → `claude mcp list` 연결됨 → 실제 호출 → 제거·연결 해제 때 등록이 빠지는 것까지 확인했습니다.
+
+2단계 완료 (2026-12-22): `plugin/DwoBridge`(HTTPServer, 127.0.0.1, 토큰, `Origin` 거부, 바인드 주소 확인)와 읽기 도구 6개. 에디터 도구는 플러그인이 설치되어 있으면 항상 목록에 두고, 에디터가 꺼져 있으면 그렇다고 답합니다(에디터를 켜고 끌 때마다 도구 목록이 바뀌면 에이전트가 새 세션을 열어야 하므로). 응답은 플러그인이 JSON으로 주고 MCP 서버가 그대로 넘깁니다(`log_tail`만 줄 글). QA 프로젝트에서 Claude Code가 "레벨의 라이트와 세기"를 `editor_state` → `level_actors` → `object_get`(컴포넌트)로 답했습니다.
 
 1. 에디터 없는 서버: `bridge_mcp.py`(MCP stdio, `dwookit_status`, `bp_*`), `bridge register claude`, `Register-Tool`. 테스트: MCP 초기화·도구 목록·호출 왕복, 허용 수준별 목록.
 2. 플러그인 읽기 도구: HTTP 엔드포인트, 토큰, `endpoint.json`, loopback 확인, `Origin` 거부, 읽기 도구.

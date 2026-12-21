@@ -1,11 +1,11 @@
 ---
 name: dwookit-bridge
-description: Use the dwookit MCP tools (DwoBridge, installed in this project) to answer questions about this Unreal project's Blueprints and dwookit state without opening exported files. Use when the user asks about a Blueprint, where a variable, function or event is used, or whether dwookit's results are current.
+description: Use the dwookit MCP tools (DwoBridge, installed in this project) to answer questions about this Unreal project's Blueprints, assets, the level open in the Unreal Editor and its log, without opening exported files or asking the user to look. Use when the user asks about a Blueprint, where something is used, what is in the level, a property value, or recent editor errors.
 ---
 # DwoBridge: dwookit's MCP server
 
-DwoBridge is an MCP server named `dwookit`. It answers from dwookit's result files, so the Unreal Editor may be
-closed. If its tools are not in your tool list, the user has not registered it with you: they run
+DwoBridge is an MCP server named `dwookit`. `dwookit_status` and `bp_*` answer from dwookit's result files with the
+Unreal Editor closed; the editor tools read the editor the user has open. If its tools are not in your tool list, the user has not registered it with you: they run
 `__dwookit.bat bridge register claude` (Claude Code) or `__dwookit.bat bridge register show` (settings to paste
 for Copilot, Codex, Gemini CLI), then start a new session.
 
@@ -18,7 +18,17 @@ for Copilot, Codex, Gemini CLI), then start a new session.
 The `bp_*` tools exist only when DwoLens is installed. If an answer says the export is stale or missing, tell the
 user to run `__dwookit.bat bp export` with the editor closed; do not guess from old files.
 
+## The open editor (only when the question is about its current state)
+- `editor_state`: map, Play In Editor, unsaved packages, open asset editors, selection.
+- `level_actors` (filter by `class`, `name`, `folder`), then `object_get` with the actor label. Light intensity,
+  mobility and the like live on components: pass `component` (the answer lists the component names).
+- `asset_find` (`path`, `class`, `name`) and `asset_info` (`path`): registry facts; for a Blueprint's logic prefer
+  `bp_context` or the `dwookitExport` file it names.
+- `log_tail` (`level`: warning or error): only the lines since your last call.
+- Lists are paged: pass the `next` of an answer as `cursor`.
+- If the editor is closed the tools say so: ask the user to open it, do not start it yourself.
+
 ## Rules
-- These tools only read. Nothing in this version reads or changes the open Unreal Editor.
+- These tools only read: nothing is changed or saved. Do not tell the user you changed something through them.
 - Answers are capped at 8000 characters; ask a narrower question instead of paging through everything.
 - Every call is logged in `__dwookit/data/bridge/calls.jsonl` (the user sees it in the dwookit window).

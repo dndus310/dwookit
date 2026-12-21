@@ -3062,7 +3062,7 @@ static const ForgeToolDef kForgeTools[] = {
 	{ "canvas", ICON_CANVAS, "DwoCanvas", "디자인 파일(*.dwocanvas.json)을 UMG 위젯 블루프린트로 가져오는 플러그인" },
 	{ "convert", ICON_CODE, "DwoConvert", "블루프린트를 C++로 옮기고 전환 전후 동작 비교 (프로젝트를 바꿈)" },
 	{ "assist", ICON_GRAPH, "DwoAssist", "Blueprint Assist로 블루프린트 그래프 정리·검사 (정리는 블루프린트를 저장함)" },
-	{ "bridge", ICON_NETWORK, "DwoBridge", "AI 에이전트가 MCP로 dwookit 결과를 묻는 서버 (에디터 조회·편집은 계획 중)" },
+	{ "bridge", ICON_NETWORK, "DwoBridge", "AI 에이전트가 MCP로 dwookit 결과와 열린 에디터를 읽는 서버 (편집은 계획 중)" },
 	{ "builder", ICON_SYNC, "DwoBuilder", "C++ 컴파일·패키지 빌드, Jenkins 자동 빌드" },
 	{ "forge", ICON_FORGE, "dwookit", "프로젝트 연결, 도구 설치·업데이트, 런처, 자체 검증" },
 };

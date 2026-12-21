@@ -2975,8 +2975,106 @@ class BridgeTests(TempDir):
         ids = {t["id"]: t["status"] for t in catalog["tools"] if t["tool"] == "bridge"}
         for ready in ("bridge-install", "bridge-server", "bridge-register", "bridge-offline-read", "bridge-agent-skill"):
             self.assertEqual(ids.get(ready), "ready", ready)
+        self.assertEqual(ids.get("bridge-editor-read"), "ready")
         self.assertEqual(ids.get("bridge-editor-edit"), "planned")
         self.assertTrue(any(c["tool"] == "bridge" for c in catalog["commands"]))
+        self.assertIn("'Plugins/__DwoBridge/'", main)                       # hidden from git
+        # the editor plugin: editor only, loopback only, token and Origin checked, the tools the server lists
+        plugin = ROOT / "plugin" / "DwoBridge"
+        self.assertEqual(json.loads((plugin / "DwoBridge.uplugin").read_text(encoding="utf-8"))["Modules"][0]["Type"], "EditorNoCommandlet")
+        module = (plugin / "Source" / "DwoBridge" / "Private" / "DwoBridgeModule.cpp").read_text(encoding="utf-8")
+        for needle in ('TEXT("Origin")', 'TEXT("X-Dwookit-Token")', "IsLoopback(Address)", "bFailOnBindFailure", "FApp::IsUnattended()"):
+            self.assertIn(needle, module)
+        cpp = (plugin / "Source" / "DwoBridge" / "Private" / "DwoBridgeTools.cpp").read_text(encoding="utf-8")
+        import bridge_mcp
+        for t in bridge_mcp.EDITOR_TOOLS:
+            self.assertIn(f'TEXT("{t["name"]}")', cpp)
+
+    def editor(self, handler_reply, tools=("bridge",)):
+        """A fake DwoBridge editor plugin: an HTTP server on 127.0.0.1 and the endpoint.json the plugin writes."""
+        import http.server
+        import threading
+        bm, p = self.project(tools)
+        write(p.root / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin", "{}")
+        seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
+                seen.append((self.path, self.headers.get("X-Dwookit-Token"), body))
+                code, reply = handler_reply(body)
+                data = json.dumps(reply).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        write(p.forge / "data" / "bridge" / "endpoint.json", json.dumps({
+            "port": srv.server_address[1], "token": "t0k", "path": "/dwookit/bridge/v1/call", "pid": os.getpid()}))
+        bm.LOG_SINCE.clear()
+        return bm, p, seen
+
+    def test_editor_tools_need_the_plugin(self):
+        bm, p = self.project()
+        names = [t["name"] for t in bm.offered(p)]
+        self.assertNotIn("editor_state", names)
+        write(p.root / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin", "{}")
+        names = [t["name"] for t in bm.offered(p)]
+        self.assertEqual(names[-6:], ["editor_state", "asset_find", "asset_info", "level_actors", "object_get", "log_tail"])
+        res = bm.call_tool(p, "editor_state", {})                        # no editor: says so, and how to fix it
+        self.assertTrue(res["isError"])
+        self.assertIn("not running", res["content"][0]["text"])
+        write(p.forge / "data" / "bridge" / "endpoint.json", json.dumps({"port": 1, "token": "x", "pid": 999999999}))
+        self.assertIn("not running", bm.call_tool(p, "editor_state", {})["content"][0]["text"])   # a stale file
+        write(p.forge / "data" / "bridge" / "endpoint.json", json.dumps({"refused": "bound to 'any'", "pid": os.getpid()}))
+        self.assertIn("bound to 'any'", bm.call_tool(p, "level_actors", {})["content"][0]["text"])
+        self.assertIn("Unreal Editor tools: off", bm.call_tool(p, "dwookit_status", {})["content"][0]["text"])
+
+    def test_editor_call_round_trip(self):
+        bm, p, seen = self.editor(lambda body: (200, {"ok": True, "result": {"map": "/Game/Lvl", "tool": body["tool"]}}))
+        res = bm.call_tool(p, "editor_state", {})
+        self.assertFalse(res["isError"])
+        self.assertEqual(json.loads(res["content"][0]["text"]), {"map": "/Game/Lvl", "tool": "editor_state"})
+        self.assertEqual(seen[0][:2], ("/dwookit/bridge/v1/call", "t0k"))
+        self.assertEqual(seen[0][2], {"tool": "editor_state", "args": {}})
+        self.assertIn("Unreal Editor: running", bm.call_tool(p, "dwookit_status", {})["content"][0]["text"])
+
+    def test_editor_errors_reach_the_agent(self):
+        replies = iter([(200, {"ok": False, "error": "No asset at /Game/X"}), (401, {"ok": False, "error": "missing or wrong token"})])
+        bm, p, _ = self.editor(lambda body: next(replies))
+        res = bm.call_tool(p, "asset_info", {"path": "/Game/X"})
+        self.assertTrue(res["isError"])
+        self.assertEqual(res["content"][0]["text"], "No asset at /Game/X")
+        res = bm.call_tool(p, "asset_info", {"path": "/Game/X"})
+        self.assertIn("refused the call (401)", res["content"][0]["text"])
+
+    def test_log_tail_continues_where_it_stopped(self):
+        def reply(body):
+            since = body["args"]["since"]
+            return 200, {"ok": True, "result": {"lines": [f"LogTemp: line {since + 1}"], "last": since + 1}}
+        bm, p, seen = self.editor(reply)
+        first = bm.call_tool(p, "log_tail", {})["content"][0]["text"]
+        self.assertIn("LogTemp: line 1", first)
+        self.assertIn("last line number 1", first)
+        bm.call_tool(p, "log_tail", {"level": "error"})
+        self.assertEqual([b["args"]["since"] for _, _, b in seen], [0, 1])       # the second asks only for newer lines
+        bm.call_tool(p, "log_tail", {"since": 0})
+        self.assertEqual(seen[-1][2]["args"]["since"], 0)
+
+    def test_asset_info_points_at_the_dwookit_export(self):
+        bm, p, _ = self.editor(lambda body: (200, {"ok": True, "result": {"path": "/Game/A/BP_X", "class": "Blueprint"}}),
+                               tools=("bridge", "lens"))
+        write(p.forge / "blueprints" / "Game" / "A" / "BP_X" / "BP_X.md", "# BP_X")
+        res = json.loads(bm.call_tool(p, "asset_info", {"path": "/Game/A/BP_X"})["content"][0]["text"])
+        self.assertEqual(res["dwookitExport"], "__dwookit/blueprints/Game/A/BP_X/BP_X.md")
 
 
 if __name__ == "__main__":

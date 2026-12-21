@@ -71,7 +71,7 @@ $CanvasOldMarker = '.dwo-forge-installed'                      # ... with this m
 # Legacy names stay listed so leftovers of a migration in progress never show up in git.
 # CLAUDE.local.md and the Copilot instructions files point coding agents at __dwookit\context\AGENT.md and the
 # user's own project.instructions.md (tools\lens_agent.py). A file committed to git is never changed or removed.
-$ManagedPaths = @('__dwookit/', '__dwookit.bat', 'Plugins/__DwoLensInspector/', 'Plugins/__DwoStateMonitor/', 'Plugins/__DwoConvert/', 'Plugins/__DwoAssist/', 'Plugins/__BlueprintAssist/',
+$ManagedPaths = @('__dwookit/', '__dwookit.bat', 'Plugins/__DwoLensInspector/', 'Plugins/__DwoStateMonitor/', 'Plugins/__DwoConvert/', 'Plugins/__DwoAssist/', 'Plugins/__BlueprintAssist/', 'Plugins/__DwoBridge/',
                   'Plugins/__DwoCanvas/', 'Plugins/__DwoCanvasRuntime/', '__dwo-forge/', '__dwo-forge.bat', '__dwo-lens/', '__dwo-lens.bat', 'Plugins/__StateMonitor/',
                   '.github/instructions/dwo-forge.instructions.md',
                   'CLAUDE.local.md', '.github/instructions/dwookit.instructions.md',
@@ -1506,7 +1506,7 @@ function Invoke-Doctor {
         if ($vcs.Kind -eq 'parent') { Write-Host "  [info] inside the git repository $($vcs.Top) (entries prefixed /$($vcs.Prefix))" }
         Check 'exclude block present' (Test-BlockPresent) 'run: __dwookit.bat connect'
         Check 'no exclude block of an earlier name left (dwo-Forge, dwo-Lens)' (-not (Test-BlockPresent -Legacy)) 'run update'
-        $leaks = Invoke-Git @('status', '--porcelain', '--untracked-files=all', '--', '__dwookit', '__dwookit.bat', 'Plugins/__DwoLensInspector', 'Plugins/__DwoStateMonitor', 'Plugins/__DwoCanvas', 'Plugins/__DwoCanvasRuntime', 'Plugins/__DwoConvert', 'Plugins/__DwoAssist', 'Plugins/__BlueprintAssist', '__dwo-forge', '__dwo-forge.bat', '__dwo-lens', '__dwo-lens.bat', 'Plugins/__StateMonitor')
+        $leaks = Invoke-Git @('status', '--porcelain', '--untracked-files=all', '--', '__dwookit', '__dwookit.bat', 'Plugins/__DwoLensInspector', 'Plugins/__DwoStateMonitor', 'Plugins/__DwoCanvas', 'Plugins/__DwoCanvasRuntime', 'Plugins/__DwoConvert', 'Plugins/__DwoAssist', 'Plugins/__BlueprintAssist', 'Plugins/__DwoBridge', '__dwo-forge', '__dwo-forge.bat', '__dwo-lens', '__dwo-lens.bat', 'Plugins/__StateMonitor')
         Check 'dwookit files hidden from git' (-not $leaks) "visible to git: $leaks"
     }
     if (Test-Path $PluginDest) { Check 'DwoLens inspector complete' (Test-Path (Join-Path $PluginDest 'Binaries\Win64\UnrealEditor-DwoLensInspector.dll')) 'run: tool update lens' }
@@ -3407,8 +3407,8 @@ function Invoke-LiveIngest {
 # the GUI dialog.
 
 # Plugin and module names dwookit provides now or provided before (dwo-Lens 1.x, DesignBridge).
-$OurPlugins = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvas', 'DwoCanvasRuntime', 'DesignBridge', 'DwoLensInspector', 'DwoConvert')
-$OurModules = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvasRuntime', 'DwoCanvasEditor', 'DesignBridgeRuntime', 'DesignBridgeEditor', 'DwoLensInspector', 'DwoConvert')
+$OurPlugins = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvas', 'DwoCanvasRuntime', 'DesignBridge', 'DwoLensInspector', 'DwoConvert', 'DwoBridge')
+$OurModules = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvasRuntime', 'DwoCanvasEditor', 'DesignBridgeRuntime', 'DesignBridgeEditor', 'DwoLensInspector', 'DwoConvert', 'DwoBridge')
 # Folders only dwookit tools write: reports, logs and test leftovers. Removed with the run history choice.
 $OurArtifacts = @('Saved\DwoCanvas', 'Saved\DwoCanvasTests', 'Saved\DesignBridge', 'Saved\DesignBridgeTests',
                   'Content\DwoCanvasTests', 'Content\DesignBridgeTests')
@@ -3559,7 +3559,7 @@ function Get-UninstallScan {
                      Where-Object { Test-Path (Join-Path $Project $_) })
     }
     $canvas = Get-CanvasState
-    $installed = @(@($PluginDest, $SmDest, $SmLegacyDest) | Where-Object { Test-Path $_ })
+    $installed = @(@($PluginDest, $SmDest, $SmLegacyDest, $BridgeDest) | Where-Object { Test-Path $_ })
     if ($canvas -eq 'managed') { $installed += @(Get-CanvasDirs) }
     return [pscustomobject]@{
         Plugins     = @($installed | ForEach-Object { $_.Substring($Project.Length + 1) })
@@ -3787,7 +3787,7 @@ function Invoke-Uninstall {
     $null = Remove-StateMonitor $true
     if ((Get-CanvasState) -eq 'managed') { $null = Remove-Canvas $true }
     if ((Test-Path $ConvertDest) -and (Test-Managed $ConvertDest)) { Remove-Folder $ConvertDest 'Plugins\__DwoConvert' }
-    foreach ($d in @($AssistDest, $BaDest)) { if ((Test-Path $d) -and (Test-Managed $d)) { Remove-Folder $d (Split-Path -Leaf $d) } }
+    foreach ($d in @($AssistDest, $BaDest, $BridgeDest)) { if ((Test-Path $d) -and (Test-Managed $d)) { Remove-Folder $d (Split-Path -Leaf $d) } }
     Remove-Plugin
 
     # 3. Generated widgets and their import records.

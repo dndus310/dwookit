@@ -665,8 +665,8 @@
       "kind": "build",
       "status": "ready",
       "command": "tool install bridge",
-      "invocation": "Records the tool in __dwookit/state.json and makes __dwookit/data/bridge; puts nothing into the project (no plugin until the editor tools). Remove takes the agent registrations back out and deletes the call log and bridge.json",
-      "output": "__dwookit/state.json (tools.bridge)"
+      "invocation": "Builds plugin/DwoBridge once per engine version (prebuilt, cached under %LOCALAPPDATA%/dwookit/plugin-cache) and copies it into Plugins/__DwoBridge (git-hidden, editor only). Changes no project file. Remove takes the agent registrations back out and deletes the plugin, the call log and bridge.json; it refuses while the editor has the project open",
+      "output": "Plugins/__DwoBridge, __dwookit/state.json (tools.bridge)"
     },
     {
       "id": "bridge-server",
@@ -703,10 +703,10 @@
       "tool": "bridge",
       "station": "ST-1",
       "kind": "build",
-      "status": "planned",
+      "status": "ready",
       "command": "(MCP) editor_state, asset_find, asset_info, level_actors, object_get, log_tail",
-      "invocation": "DwoBridge editor plugin (Plugins/__DwoBridge): HTTP on 127.0.0.1 with a session token, requests with an Origin header refused",
-      "output": "answers only"
+      "invocation": "The DwoBridge editor plugin listens on the first free port of 127.0.0.1:47780-47799 once the editor starts (not in commandlets or -unattended runs) and writes the port and a per-session token to endpoint.json. Requests without the token (401), with an Origin header (403) or from another address are refused; if the project's Engine.ini binds the HTTP server elsewhere than localhost it does not open. Reads only: nothing is changed or saved (object_get may load the asset it reads). Lists paged by limit/cursor; log_tail returns the lines since the last call",
+      "output": "answers only; __dwookit/data/bridge/endpoint.json while the editor runs"
     },
     {
       "id": "bridge-editor-edit",

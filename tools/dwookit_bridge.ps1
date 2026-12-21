@@ -1,8 +1,9 @@
 # DwoBridge: an MCP server for coding agents (docs/DWOBRIDGE.md). Dot-sourced by dwookit.ps1 (uses its paths and helpers).
 #
-# Stage 1: the server (tools\bridge_mcp.py, stdio) answers from dwookit's result files, so the editor may be closed.
-# Installing puts nothing into the project: the tool record in __dwookit\state.json is the install. The DwoBridge
-# editor plugin (Plugins\__DwoBridge, the tools that read and edit the open editor) comes with stage 2.
+# The server (tools\bridge_mcp.py, stdio) answers from dwookit's result files with the editor closed, and passes the
+# editor tools (editor_state, asset_find, ...) to the DwoBridge editor plugin (plugin\DwoBridge, installed prebuilt
+# into Plugins\__DwoBridge, hidden from git). The plugin listens on 127.0.0.1 only and writes the port and the
+# session token to __dwookit\data\bridge\endpoint.json. It reads only: nothing is changed or saved.
 #
 #   bridge [status]            registrations, the MCP tools offered, recent calls
 #   bridge register claude     claude mcp add --scope local (the user's ~/.claude.json for this project; no project file)
@@ -14,10 +15,12 @@
 $BridgeScript = Join-Path $SystemDir 'tools\bridge_mcp.py'
 $BridgeData   = Join-Path $ForgeDir 'data\bridge'
 $BridgeConfig = Join-Path $ForgeDir 'bridge.json'
+$BridgeDest   = Join-Path $Project 'Plugins\__DwoBridge'
 
 function Get-BridgeHash {
     $sb = New-Object System.Text.StringBuilder
     foreach ($f in @('tools\bridge_mcp.py', 'tools\dwookit_bridge.ps1')) { [void]$sb.Append("$f=$((Get-FileHash -Algorithm SHA256 (Join-Path $SystemDir $f)).Hash);") }
+    [void]$sb.Append("plugin=$(Get-PluginSourceHash 'DwoBridge')")
     return Get-TextHash $sb.ToString()
 }
 
@@ -34,11 +37,33 @@ function Invoke-BridgePy([string[]]$PyArgs) {
     return $LASTEXITCODE
 }
 
+function Install-BridgePlugin($Engine) {
+    # the prebuilt editor plugin, built once per engine version (Get-PluginBuild) and copied in like DwoAssist
+    $build = Get-PluginBuild $Engine 'DwoBridge'
+    if (Test-Path $BridgeDest) {
+        if (-not (Test-Managed $BridgeDest)) { Fail "$BridgeDest exists but is not managed by dwookit. Leaving it untouched." }
+        Remove-Folder $BridgeDest 'Plugins\__DwoBridge'
+    }
+    New-Item -ItemType Directory -Force $BridgeDest | Out-Null
+    Get-ChildItem $build.Dir | Where-Object { $_.Name -ne 'Intermediate' } | ForEach-Object { Copy-Item -Recurse $_.FullName $BridgeDest }
+    Set-PluginRulesTime $BridgeDest
+    $upluginPath = Join-Path $BridgeDest 'DwoBridge.uplugin'
+    $uplugin = Get-Content -Raw -Encoding UTF8 $upluginPath | ConvertFrom-Json
+    $uplugin | Add-Member -NotePropertyName Installed -NotePropertyValue $false -Force
+    [IO.File]::WriteAllText($upluginPath, ($uplugin | ConvertTo-Json -Depth 10), $Utf8)
+    [IO.File]::WriteAllText((Join-Path $BridgeDest $Marker), "Managed by dwookit (DwoBridge). Removed by '__dwookit.bat tool remove bridge' or uninstall.`n", $Utf8)
+}
+
 function Remove-Bridge {
     if (@(Get-BridgeRegistered).Count) { $null = Invoke-BridgePy @('unregister', 'all') }
+    if (Test-Path $BridgeDest) {
+        if (-not (Test-Managed $BridgeDest)) { Fail "$BridgeDest exists but is not managed by dwookit. Leaving it untouched." }
+        if (Get-OpenEditor (Get-UProject).Path) { Fail 'The Unreal Editor has this project open and has the DwoBridge plugin loaded. Close it, then remove DwoBridge.' }
+        Remove-Folder $BridgeDest 'Plugins\__DwoBridge'
+    }
     foreach ($p in @($BridgeData, $BridgeConfig)) { if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
     Save-ToolRecord 'bridge' $null
-    Say 'DwoBridge removed: agent registrations taken out, call log and settings deleted.'
+    Say 'DwoBridge removed: Plugins\__DwoBridge, agent registrations, call log and settings.'
 }
 
 function Invoke-Bridge {
@@ -63,12 +88,15 @@ function Invoke-Bridge {
 }
 
 Register-Tool 'bridge' @{
+    # an install from before the editor plugin (stage 1) has no Plugins\__DwoBridge: the update adds it
+    UpdateReason = { if (-not (Test-Path (Join-Path $BridgeDest 'DwoBridge.uplugin'))) { 'no-editor-plugin' } else { '' } }
     Name = 'DwoBridge'; Order = 50; Aliases = @('mcp')
     Hash = { Get-BridgeHash }
-    HasSource = { Test-Path $BridgeScript }
+    HasSource = { (Test-Path $BridgeScript) -and (Test-Path (Join-Path $SystemDir 'plugin\DwoBridge\DwoBridge.uplugin')) }
     Detect = {
         param($Rec)
         if (-not $Rec) { return @{ State = 'none'; Detail = '' } }
+        if ((Test-Path $BridgeDest) -and -not (Test-Managed $BridgeDest)) { return @{ State = 'own'; Detail = '' } }
         $reg = @(Get-BridgeRegistered)
         $detail = if ($reg.Count) { "registered: $($reg -join ', ')" } else { 'no agent registered (bridge register claude)' }
         return @{ State = 'installed'; Detail = $detail }
@@ -77,10 +105,16 @@ Register-Tool 'bridge' @{
         param($Action)
         if ($Action -eq 'remove') { Remove-Bridge; return }
         if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
-        Set-ToolInstalled 'bridge'
+        $uproject = Get-UProject
+        $engine = Resolve-Engine $uproject.Json.EngineAssociation
+        if ((Test-Path $BridgeDest) -and (Get-OpenEditor $uproject.Path)) { Fail 'The Unreal Editor has this project open and has the DwoBridge plugin loaded. Close it, then update DwoBridge.' }
+        $null = Set-ExcludeBlock
+        Install-BridgePlugin $engine
+        Set-ToolInstalled 'bridge' @{ engine = $engine.Version }
         New-Item -ItemType Directory -Force $BridgeData | Out-Null
-        Say "DwoBridge $(if ($Action -eq 'update') { 'updated' } else { 'installed' }): an MCP server that answers coding agents from dwookit's results (editor not needed)."
-        Say 'It changes nothing in the project. Editor tools (read and edit the open Unreal Editor) come in a later version.'
+        Say "DwoBridge $(if ($Action -eq 'update') { 'updated' } else { 'installed' }): an MCP server for coding agents, and Plugins\__DwoBridge (UE $($engine.Version), editor only, hidden from git)."
+        Say 'Agents read dwookit results with the editor closed; with the editor open they also read its state, assets, level actors, property values and log. Nothing is changed or saved.'
+        Say 'An editor that was already open loads the plugin the next time it starts.'
         if (-not @(Get-BridgeRegistered).Count) {
             Say 'Next: register it with your agent: __dwookit.bat bridge register claude   (Copilot, Codex, Gemini CLI: bridge register show)'
         }

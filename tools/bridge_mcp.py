@@ -1,9 +1,10 @@
 """DwoBridge: an MCP server that lets coding agents (Claude Code, Copilot, Codex, Gemini CLI) ask dwookit about a
 connected Unreal project (docs/DWOBRIDGE.md).
 
-Stage 1 (this file): the server speaks MCP over stdio (JSON-RPC 2.0, one message per line) and answers from dwookit's
-result files, so it works with the Unreal Editor closed. The editor tools (stage 2 and later) will reach the
-DwoBridge editor plugin over HTTP on 127.0.0.1; they are not here yet.
+The server speaks MCP over stdio (JSON-RPC 2.0, one message per line). It answers from dwookit's result files, so it
+works with the Unreal Editor closed, and passes the editor tools to the DwoBridge editor plugin (Plugins/__DwoBridge)
+over HTTP on 127.0.0.1: the port and the editor session's token are in __dwookit/data/bridge/endpoint.json, written
+by the plugin when the editor starts and removed when it closes.
 
     python bridge_mcp.py serve      --project <dir>    the MCP server (agents start it: __dwookit.bat bridge serve)
     python bridge_mcp.py status     --project <dir> [--json]
@@ -11,16 +12,19 @@ DwoBridge editor plugin over HTTP on 127.0.0.1; they are not here yet.
     python bridge_mcp.py unregister [claude] --project <dir>
 
 MCP tools (read only; each answer is capped at MAX_TEXT characters):
-    dwookit_status                  connection, installed tools, DwoLens export freshness, what to read first
+    dwookit_status                  connection, installed tools, DwoLens export freshness, the editor, what to read first
     bp_find, bp_context, bp_refs    DwoLens's Blueprint queries (`ctx find|bp|refs`), listed only when DwoLens is
                                     installed: DwoBridge runs that command and reads its output (CLAUDE.md 2-4)
+    editor_state, asset_find, asset_info, level_actors, object_get, log_tail
+                                    the open Unreal Editor, through the plugin (listed when the plugin is installed;
+                                    with the editor closed they say so)
 
 Files: __dwookit/bridge.json (registrations), __dwookit/data/bridge/calls.jsonl (every call: time, tool, arguments,
 result size, error). Registering uses the agent's own command and its per-user settings, never a project file:
 Claude Code `claude mcp add --scope local` (~/.claude.json, this project only). The other agents get the settings to
 paste (register show).
 
-Standard library only; no network.
+Standard library only; the only connection is to 127.0.0.1 (the editor plugin).
 """
 from __future__ import annotations
 
@@ -31,6 +35,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,7 +49,8 @@ AGENT_NAMES = {"claude": "Claude Code", "copilot": "GitHub Copilot", "codex": "C
 INSTRUCTIONS = (
     "dwookit tools for this Unreal project. They answer from dwookit's result files (cheap, editor not needed). "
     "Call dwookit_status first; for Blueprints use bp_find, then bp_context, then bp_refs before opening any "
-    "exported file. Tools that read or change the open Unreal Editor are not available in this version."
+    "exported file. The editor_* , asset_*, level_actors, object_get and log_tail tools read the open Unreal Editor "
+    "(only when the question is about its current state); they change nothing."
 )
 
 
@@ -83,6 +90,12 @@ class Project:
 
     def has_lens(self) -> bool:
         return "lens" in self.tools()
+
+    def has_plugin(self) -> bool:
+        return (self.root / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin").exists()
+
+    def endpoint(self) -> dict:
+        return load_json(self.forge / "data" / "bridge" / "endpoint.json")
 
     def settings(self) -> dict:
         return load_json(self.forge / "bridge.json")
@@ -152,6 +165,107 @@ def run_ctx(p: Project, *args: str) -> tuple[str, bool]:
     return out or "(no result)", False
 
 
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)              # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259              # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+NO_EDITOR = ("The Unreal Editor is not running with this project. The user opens it (DwoBridge starts with it); "
+             "until then only dwookit_status and the bp_* tools answer.")
+
+
+def editor_state_line(p: Project) -> str:
+    if not p.has_plugin():
+        return "Unreal Editor tools: the DwoBridge plugin is not installed (__dwookit.bat tool update bridge)."
+    ep = p.endpoint()
+    if ep.get("refused"):
+        return f"Unreal Editor tools: off in this editor session: {ep['refused']}"
+    if not ep or not pid_alive(int(ep.get("pid") or 0)):
+        return "Unreal Editor: not running (editor tools answer once the user opens it)."
+    return f"Unreal Editor: running (UE {ep.get('engine', '?')}, pid {ep.get('pid')}); editor tools available."
+
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 127.0.0.1 never goes through a proxy
+EDITOR_TIMEOUT = 30
+
+
+def editor_call(p: Project, tool: str, args: dict) -> tuple[dict | None, str]:
+    """(result, "") or (None, why): one call to the plugin."""
+    if not p.has_plugin():
+        return None, "The DwoBridge editor plugin is not installed in this project: the user runs __dwookit.bat tool update bridge."
+    ep = p.endpoint()
+    if ep.get("refused"):
+        return None, f"DwoBridge is off in this editor session: {ep['refused']}"
+    if not ep or not pid_alive(int(ep.get("pid") or 0)):
+        return None, NO_EDITOR
+    url = f"http://127.0.0.1:{int(ep['port'])}{ep.get('path') or '/dwookit/bridge/v1/call'}"
+    body = json.dumps({"tool": tool, "args": args or {}}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "X-Dwookit-Token": str(ep.get("token") or "")})
+    try:
+        with OPENER.open(req, timeout=EDITOR_TIMEOUT) as r:
+            reply = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8")).get("error") or str(e)
+        except ValueError:
+            msg = str(e)
+        return None, f"The editor refused the call ({e.code}): {msg}"
+    except (TimeoutError, OSError) as e:
+        if "timed out" in str(e) or isinstance(e, TimeoutError):
+            return None, (f"The Unreal Editor did not answer in {EDITOR_TIMEOUT} s: it is busy (loading, compiling, "
+                          "a dialog open). Try again when it is idle.")
+        return None, "The Unreal Editor is not answering (closed, or still starting). " + NO_EDITOR
+    except ValueError:
+        return None, "The editor's answer was not JSON."
+    if not reply.get("ok"):
+        return None, str(reply.get("error") or "the editor tool failed")
+    return reply.get("result") or {}, ""
+
+
+LOG_SINCE: dict[str, int] = {}       # project -> last log line number this server returned (log_tail "since last call")
+
+
+def run_editor(tool: str):
+    def run(p: Project, args: dict) -> tuple[str, bool]:
+        args = dict(args or {})
+        key = str(p.root)
+        if tool == "log_tail" and "since" not in args:
+            args["since"] = LOG_SINCE.get(key, 0)
+        result, error = editor_call(p, tool, args)
+        if result is None:
+            return error, True
+        if tool == "log_tail":
+            LOG_SINCE[key] = int(result.get("last") or 0)
+            lines = result.get("lines") or []
+            text = "\n".join(lines) if lines else "(no new lines)"
+            text += f"\n[last line number {result.get('last')}; the next log_tail returns only newer lines"
+            text += f"; {result['note']}]" if result.get("note") else "]"
+            return text, False
+        if tool == "asset_info" and p.has_lens():      # DwoLens's export of a Blueprint, the cheaper read
+            path = str(result.get("path") or "")
+            md = p.forge / "blueprints" / path.lstrip("/") / (path.rsplit("/", 1)[-1] + ".md")
+            if md.exists():
+                result["dwookitExport"] = md.relative_to(p.root).as_posix()
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":")), False
+    return run
+
+
 def tool_status(p: Project, args: dict) -> tuple[str, bool]:
     s = p.state()
     lines = [f"Project: {s.get('project') or p.root.name} (UE {s.get('engineVersion', '?')}), folder {p.root}",
@@ -166,8 +280,8 @@ def tool_status(p: Project, args: dict) -> tuple[str, bool]:
             lines += [f"  {l.strip()}" for l in stale.splitlines()[:6] if l.strip()]
     else:
         lines.append("DwoLens is not installed: no Blueprint queries (`__dwookit.bat tool install lens`).")
+    lines.append(editor_state_line(p))
     lines.append("Read first: __dwookit/context/AGENT.md (how to read the exports, what to deliver).")
-    lines.append("Unreal Editor tools: not in this DwoBridge version (results come from files only).")
     return "\n".join(l for l in lines if l), False
 
 
@@ -201,9 +315,64 @@ TOOLS = [
 ]
 
 
+PAGE = {"limit": {"type": "integer", "description": "items per page (default 50, at most 200)"},
+        "cursor": {"type": "integer", "description": "the 'next' of the previous page"}}
+
+
+def schema(props: dict, required: list | None = None) -> dict:
+    s = {"type": "object", "properties": props, "additionalProperties": False}
+    if required:
+        s["required"] = required
+    return s
+
+
+EDITOR_TOOLS = [
+    {"name": "editor_state", "level": "read", "editor": True,
+     "description": "The open Unreal Editor now: map, whether Play In Editor runs, unsaved packages, open asset "
+                    "editors, selected actors and assets.",
+     "inputSchema": schema({})},
+    {"name": "asset_find", "level": "read", "editor": True,
+     "description": "Assets in the Asset Registry under a content path, by class and part of the name. Paged.",
+     "inputSchema": schema({"path": {"type": "string", "description": "content path, default /Game"},
+                            "class": {"type": "string", "description": "class name, e.g. Blueprint, StaticMesh, World"},
+                            "name": {"type": "string", "description": "part of the asset name"}, **PAGE})},
+    {"name": "asset_info", "level": "read", "editor": True,
+     "description": "One asset: class, registry tags, size on disk, what it depends on and what references it "
+                    "(and DwoLens's export of it when there is one).",
+     "inputSchema": schema({"path": {"type": "string", "description": "/Game/Folder/AssetName"}}, ["path"])},
+    {"name": "level_actors", "level": "read", "editor": True,
+     "description": "Actors of the level open in the editor (label, class, outliner folder, location), filtered by "
+                    "class, name or folder. Paged.",
+     "inputSchema": schema({"class": {"type": "string", "description": "part of the class name, e.g. Light"},
+                            "name": {"type": "string", "description": "part of the actor label"},
+                            "folder": {"type": "string", "description": "outliner folder prefix"}, **PAGE})},
+    {"name": "object_get", "level": "read", "editor": True,
+     "description": "Property values of an actor in the open level, one of its components, or an asset (a "
+                    "Blueprint gives its class defaults). Without 'properties': the editable ones.",
+     "inputSchema": schema({"object": {"type": "string", "description": "actor label, or an asset path /Game/..."},
+                            "component": {"type": "string", "description": "component name (optional)"},
+                            "properties": {"type": "array", "items": {"type": "string"},
+                                           "description": "property names, or the names the Details panel shows"}},
+                           ["object"])},
+    {"name": "log_tail", "level": "read", "editor": True,
+     "description": "The editor's output log since the last log_tail call (or since 'since'), optionally only "
+                    "warnings or errors.",
+     "inputSchema": schema({"level": {"type": "string", "enum": ["all", "warning", "error"]},
+                            "contains": {"type": "string", "description": "only lines with this text or category"},
+                            "limit": {"type": "integer", "description": "newest lines to return (default 100)"},
+                            "since": {"type": "integer", "description": "a line number; 0 = everything kept"}})},
+]
+for _t in EDITOR_TOOLS:
+    _t.update(lens=False, run=run_editor(_t["name"]))
+TOOLS += EDITOR_TOOLS
+for _t in TOOLS:
+    _t.setdefault("editor", False)
+
+
 def offered(p: Project) -> list[dict]:
-    """The tools this project gets: Blueprint queries only with DwoLens (later: edit and python only when allowed)."""
-    return [t for t in TOOLS if not t["lens"] or p.has_lens()]
+    """The tools this project gets: Blueprint queries only with DwoLens, editor tools only with the editor plugin
+    (later: edit and python only when the user allows them)."""
+    return [t for t in TOOLS if (not t["lens"] or p.has_lens()) and (not t["editor"] or p.has_plugin())]
 
 
 def call_tool(p: Project, name: str, args: dict) -> dict:
@@ -360,7 +529,7 @@ def status(p: Project) -> dict:
     return {"installed": p.installed(), "version": version(), "server": SERVER_NAME, "command": serve_command(p),
             "registered": {a: bool(a in reg) for a in AGENT_NAMES}, "targets": p.targets(),
             "tools": [{"name": t["name"], "level": t["level"], "description": t["description"]} for t in offered(p)],
-            "editor": "planned", "calls": p.calls(20), "snippets": snippets(p)}
+            "editor": editor_state_line(p), "calls": p.calls(20), "snippets": snippets(p)}
 
 
 # ------------------------------------------------------------------------------------------------ command line
@@ -411,7 +580,7 @@ def main(argv=None) -> int:
     print("registered      : " + (", ".join(AGENT_NAMES[x] for x, on in st["registered"].items() if on) or
                                   "none (__dwookit.bat bridge register claude; other agents: bridge register show)"))
     print("tools           : " + ", ".join(t["name"] for t in st["tools"]))
-    print("editor tools    : not in this version")
+    print(f"editor          : {st['editor']}")
     for c in st["calls"][-5:]:
         print(f"  {c.get('at')} {c.get('tool')} {json.dumps(c.get('args'), ensure_ascii=False)} "
               f"{'ERROR ' if c.get('error') else ''}{c.get('chars')} chars, {c.get('ms')} ms")
