@@ -324,36 +324,6 @@
       "output": "pid"
     },
     {
-      "id": "insights-export",
-      "tool": "lens",
-      "station": "ST-4",
-      "kind": "wrap",
-      "status": "planned",
-      "command": "trace",
-      "invocation": "UnrealInsights -OpenTraceFile=<utrace> -unattended -autoquit -noui -ExecOnAnalysisCompleteCmd=\"TimingInsights.ExportTimerStatistics <csv>\"",
-      "output": "timers.csv"
-    },
-    {
-      "id": "summarize-trace",
-      "tool": "lens",
-      "station": "ST-4",
-      "kind": "wrap",
-      "status": "planned",
-      "command": "trace",
-      "invocation": "UnrealEditor-Cmd -run=SummarizeTrace -inputfile=<utrace>",
-      "output": "summary csv"
-    },
-    {
-      "id": "csv-perf-report",
-      "tool": "lens",
-      "station": "ST-4",
-      "kind": "wrap",
-      "status": "planned",
-      "command": "perf",
-      "invocation": "Engine/Binaries/DotNET/CsvTools/PerfreportTool -csv <perf.csv> -o <out> (HTML report on top of the perf line)",
-      "output": "perf report"
-    },
-    {
       "id": "static-analyzer",
       "tool": "lens",
       "station": "ST-3",

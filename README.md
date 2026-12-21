@@ -684,7 +684,7 @@ library는 두 에이전트가 저장소에서 읽는 **예약 폴더**를 그�
 - Claude 훅: 사용자가 `.claude/settings.local.json`에 적은 다른 설정은 그대로 두고, dwookit가 더한 훅만 `__dwookit/context/claude-hooks.json`에 기록해 정확히 그것만 뺍니다. 파일을 dwookit가 만들었고 비게 되면 지웁니다.
 - 체크한 에이전트(Claude Code, GitHub Copilot)의 예약 폴더만 적용합니다. `AGENTS.md`는 둘 중 하나만 골라도 적용합니다.
 
-전체 목록과 계획 중인 도구(Insights 내보내기, PerfReportTool 리포트, 정적 분석 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, assist, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
+전체 목록과 계획 중인 도구(정적 분석, IWYU 리포트 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, assist, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
 
 ## DwoAssist: 블루프린트 그래프 정리 (Blueprint Assist)
 
