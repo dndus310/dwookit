@@ -20,6 +20,10 @@
 
 #include "AIController.h"
 #include "Editor.h"
+#include "Misc/App.h"
+#include "Kismet2/Breakpoint.h"
+#include "Kismet2/KismetDebugUtilities.h"
+#include "UObject/UObjectIterator.h"
 #include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
 #include "Settings/LevelEditorPlaySettings.h"
@@ -688,6 +692,10 @@ namespace DwoConvert::Behaviour
 
 		virtual bool Update() override
 		{
+			// A breakpoint the project keeps in a Blueprint of the played map stops PIE until a person resumes it
+			// (FirstFPS: WBP_HP_Bar), even with -unattended. Switch them off in memory while the check runs (the
+			// user's saved breakpoints are not touched) and put them back when it ends.
+			if (Phase != EPhase::Stop && (Phase != EPhase::Run || Frame % 10 == 0)) { MuteBreakpoints(); }
 			switch (Phase)
 			{
 			case EPhase::Start: return Start();
@@ -701,6 +709,42 @@ namespace DwoConvert::Behaviour
 
 	private:
 		enum class EPhase { Start, Connect, Replicate, Run, Stop } Phase = EPhase::Start;
+		TSet<TWeakObjectPtr<UBlueprint>> Muted;
+		int32 MutedCount = 0;
+		// PIE runs on real time, so frame N lands at a different game time in each run and moving things differ.
+		// The scenario's dt as a fixed time step makes both runs step alike, as the commandlet run does.
+		bool bTimeFixed = false, bWasFixed = false;
+		double OldFixedDelta = 0.0;
+
+		void MuteBreakpoints()
+		{
+			for (TObjectIterator<UBlueprint> It; It; ++It)
+			{
+				UBlueprint* Blueprint = *It;
+				if (!FKismetDebugUtilities::BlueprintHasBreakpoints(Blueprint)) { continue; }
+				const bool bFirst = !Muted.Contains(Blueprint);
+				Muted.Add(Blueprint);
+				FKismetDebugUtilities::ForeachBreakpoint(Blueprint, [this, bFirst](FBlueprintBreakpoint& Breakpoint)
+				{
+					if (!Breakpoint.IsEnabled()) { return; }
+					FKismetDebugUtilities::SetBreakpointInternal(Breakpoint, false);   // the bytecode only, not saved
+					if (bFirst) { ++MutedCount; }
+				});
+			}
+		}
+
+		void RestoreBreakpoints()
+		{
+			for (const TWeakObjectPtr<UBlueprint>& Weak : Muted)
+			{
+				if (UBlueprint* Blueprint = Weak.Get())
+				{
+					FKismetDebugUtilities::ForeachBreakpoint(Blueprint, [](FBlueprintBreakpoint& Breakpoint) { FKismetDebugUtilities::ReapplyBreakpoint(Breakpoint); });
+				}
+			}
+			if (MutedCount) { UE_LOG(LogDwoBehaviour, Display, TEXT("%d Blueprint breakpoint(s) were off during the network check and are back on."), MutedCount); }
+			Muted.Reset();
+		}
 		struct FCall { int32 Frame; FString Side; FString Function; TArray<FString> Args; };
 		FString ScenarioFile, OutFile, BlueprintPath, Error;
 		TArray<FCall> Calls;
@@ -728,6 +772,15 @@ namespace DwoConvert::Behaviour
 			BlueprintPath = Scenario->GetStringField(TEXT("blueprint"));
 			Frames = FMath::Max(1, static_cast<int32>(Scenario->GetNumberField(TEXT("frames"))));
 			Every = FMath::Max(1, static_cast<int32>(Scenario->GetNumberField(TEXT("recordEvery"))));
+			double Dt = 0.0;
+			if (Scenario->TryGetNumberField(TEXT("dt"), Dt) && Dt > 0.0)
+			{
+				bWasFixed = FApp::UseFixedTimeStep();
+				OldFixedDelta = FApp::GetFixedDeltaTime();
+				FApp::SetUseFixedTimeStep(true);
+				FApp::SetFixedDeltaTime(Dt);
+				bTimeFixed = true;
+			}
 			const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
 			if (Scenario->TryGetArrayField(TEXT("calls"), List))
 			{
@@ -844,6 +897,8 @@ namespace DwoConvert::Behaviour
 			FJsonSerializer::Serialize(Trace.ToSharedRef(), TJsonWriterFactory<>::Create(&Text));
 			FFileHelper::SaveStringToFile(Text, *OutFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 			if (GEditor->IsPlaySessionInProgress()) { GEditor->RequestEndPlayMap(); }
+			RestoreBreakpoints();
+			if (bTimeFixed) { FApp::SetUseFixedTimeStep(bWasFixed); FApp::SetFixedDeltaTime(OldFixedDelta); }
 			return true;
 		}
 	};

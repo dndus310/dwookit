@@ -75,7 +75,9 @@ namespace
 			return;
 		}
 		// cmd /s /c "<set & bat line>": cmd removes only the outer quotes and keeps the ones in the line.
-		const FString Params = FString::Printf(TEXT("/d /s /c \"set \"DWO_VIA=editor-console\" & \"%s\" %s\""), *FPaths::ConvertRelativePathToFull(Bat).Replace(TEXT("/"), TEXT("\\")), *Line);
+		// <nul: the child gets no standard input from the editor; without one cmd read the rest of the batch file as
+		// typed input after its first redirect and echoed every line here (UE 5.6, an editor started by play).
+		const FString Params = FString::Printf(TEXT("/d /s /c \"set \"DWO_VIA=editor-console\" & \"%s\" %s <nul\""), *FPaths::ConvertRelativePathToFull(Bat).Replace(TEXT("/"), TEXT("\\")), *Line);
 		TSharedPtr<FMonitoredProcess> Proc = MakeShared<FMonitoredProcess>(TEXT("cmd.exe"), Params, FPaths::ProjectDir(), /*bHidden*/ true, /*bCreatePipes*/ true);
 		Proc->OnOutput().BindLambda([](FString Out)
 		{

@@ -36,6 +36,7 @@
 #include "Components/ListView.h"
 #include "Components/NamedSlot.h"
 #include "Components/Overlay.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/ScaleBox.h"
@@ -2411,7 +2412,11 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 					const FJson T = JObj(TextNode, TEXT("text"));
 					const FNode TextInfo = Parse(TextNode);
 					Input->SetHintText(MakeText(C, TextInfo, T));
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+					FEditableTextBoxStyle Style = Input->WidgetStyle;     // the getter and setter came in 5.7
+#else
 					FEditableTextBoxStyle Style = Input->GetWidgetStyle();
+#endif
 					Style.SetFont(ResolveFont(C, TextInfo, JObj(T, TEXT("font"))));
 					const FVisual V = ReadVisual(C, N, N.J);
 					if (V.bHasFill || V.bHasStroke)
@@ -2421,7 +2426,11 @@ struct FDwoCanvasImporter::FImpl : public FGCObject
 						Style.SetBackgroundImageHovered(Brush);
 						Style.SetBackgroundImageFocused(Brush);
 					}
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+					Input->WidgetStyle = Style;
+#else
 					Input->SetWidgetStyle(Style);
+#endif
 				}
 			}
 			return Input;

@@ -85,7 +85,11 @@ function Invoke-Bridge {
             if ($who -notin @('claude', 'show')) { Fail "bridge register: '$who' is not registered automatically. Use: bridge register claude, or bridge register show for the settings of Copilot, Codex and Gemini CLI." }
             exit (Invoke-BridgePy @('register', $who))
         }
-        'unregister' { exit (Invoke-BridgePy @('unregister', 'all')) }
+        'unregister' {
+            $who = if ($Rest.Count -gt 1) { "$($Rest[1])" } else { 'all' }
+            if ($who -notin @('claude', 'all')) { Fail "bridge unregister: '$who' is not registered automatically. Use: bridge unregister [claude]; remove other agents' settings in that agent." }
+            exit (Invoke-BridgePy @('unregister', $who))
+        }
         'on' { exit (Invoke-BridgePy @('on')) }
         'off' { exit (Invoke-BridgePy @('off')) }
         'allow' {

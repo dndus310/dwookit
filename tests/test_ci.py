@@ -228,6 +228,18 @@ class BuildLogEncodingTests(Tmp):
         p.write_bytes("C:\\프로젝트\\A.cpp(3): error C2039: 멤버가 아닙니다\n".encode("cp949"))
         self.assertIn("프로젝트", lens_build.read_lines(p)[0])
 
+    def test_linker_message_mangled_by_ubt_is_put_back(self):
+        # FirstFPS: UBT wrote link.exe's UTF-8 as U+FF00 + byte, so a Korean LNK1104 read "￭ﾌﾌ￬ﾝﾼ..."
+        mangled = "".join(chr(0xFF00 + b) for b in "파일을".encode("utf-8")) + " " + \
+                  "".join(chr(0xFF00 + b) for b in "열".encode("utf-8"))
+        run = self.tmp / "compile-20260101-000001"
+        write(run / "raw" / "compile.log", f"LINK : fatal error LNK1104: 'C:\\P\\Game.dll' {mangled} 수 없습니다.\n")
+        write(run / "raw" / "compile-meta.json", json.dumps({"exitCode": 6}))
+        line = lens_build.compile_line(run, None)
+        self.assertIn("파일을 열 수 없습니다", line["errors"][0]["message"])
+        self.assertIn("DLL을 쓰고 있어", line["hint"])
+        self.assertEqual(lens_build.unmangle("ｱｲｳ （全角）"), "ｱｲｳ （全角）", "real halfwidth and fullwidth text stays")
+
     def test_undecodable_bytes_do_not_crash(self):
         p = self.tmp / "package.log"
         p.write_bytes(b"BUILD SUCCESSFUL\n\xff\xfe\xfa broken\n")

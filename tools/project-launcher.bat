@@ -33,8 +33,10 @@ if "%CMD%"=="" (
 
 rem ---- find the dwookit install folder: recorded at attach, else DWOOKIT_HOME (DWO_FORGE_HOME, DWO_LENS_HOME for older installs) ----
 set "HOME_DIR="
-if exist "%PROJ%\__dwookit\home.txt" set /p HOME_DIR=<"%PROJ%\__dwookit\home.txt"
-rem home.txt is UTF-8; set /p reads it in the console code page (949 on Korean Windows), which breaks
+rem for /f, not set /p with a redirect: started without a standard input (the editor's Dwo command, Live Lens at
+rem editor exit), cmd reads the rest of this file as typed input after such a redirect and echoes every line.
+if exist "%PROJ%\__dwookit\home.txt" for /f "usebackq delims=" %%H in ("%PROJ%\__dwookit\home.txt") do set "HOME_DIR=%%H"
+rem home.txt is UTF-8; for /f reads it in the console code page (949 on Korean Windows), which breaks
 rem non-ASCII folder names. Let PowerShell decode it; for /f gets it back in the console code page.
 if not exist "%HOME_DIR%\tools\dwookit.ps1" if exist "%PROJ%\__dwookit\home.txt" (
   set "DWOOKIT_HOMEFILE=%PROJ%\__dwookit\home.txt"

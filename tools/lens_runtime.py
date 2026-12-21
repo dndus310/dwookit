@@ -131,14 +131,31 @@ def startup_errors(log: Path, ignore: set[str]) -> int:
     return sum(1 for e in lens_logs.parse_file(log, ignore) if e["severity"] == "Error" and e["line"] < start)
 
 
-def smoke_map(entry: dict, crashes: list[dict], ignore: set[str], s: dict) -> dict:
+def crashes_by_run(entries: list[dict], crashes: list[dict]) -> list[list[dict]]:
+    """Each crash folder belongs to one run: the one whose log the engine copied into it, else the run going on
+    when it crashed (runs follow each other, so the windows with their slack overlap: the inner match wins)."""
+    out: list[list[dict]] = [[] for _ in entries]
+    names = [Path(e["log"]).name.lower() for e in entries]
+    for c in crashes:
+        logs = [n.lower() for n in c.get("logs", [])]
+        hit = next((i for i, n in enumerate(names) if n in logs), None)
+        if hit is None:
+            t = c["time"]
+            inner = [i for i, e in enumerate(entries) if e.get("startedAt", 0) <= t <= e.get("endedAt", float("inf"))]
+            near = [i for i, e in enumerate(entries) if e.get("startedAt", 0) - 1 <= t <= e.get("endedAt", float("inf")) + 5]
+            hit = (inner or near or [None])[0]
+        if hit is not None:
+            out[hit].append(c)
+    return out
+
+
+def smoke_map(entry: dict, mine: list[dict], ignore: set[str], s: dict) -> dict:
     log = Path(entry["log"])
     summary = lens_logs.run([log], None, ignore, None)
     early = startup_errors(log, ignore)
     ensures = sum(g["count"] for g in summary["groups"] if "Ensure condition failed" in g["sample"] or g["category"] == "Ensure")
     # "LogWindows: Error: === Critical error: ===" parses as an Error; for a boot it means the game died.
     crash_lines = any(any(marker in g["sample"] for marker in CRASH_MARKERS) for g in summary["groups"])
-    mine = [c for c in crashes if entry.get("startedAt", 0) - 1 <= c["time"] <= entry.get("endedAt", float("inf")) + 5]
     m = {
         "map": entry["map"], "verdict": None, "exitCode": entry.get("exitCode"),
         "seconds": round(float(entry.get("seconds", 0)), 1), "errors": summary["counts"]["Error"] - early,
@@ -161,7 +178,7 @@ def smoke(run: Path, project: Path, cfg: dict) -> dict:
         entries = [entries]
     crashes = lens_logs.parse_crashes(project / "Saved" / "Crashes")
     ignore = set((cfg.get("logs") or {}).get("ignoreCategories", []))
-    maps = [smoke_map(e, crashes, ignore, s) for e in entries]
+    maps = [smoke_map(e, mine, ignore, s) for e, mine in zip(entries, crashes_by_run(entries, crashes))]
     verdict = worst([m["verdict"] for m in maps]) if maps else "warn"
     return {"schema": "lens.smoke/0.1", "verdict": verdict, "seconds": s["seconds"],
             "maxErrors": s["maxErrors"], "maxWarnings": s["maxWarnings"], "maps": maps,

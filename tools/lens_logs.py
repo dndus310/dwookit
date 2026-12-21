@@ -120,7 +120,10 @@ def parse_crashes(folder: Path) -> list[dict]:
     if not folder or not folder.exists():
         return crashes
     for ctx in sorted(folder.glob("*/CrashContext.runtime-xml")):
-        entry = {"folder": ctx.parent.name, "error": "", "callstack": [], "time": ctx.stat().st_mtime}
+        # logs: the crashed process's own log, which the engine copies into the folder (smoke-12.log): it says
+        # which run crashed even when the folder is written after the next run started.
+        entry = {"folder": ctx.parent.name, "error": "", "callstack": [], "time": ctx.stat().st_mtime,
+                 "logs": sorted(p.name for p in ctx.parent.glob("*.log"))}
         try:
             root = ET.parse(ctx).getroot()
             def find(tag):
@@ -129,6 +132,9 @@ def parse_crashes(folder: Path) -> list[dict]:
             entry["error"] = find("ErrorMessage")
             entry["callstack"] = [l.strip() for l in find("CallStack").splitlines() if l.strip()][:40]
             entry["engineVersion"] = find("EngineVersion")
+            ticks = find("TimeOfCrash")            # .NET ticks (UTC): when it crashed, not when the file was written
+            if ticks.isdigit() and int(ticks) > 621355968000000000:
+                entry["time"] = (int(ticks) - 621355968000000000) / 1e7
         except ET.ParseError as exc:
             entry["error"] = f"unreadable CrashContext: {exc}"
         crashes.append(entry)

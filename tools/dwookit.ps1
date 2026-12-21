@@ -2977,9 +2977,22 @@ function Invoke-NativeRebase($Target, $UProject) {
     Fail "convert rebase failed; the Blueprint is unchanged (report: $report)."
 }
 
+# A behaviour run with a time limit: something that waits for a person (a dialog, a Blueprint breakpoint the
+# project still has) must not leave the command waiting forever. convert.timeoutMinutes in config.json, default 20.
+function Invoke-TimedEditorRun([string]$CommandLine, [string]$Log) {
+    $minutes = 20
+    $cfg = Get-Config
+    if ($cfg -and $cfg.convert -and $cfg.convert.timeoutMinutes) { $minutes = [int]$cfg.convert.timeoutMinutes }
+    $p = Start-Process -FilePath $env:ComSpec -ArgumentList @('/d', '/s', '/c', "`"$CommandLine > `"$Log`" 2>&1`"") -WindowStyle Hidden -PassThru
+    if ($p.WaitForExit($minutes * 60 * 1000)) { return $true }
+    & taskkill /PID $p.Id /T /F 2>$null | Out-Null
+    Say "convert verify: stopped the editor after $minutes minute(s) without a result. Something waited for a person: a dialog, or a Blueprint breakpoint in the map it plays (see $Log). The limit is convert.timeoutMinutes in __dwookit\config.json."
+    return $false
+}
+
 function Invoke-BehaviourRun($UProject, $Engine, [string]$Scenario, [string]$Out, [string]$Log) {
     Remove-Item -Force $Out -ErrorAction SilentlyContinue
-    & cmd /c "`"$($Engine.Cmd)`" `"$($UProject.Path)`" -run=DwoConvert -EnablePlugins=DwoConvert -ConvertBehave=`"$Scenario`" -ConvertBehaveOut=`"$Out`" -unattended -nullrhi -nosplash -nopause -NoSound -stdout -FullStdOutLogOutput > `"$Log`" 2>&1"
+    $null = Invoke-TimedEditorRun "`"$($Engine.Cmd)`" `"$($UProject.Path)`" -run=DwoConvert -EnablePlugins=DwoConvert -ConvertBehave=`"$Scenario`" -ConvertBehaveOut=`"$Out`" -unattended -nullrhi -nosplash -nopause -NoSound -stdout -FullStdOutLogOutput" $Log
     if (-not (Test-Path $Out)) { return $false }
     return $true
 }
@@ -2988,7 +3001,7 @@ function Invoke-NetRun($UProject, $Engine, [string]$Scenario, [string]$Out, [str
     # the network check needs PIE, so the editor itself (no window, null RHI) runs it as an automation test
     Remove-Item -Force $Out -ErrorAction SilentlyContinue
     $editor = Join-Path (Split-Path -Parent $Engine.Cmd) 'UnrealEditor.exe'
-    & cmd /c "`"$editor`" `"$($UProject.Path)`" -EnablePlugins=DwoConvert -ConvertNetScenario=`"$Scenario`" -ConvertNetOut=`"$Out`" -ExecCmds=`"Automation RunTests DwoConvert.NetCheck`" -TestExit=`"Automation Test Queue Empty`" -unattended -nullrhi -nosplash -NoSound -stdout -FullStdOutLogOutput > `"$Log`" 2>&1"
+    $null = Invoke-TimedEditorRun "`"$editor`" `"$($UProject.Path)`" -EnablePlugins=DwoConvert -ConvertNetScenario=`"$Scenario`" -ConvertNetOut=`"$Out`" -ExecCmds=`"Automation RunTests DwoConvert.NetCheck`" -TestExit=`"Automation Test Queue Empty`" -unattended -nullrhi -nosplash -NoSound -stdout -FullStdOutLogOutput" $Log
     return (Test-Path $Out)
 }
 
@@ -3282,7 +3295,26 @@ function Invoke-Agent {
         'status'  { & python $script status --project $Project }
         'on'      { $null = Set-ExcludeBlock; & python $script on --project $Project }
         'off'     { & python $script off --project $Project; Say 'agent: pointer files removed; AGENT.md stays in __dwookit\context.' }
-        'use'     { $sel = @(Get-SelectionArgs); & python $script use --project $Project @sel; $null = Set-ExcludeBlock }
+        'use'     {
+            # Words that are not an option or its value: agent names (agent use claude gemini) mean --targets;
+            # anything else is a mistake, not something to ignore.
+            $sel = @(Get-SelectionArgs)
+            $loose = @()
+            $a = @($Rest | Select-Object -Skip 1)
+            for ($i = 0; $i -lt $a.Count; $i++) {
+                if ($a[$i] -in @('--instructions', '--skills', '--files', '--targets')) { $i++; continue }
+                $loose += @("$($a[$i])" -split ',' | Where-Object { $_ })
+            }
+            $usage = 'Use: agent use [--targets claude,copilot,codex,gemini|none] [--instructions a,b|none] [--skills x|none] [--files p,q|none]'
+            if ($loose.Count) {
+                $agents = @('claude', 'copilot', 'codex', 'gemini')
+                $bad = @($loose | Where-Object { $_.ToLowerInvariant() -notin $agents })
+                if ($bad.Count -or $sel -contains '--targets') { Fail "agent use: unknown '$($bad -join ' ')'. $usage" }
+                $sel += @('--targets', (($loose | ForEach-Object { $_.ToLowerInvariant() }) -join ','))
+            }
+            if (-not $sel.Count) { Fail "agent use: nothing to change. $usage" }
+            & python $script use --project $Project @sel; $null = Set-ExcludeBlock
+        }
         default   { Fail "Unknown agent action '$action'. Use: agent [refresh] | status | on | off | use [--instructions a,b|none] [--skills x|none] [--files p,q|none] [--targets claude,copilot|none]" }
     }
 }
@@ -3452,7 +3484,9 @@ function Invoke-LiveIngest {
 $OurPlugins = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvas', 'DwoCanvasRuntime', 'DesignBridge', 'DwoLensInspector', 'DwoConvert', 'DwoBridge')
 $OurModules = @('DwoStateMonitor', 'StateMonitor', 'DwoCanvasRuntime', 'DwoCanvasEditor', 'DesignBridgeRuntime', 'DesignBridgeEditor', 'DwoLensInspector', 'DwoConvert', 'DwoBridge')
 # Folders only dwookit tools write: reports, logs and test leftovers. Removed with the run history choice.
-$OurArtifacts = @('Saved\DwoCanvas', 'Saved\DwoCanvasTests', 'Saved\DesignBridge', 'Saved\DesignBridgeTests',
+# Saved\dwookit: DwoLens's editor menu exports the open Blueprint there, and sm-record saves there before connect
+# (FirstFPS: uninstall left Saved\dwookit\lens-export behind).
+$OurArtifacts = @('Saved\DwoCanvas', 'Saved\DwoCanvasTests', 'Saved\DesignBridge', 'Saved\DesignBridgeTests', 'Saved\dwookit',
                   'Content\DwoCanvasTests', 'Content\DesignBridgeTests')
 # Import records: committed next to generated widgets, so they follow the generated-widgets choice.
 $OurRecords = @('DwoCanvas\Records', 'DesignBridge\Records')
@@ -3603,6 +3637,8 @@ function Get-UninstallScan {
     $canvas = Get-CanvasState
     $installed = @(@($PluginDest, $SmDest, $SmLegacyDest, $BridgeDest) | Where-Object { Test-Path $_ })
     if ($canvas -eq 'managed') { $installed += @(Get-CanvasDirs) }
+    # FirstFPS: the list left out DwoConvert and DwoAssist, which uninstall removes too
+    $installed += @(@($ConvertDest, $AssistDest, $BaDest) | Where-Object { (Test-Path $_) -and (Test-Managed $_) })
     return [pscustomobject]@{
         Plugins     = @($installed | ForEach-Object { $_.Substring($Project.Length + 1) })
         Launchers   = @(@(@($LauncherPath) + @($LegacyGens | ForEach-Object { $_.Launcher })) | Where-Object { Test-Path $_ } | ForEach-Object { Split-Path -Leaf $_ })
@@ -3640,7 +3676,7 @@ function Write-UninstallScan($Scan) {
     Write-Host "    editor settings  : $(if ($Scan.EditorIni.Count) { ($Scan.EditorIni | ForEach-Object { "$($_.Lines) line(s) in $($_.File)" }) -join '; ' } else { 'none' })"
     Write-Host "  your choice"
     Write-Host ("    run history      : {0} runs, {1:N1} MB, reports in {2}, {3} other file(s)" -f $Scan.Runs, ($Scan.DataBytes / 1MB),
-                $(if ($Scan.Artifacts | Where-Object { $_ -eq 'Saved\DwoCanvas' -or $_ -eq 'Saved\DesignBridge' }) { 'Saved\DwoCanvas' } else { '-' }), $Scan.Created.Count)
+                $(@($Scan.Artifacts | Where-Object { $_ -like 'Saved\*' -and $_ -notlike '*Tests' }) -join ', ' | ForEach-Object { if ($_) { $_ } else { '-' } }), $Scan.Created.Count)
     Write-Host "    generated widgets: $($Scan.Generated.Count) asset(s) made by canvas-import$(if ($Scan.Records.Count) { ", records in $($Scan.Records -join ', ')" })"
     $Scan.Generated | Select-Object -First 10 | ForEach-Object { Write-Host "        $_" }
     if ($Scan.CodeUses.Count) {
@@ -3788,7 +3824,12 @@ function Invoke-Uninstall {
         $keepData = (Read-Choice '--keep-data' '--delete-data' 'Run history, logs and reports: 1 = keep (moved out of the project), 2 = delete' '1') -eq 1
     }
     $keepGenerated = $false
-    if ($scan.Generated.Count -gt 0 -or $scan.Records.Count -gt 0) {
+    # Import records with no widget left (FirstFPS: the widget was deleted by hand) are history: they follow the data choice.
+    $orphanRecords = $scan.Generated.Count -eq 0 -and $scan.Records.Count -gt 0
+    if ($orphanRecords -and -not $hasHistory) {
+        $keepData = (Read-Choice '--keep-data' '--delete-data' 'canvas-import records (no widget left): 1 = keep (moved out of the project), 2 = delete' '1') -eq 1
+    }
+    if ($scan.Generated.Count -gt 0) {
         $answer = Read-Choice '--keep-generated' '--delete-generated' 'Widgets made by canvas-import (they stop working without DwoCanvas): 1 = keep in the project, 2 = delete' '0'
         if ($answer -eq 0) { Fail 'Uninstall stopped. Choose what happens to the widgets made by canvas-import: --keep-generated or --delete-generated.' }
         $keepGenerated = $answer -eq 1
@@ -3834,7 +3875,10 @@ function Invoke-Uninstall {
 
     # 3. Generated widgets and their import records.
     foreach ($g in $scan.Generated) { if (-not $keepGenerated) { Move-OrDelete $g $false $keepDir } }
-    foreach ($r in $scan.Records) { if (-not $keepGenerated) { Move-OrDelete $r $false $keepDir } }
+    foreach ($r in $scan.Records) {
+        if ($orphanRecords) { Move-OrDelete $r $keepData $keepDir }
+        elseif (-not $keepGenerated) { Move-OrDelete $r $false $keepDir }
+    }
     if ($scan.Generated.Count -gt 0) {
         if ($keepGenerated) { Say "Kept $($scan.Generated.Count) generated widget(s); they need DwoCanvas to open." }
         else { Say "Deleted $($scan.Generated.Count) generated widget(s) and the import records." }
@@ -3943,8 +3987,9 @@ switch ($Command) {
     'tools'   { Invoke-ToolList }
     'sm-install' { Invoke-SmInstall }
     'sm-remove'  { Invoke-SmRemove }
-    'canvas-install'  { Invoke-CanvasInstall }
-    'canvas-remove'   { Invoke-CanvasRemove }
+    # same as tool install|remove canvas, so the agents' reserved folders get or lose the DwoCanvas skill right away
+    'canvas-install'  { Invoke-ToolAction 'install' 'canvas' }
+    'canvas-remove'   { Invoke-ToolAction 'remove' 'canvas' }
     'canvas-import'   { Invoke-CanvasImport }
     'canvas-validate' { Invoke-CanvasValidate }
     'gui'     { & (Join-Path $SystemDir 'tools\gui.ps1') -SystemDir $SystemDir -Project $Project -ForgeHome $SystemDir }

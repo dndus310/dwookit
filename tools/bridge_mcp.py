@@ -269,7 +269,7 @@ def editor_call(p: Project, tool: str, args: dict) -> tuple[dict | None, str]:
     except (TimeoutError, OSError) as e:
         if "timed out" in str(e) or isinstance(e, TimeoutError):
             return None, (f"The Unreal Editor did not answer in {EDITOR_TIMEOUT} s: it is busy (loading, compiling, "
-                          "a dialog open). Try again when it is idle.")
+                          "a dialog open, or Play stopped at a Blueprint breakpoint). Try again when it is idle.")
         return None, "The Unreal Editor is not answering (closed, or still starting). " + NO_EDITOR
     except ValueError:
         return None, "The editor's answer was not JSON."
@@ -598,6 +598,8 @@ def unregister(p: Project, agents: list[str]) -> list[str]:
     notes = []
     s = p.settings()
     reg = s.get("registered") or {}
+    if not any(a in reg for a in agents):   # FirstFPS: "bridge unregister claude" with nothing registered printed nothing
+        return ["no agent is registered for this project: nothing to remove"]
     for a in agents:
         if a not in reg:
             continue

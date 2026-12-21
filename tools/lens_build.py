@@ -29,13 +29,27 @@ LIVE_CODING = "Live Coding"
 SKIP_REASONS = {"blueprint-only": "Blueprint 전용 프로젝트라 컴파일할 C++ 코드가 없습니다."}
 
 
+# UnrealBuildTool passes on the linker's and compiler's UTF-8 output one byte per character, as U+FF00 + byte:
+# on Korean Windows "파일을" arrives as "\uffed\uff8c\uff8c...". A run of such characters that is valid UTF-8 is put back.
+MANGLED = re.compile("[\uff80-\uffff]{2,}")
+
+
+def unmangle(line: str) -> str:
+    def back(m: re.Match) -> str:
+        try:
+            return bytes(ord(c) - 0xFF00 for c in m.group(0)).decode("utf-8")
+        except UnicodeDecodeError:
+            return m.group(0)
+    return MANGLED.sub(back, line)
+
+
 def read_lines(path: Path) -> list[str]:
     """Build logs are console output: UTF-8 on a UTF-8 console, else the OEM code page (949 on Korean Windows)."""
     if not path.exists():
         return []
     data = path.read_bytes()
     try:
-        return data.decode("utf-8-sig").splitlines()
+        return [unmangle(l) for l in data.decode("utf-8-sig").splitlines()]
     except UnicodeDecodeError:
         try:
             return data.decode("oem", errors="replace").splitlines()   # Windows only
@@ -84,7 +98,10 @@ def compile_line(run: Path, skipped: str | None) -> dict:
         verdict = "warn"
     else:
         verdict = "pass"
-    hint = "에디터의 Live Coding이 켜져 있으면 빌드할 수 없습니다. 에디터를 닫고 다시 실행하세요." if live_coding else ""
+    locked = any(e["code"] == "LNK1104" for e in parsed["errors"])
+    hint = ("에디터의 Live Coding이 켜져 있으면 빌드할 수 없습니다. 에디터를 닫고 다시 실행하세요." if live_coding
+            else "다른 프로세스(열린 에디터, 실행 중인 게임, package의 쿡)가 DLL을 쓰고 있어 링크하지 못했습니다. "
+                 "그것이 끝나거나 닫힌 뒤 다시 실행하세요." if locked else "")
     return {"schema": SCHEMA, "line": "compile", "verdict": verdict, **meta, **parsed, "hint": hint,
             "tail": lines[-40:] if verdict == "fail" else []}
 

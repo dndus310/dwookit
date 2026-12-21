@@ -596,6 +596,8 @@ __dwookit.bat convert restore  /Game/Props/BP_JumpPad        :: 마지막 백업
 - 같은 원본을 두 번 돌린 결과가 같음(결정적)을 확인했습니다. 생성된 C++에 일부러 넣은 오류(발사 속도 절반)는 바로 "다름"으로 잡힙니다.
 - `--call 함수@프레임[@인자...]`: 부모 C++가 게임 중에 부르는 이벤트(BlueprintImplementableEvent, 인터페이스 이벤트 등)를 실행합니다. 인자는 매개변수 순서대로 텍스트로(쉼표가 든 값은 따옴표로), 나머지는 기본값. 예: `--call SetLifePercentage@5@0.35`. `자식.이름`은 대상이 가진 위젯·컴포넌트의 함수나 이벤트 디스패처를 그 자식이 부르듯 실행합니다(버튼 누름, 자식 위젯의 디스패처). 예: `--call "Btn_Jump.OnPressed@10" --call "Thumbstick_Move.Stick Input@5@(X=1.0,Y=0.5)"`. `--probe-offset X:Y:Z`: 프로브가 떨어질 위치.
 - `--net`: 네트워크 검사. 에디터가 PIE로 리슨 서버 하나와 클라이언트 하나를 띄우고(창 없음, null RHI, 한 번에 몇 분), 서버에서 액터를 스폰해 복제하고 클라이언트 컨트롤러가 소유하게 합니다(그래야 클라이언트가 Server 함수를 부를 수 있음). `--call client:함수@프레임` / `server:함수@프레임`으로 어느 쪽 사본이 부를지 정하고, 양쪽 사본을 모두 기록해 비교합니다. Server는 서버에서, Client는 소유 클라이언트에서, Multicast는 양쪽에서 실행되는지까지 확인됩니다. 예: `__dwookit.bat convert verify /Game/BP_X --net --call "client:ServerAdd@5@10" --call "server:MulticastPing@25"`.
+  네트워크 검사 동안 PIE는 고정 시간 간격(시나리오의 `dt`)으로 진행하고, 블루프린트 중단점은 메모리에서만 잠시 끕니다(저장하지 않으며 끝나면 다시 켬). 중단점에 멈춘 PIE가 검사를 붙잡지 않게 하기 위해서입니다.
+- 시간 제한: 동작 비교와 네트워크 검사는 에디터 프로세스를 20분까지 기다리고 넘으면 끝냅니다(대화 상자나 중단점에서 멈춘 경우). `__dwookit/config.json`의 `"convert": {"timeoutMinutes": 20}`으로 바꿉니다.
 - `--record-every N`: N프레임마다 기록합니다(기본 10). 짧게 지나가는 상태(처음 몇 프레임의 분기)까지 비교하려면 `--record-every 1`.
 - 바운드 이벤트의 바인딩은 블루프린트가 만든 함수(`BndEvt__...`)와 그것을 옮긴 C++ 함수를 같은 바인딩으로 봅니다.
 - 한계: 위젯은 그리지 않으므로 바인딩(속성 바인딩 함수)과 그리기 결과는 비교하지 않습니다. 무작위 값이나 실제 시간을 쓰는 로직은 차이로 나올 수 있습니다. 시나리오가 건드리지 않는 경로(특정 입력, 다른 액터와의 상호작용)는 검증되지 않습니다.
@@ -635,7 +637,7 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 
 연결하면 켠 에이전트(Claude Code, GitHub Copilot, Codex, Gemini CLI)가 dwookit가 만든 자료를 알고 시작하도록 안내 파일을 둡니다. 모두 git exclude에 들어가 `git status`에 보이지 않고, `uninstall`이 지웁니다.
 
-**에이전트 켜고 끄기.** 프로젝트마다 에이전트를 켜고 끕니다. 연결 전 프로젝트 화면(도구 목록 위 "AI 에이전트")과 홈 › AI 지침·스킬에서 고르고, 명령은 `__dwookit.bat agent use --targets claude,copilot,codex,gemini`(연결할 때 `connect --targets ...`)입니다. 고르지 않으면 Claude Code와 Copilot은 켜지고, Codex와 Gemini CLI는 이 PC에서 쓰고 있을 때(`~/.codex`·`CODEX_HOME`, `~/.gemini`, 또는 PATH에 있음) 켜집니다. 환경 변수 `DWOOKIT_AGENTS`로 기본값을 고정할 수 있습니다. 끈 에이전트의 파일은 지웁니다.
+**에이전트 켜고 끄기.** 프로젝트마다 에이전트를 켜고 끕니다. 연결 전 프로젝트 화면(도구 목록 위 "AI 에이전트")과 홈 › AI 지침·스킬에서 고르고, 명령은 `__dwookit.bat agent use --targets claude,copilot,codex,gemini`(이름만 써도 됨: `agent use claude gemini`, 연결할 때 `connect --targets ...`)입니다. 모르는 이름은 실패로 끝납니다. 고르지 않으면 Claude Code와 Copilot은 켜지고, Codex와 Gemini CLI는 이 PC에서 쓰고 있을 때(`~/.codex`·`CODEX_HOME`, `~/.gemini`, 또는 PATH에 있음) 켜집니다. 환경 변수 `DWOOKIT_AGENTS`로 기본값을 고정할 수 있습니다. 끈 에이전트의 파일은 지웁니다.
 
 | 파일 | 누가 읽나 | 내용 |
 |---|---|---|

@@ -29,7 +29,7 @@ dwookit의 모든 명령을 도구별로 정리했습니다. 같은 명령을 �
 | `tool install\|update\|remove <도구>` | 도구 하나 설치·업데이트·제거. 도구: `lens`, `canvas`, `convert`, `assist`, `bridge`, `builder` (`tool update --all`) | install 상관없음(다음 에디터 시작부터), update·remove 닫고 | `Plugins\__Dwo...` |
 | `gui` | 이 프로젝트로 dwookit 창 열기 | 상관없음 | |
 | `uninstall [--keep-data\|--delete-data] [--force]` (`detach`) | 프로젝트에서 dwookit 파일을 모두 제거 | 닫고 | |
-| `agent [refresh\|status\|on\|off\|use ...]` | AI 에이전트 맥락(`AGENT.md`, `CLAUDE.local.md`, Copilot 지침)과 에이전트별 예약 폴더 | 상관없음 | `__dwookit\context\AGENT.md` |
+| `agent [refresh\|status\|on\|off\|use ...]` | AI 에이전트 맥락(`AGENT.md`, `CLAUDE.local.md`, Copilot 지침)과 에이전트별 예약 폴더. `agent use claude gemini`처럼 에이전트 이름만 써도 됨 | 상관없음 | `__dwookit\context\AGENT.md` |
 | `library [list\|add-instruction\|add-skill\|...]` | 여러 프로젝트가 함께 쓰는 지침·스킬 (프로젝트 불필요) | 상관없음 | `<dwookit>\library` |
 | `play [map] [--mode standalone\|pie\|package] [--config C] [--build] [-- 인자]` | 게임 실행(독립 실행, 에디터 PIE, 패키지)과 pid. `play --modes`는 모드별 조건 | pie는 닫고, 나머지 상관없음 | 화면 (pid) |
 | `editor-task <json>` | 에디터 메뉴가 적은 단계를 에디터가 닫힌 뒤 실행하고 다시 엶 (에디터가 시작) | 에디터가 시작 | `__dwookit\data\editor-task.result.json` |
@@ -80,7 +80,7 @@ Dwo analyze
 | `convert plan <bp>` | 변수·컴포넌트·이벤트·함수마다 C++로 옮길 것과 남길 것, 그 이유 | 상관없음 | 화면 |
 | `convert generate <bp>` | C++ 베이스 클래스 생성 (그다음 `compile`) | 닫고 | `Source\<모듈>\DwoNative\<이름>\*.h/.cpp`, `<이름>.native.json` |
 | `convert rebase <bp> [--dry-run]` | 블루프린트의 부모를 새 C++ 클래스로 바꿈 (값 차이가 0일 때만 저장) | 닫고 | 블루프린트, `__dwookit\native\<이름>` 백업 |
-| `convert verify <bp> [--net]` | 전후 동작 비교 (`--net`은 서버·클라이언트) | 닫고 권장 | `__dwookit\native\<이름>.behaviour.md`, `.json` |
+| `convert verify <bp> [--net]` | 전후 동작 비교 (`--net`은 서버·클라이언트). 20분이 지나면 멈춤 (`config.json`의 `convert.timeoutMinutes`) | 닫고 권장 | `__dwookit\native\<이름>.behaviour.md`, `.json` |
 | `convert restore <bp>` | 백업으로 되돌림 | 닫고 | |
 | `native` | `convert`의 예전 이름 | | |
 
@@ -128,7 +128,7 @@ Dwo canvas-import design\HUD.dwocanvas.json --doc HUD
 |---|---|---|---|
 | `bridge [status]` | 등록 상태, 제공 중인 MCP 도구, 에디터, 최근 호출 | 상관없음 | 화면 |
 | `bridge on` / `bridge off` | 지우지 않고 켜고 끄기 | 상관없음 | `__dwookit\bridge.json` |
-| `bridge register claude\|show` / `bridge unregister` | Claude Code에 등록(다른 에이전트는 설정 보기), 등록 해제 | 상관없음 | 에이전트 사용자 설정 |
+| `bridge register claude\|show` / `bridge unregister [claude]` | Claude Code에 등록(다른 에이전트는 설정 보기), 등록 해제 | 상관없음 | 에이전트 사용자 설정 |
 | `bridge allow edit on\|off` | 에이전트와 `Dwo`가 열린 에디터를 바꿔도 되는지 (사용자만) | 상관없음 | `bridge.json` |
 | `bridge serve` | 에이전트가 시작하는 MCP 서버 (사람이 직접 쓰지 않음) | | |
 | `state`, `actors`, `get`, `assets`, `asset`, `tail` | 열린 에디터 읽기 | 열려 있어야 | 화면, `data\bridge\calls.jsonl` |
@@ -145,7 +145,7 @@ Dwo canvas-import design\HUD.dwocanvas.json --doc HUD
 | `package [--config Development\|DebugGame\|Shipping\|Test]` | RunUAT BuildCookRun: 쿡, 스테이지, pak, 아카이브 | 상관없음 | `out\package.json`, `build\` |
 | `ci-job [--remove]` | 이 프로젝트의 Jenkins 작업과 git 훅 만들기·갱신 | 상관없음 | Jenkins 작업, `.git\hooks` |
 | `ci-trigger [--reason text] [--stages compile,lens,package]` | 로컬 Jenkins에 이 프로젝트 빌드 요청 | 상관없음 | Jenkins 빌드 |
-| `ci-hooks [--remove]` | git 훅만 설치·제거 | 상관없음 | `.git\hooks` |
+| `ci-hooks [--remove]` | git 훅만 설치·제거 (사용자 폴더나 드라이브 루트에 있는 git 저장소에는 쓰지 않음) | 상관없음 | `.git\hooks` |
 | `ci-hook <hook> ...` | git 훅이 부름 | | |
 | `ci-status [--json]` | 로컬 Jenkins 상태 | 상관없음 | 화면 |
 | `ci-install [--bundle zip] [--no-start]` | 로컬 Jenkins 설치 (번들이 없으면 내려받아 만듦, `--offline`이면 번들만) | 상관없음 | `%LOCALAPPDATA%\dwookit\ci` |

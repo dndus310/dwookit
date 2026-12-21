@@ -357,6 +357,20 @@ class ForgeCliTests(unittest.TestCase):
             self.assertFalse(p.exists(), f"{p} left behind\n{out}")
         self.assertTrue(keep.exists())
 
+    def test_uninstall_after_the_widgets_were_deleted_by_hand(self):
+        # FirstFPS: canvas-import's widget deleted by hand, its record left: uninstall stopped to ask about 0 widgets.
+        # Records with no widget follow the data choice; Saved\dwookit (the editor menu's export) goes too.
+        self.make_legacy_project()
+        plugin = self.make_canvas()
+        record = write(self.project / "DwoCanvas" / "Records" / "Game" / "UI" / "WBP_Gone.json", json.dumps({"asset": "/Game/UI/WBP_Gone"}))
+        export = write(self.project / "Saved" / "dwookit" / "lens-export" / "out" / "export.json", "{}")
+        code, out = self.forge("uninstall", "--delete-data")
+        self.assertIn(code, (0, 3), out)
+        self.assertNotIn("--delete-generated", out)
+        self.assertIn("Saved\\dwookit", out)
+        for p in (plugin, record, export.parent.parent.parent, self.project / "__dwookit"):
+            self.assertFalse(p.exists(), f"{p} left behind\n{out}")
+
     def test_uninstall_keeps_generated_widgets_on_request(self):
         self.make_legacy_project()
         self.make_canvas()
@@ -636,6 +650,19 @@ class ForgeCliTests(unittest.TestCase):
         for rel in (".claude", ".github", "CLAUDE.local.md", "__dwookit"):
             self.assertFalse((self.project / rel).exists(), f"{rel} left behind\n{out}")
         self.assertTrue((lib / "skills" / "bp-review" / "SKILL.md").exists(), "the library itself stays")
+
+    def test_agent_use_takes_bare_agent_names(self):
+        # FirstFPS regression: "agent use claude copilot codex gemini" ignored the names and said nothing (exit 0)
+        self.connect_fake()
+        code, out = self.forge("agent", "use", "gemini")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.project / "GEMINI.md").exists(), out)
+        code, out = self.forge("agent", "use", "claud")
+        self.assertEqual(code, 1, out)
+        self.assertIn("unknown 'claud'", out)
+        code, out = self.forge("agent", "use")
+        self.assertEqual(code, 1, out)
+        self.assertIn("nothing to change", out)
 
     def tools(self):
         code, out = self.forge("tools", "--json")

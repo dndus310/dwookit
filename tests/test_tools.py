@@ -871,6 +871,27 @@ class SmokeTests(TempDir):
         strict = runtime.smoke(self.tmp / "run", self.tmp / "proj", {"smoke": {"maxErrors": 0, "maxWarnings": 1, "failOnStartupErrors": True}})
         self.assertEqual(strict["verdict"], "fail", log2)
 
+    def test_a_crash_counts_for_the_map_that_crashed_only(self):
+        # FirstFPS: map 12 crashed at the moment map 13 started; the time windows overlap, so both failed
+        crash = self.tmp / "proj/Saved/Crashes/UECC-Windows-1_0000"
+        write(crash / "CrashContext.runtime-xml",
+              "<FGenericCrashContext><RuntimeProperties><ErrorMessage>Assertion failed: GEditor</ErrorMessage>"
+              "<TimeOfCrash>639334875103790000</TimeOfCrash></RuntimeProperties></FGenericCrashContext>")
+        entries = []
+        for i, (start, end, code) in enumerate([(1797890702, 1797890710, 3), (1797890710, 1797890726, None)], 12):
+            log = write(self.tmp / f"run/raw/smoke-{i}.log", "LogInit: Display: ok\n")
+            entries.append({"map": f"/Game/M{i}", "log": str(log), "exitCode": code, "killed": code is None,
+                            "seconds": end - start, "startedAt": start, "endedAt": end})
+        write(self.tmp / "run/raw/smoke-runs.json", json.dumps(entries))
+        cfg = {"smoke": {"maxErrors": 0, "maxWarnings": 1}}
+        write(crash / "smoke-12.log", "copied by the engine")       # the crashed process's log: an exact match
+        r = runtime.smoke(self.tmp / "run", self.tmp / "proj", cfg)
+        self.assertEqual([m["crashed"] for m in r["maps"]], [True, False])
+        self.assertEqual(r["maps"][1]["verdict"], "pass")
+        (crash / "smoke-12.log").unlink()                           # no log: the crash time, the inner window first
+        r = runtime.smoke(self.tmp / "run", self.tmp / "proj", cfg)
+        self.assertEqual(sum(m["crashed"] for m in r["maps"]), 1)
+
     def test_verdict_rules(self):
         base = {"errors": 0, "warnings": 0, "ensures": 0, "fatal": False, "killed": True, "exitCode": None}
         self.assertEqual(runtime.smoke_verdict(base, 0, 10)[0], "pass")
@@ -3235,6 +3256,31 @@ class BridgeTests(TempDir):
         for closed in ("compile", "canvas-import", "uninstall", "sm-install"):   # need this editor closed: refused in its console
             self.assertIn(f'TEXT("{closed}")', console)
         self.assertIn("needs this editor closed", console)
+
+    def test_commands_started_without_stdin_stay_quiet(self):
+        # FirstFPS (UE 5.6, editor started by play): cmd had no standard input, and after set /p <home.txt it read the
+        # rest of __dwookit.bat as typed input, echoing every line into the editor's log
+        launcher = (TOOLS / "project-launcher.bat").read_text(encoding="utf-8")
+        self.assertNotIn("set /p", launcher.replace("rem for /f, not set /p", ""))
+        self.assertIn('for /f "usebackq delims=" %%H in ("%PROJ%\\__dwookit\\home.txt")', launcher)
+        console = (ROOT / "plugin" / "DwoBridge" / "Source" / "DwoBridge" / "Private" / "DwoBridgeConsole.cpp").read_text(encoding="utf-8")
+        self.assertIn('%s <nul', console)
+        behaviour = (ROOT / "plugin" / "DwoConvert" / "Source" / "DwoConvert" / "Private" / "DwoConvertBehaviour.cpp").read_text(encoding="utf-8-sig")
+        self.assertIn("SetBreakpointInternal(Breakpoint, false)", behaviour)   # a breakpoint must not stop the net check
+        self.assertIn("FApp::SetUseFixedTimeStep(true)", behaviour)            # PIE steps like the commandlet run
+        ps = (TOOLS / "dwookit.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("function Invoke-TimedEditorRun", ps)
+        # a git repository at the user folder is not the project's: no exclude block (dwookit.ps1), no builder hooks (ci.ps1)
+        ci = (TOOLS / "ci.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("git hooks: skipped - the git repository at", ci)
+        self.assertIn("Ignored = $true", ps)
+        # DwoCanvas builds on 5.6 too: GetWidgetStyle/SetWidgetStyle came in 5.7
+        canvas = (ROOT / "plugin" / "DwoCanvas" / "Source" / "DwoCanvasEditor" / "Private" / "DwoCanvasImporter.cpp").read_text(encoding="utf-8-sig")
+        self.assertIn("UE_VERSION_OLDER_THAN(5, 7, 0)", canvas)
+        # canvas-install/-remove go through the tool record like tool install|remove canvas: the DwoCanvas agent skill
+        # follows at once (FirstFPS: canvas-remove left .claude/skills/dwookit-canvas until the next update)
+        self.assertIn("'canvas-remove'   { Invoke-ToolAction 'remove' 'canvas' }", ps)
+        self.assertIn("'canvas-install'  { Invoke-ToolAction 'install' 'canvas' }", ps)
 
     def test_builder_installs_jenkins_by_itself(self):
         ci = (TOOLS / "ci.ps1").read_text(encoding="utf-8-sig")

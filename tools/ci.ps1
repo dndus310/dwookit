@@ -516,6 +516,15 @@ function Install-ProjectHooks([string]$Proj) {
     $dir = Get-HooksDir $Proj
     if (-not $dir) { Say 'git hooks: not a git repository, skipped (use ci-trigger or HTTP to start builds)'; return @() }
     $top = Invoke-Utf8 { & git -C $Proj rev-parse --show-toplevel 2>$null }
+    # A repository at the user folder or a drive root is not the project's (dwookit.ps1 Get-Vcs ignores it the same way):
+    # hooks there would start this project's builds on every commit anywhere under it.
+    $topWin = ("$top" -replace '/', '\').TrimEnd('\')
+    $userDir = "$env:USERPROFILE".TrimEnd('\')
+    if ($top -and ([IO.Path]::GetFullPath($top) -ne [IO.Path]::GetFullPath($Proj)) -and
+        (($userDir -and $topWin -ieq $userDir) -or $topWin -match '^[A-Za-z]:$')) {
+        Say "git hooks: skipped - the git repository at $top is your user folder or a drive root, not the project's (use ci-trigger or the dwookit window to start builds)"
+        return @()
+    }
     if ($top -and ([IO.Path]::GetFullPath($top) -ne [IO.Path]::GetFullPath($Proj))) {
         Say "git hooks: note - the repository root is $top, so commits anywhere in it trigger this project's builds."
     }
@@ -537,15 +546,17 @@ function Install-ProjectHooks([string]$Proj) {
 function Remove-ProjectHooks([string]$Proj) {
     $dir = Get-HooksDir $Proj
     if (-not $dir -or -not (Test-Path $dir)) { return }
+    $removed = 0
     foreach ($h in $Hooks) {
         $path = Join-Path $dir $h
         if ((Test-Path $path) -and ((Get-Content -Raw $path) -match $HookMark)) {
             Remove-Item -Force $path
             if (Test-Path "$path.dwookit-orig") { Move-Item -Force "$path.dwookit-orig" $path }
+            $removed++
         }
     }
     Remove-Item -Recurse -Force (Join-Path $Proj '__dwookit\ci') -ErrorAction SilentlyContinue
-    Say "git hooks removed from $dir"
+    if ($removed) { Say "git hooks removed from $dir" } else { Say "git hooks: none of dwookit's in $dir" }
 }
 
 # ---------------------------------------------------------------- project: job, trigger, hook events
