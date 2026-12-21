@@ -9,6 +9,7 @@
 #   bridge register claude     claude mcp add --scope local (the user's ~/.claude.json for this project; no project file)
 #   bridge register show       the settings to paste for Copilot (VS Code), Codex and Gemini CLI
 #   bridge unregister          takes the registrations back out (remove and uninstall do it too)
+#   bridge on|off              turns DwoBridge on or off without removing it (agents stay registered, get no tools)
 #   bridge allow edit on|off   lets agents change the open editor (undoable transactions, saved only by 'save');
 #                              off by default, only the user switches it (here or in the window), never an MCP tool
 #   bridge serve               the MCP server itself; agents start it as: cmd /c <project>\__dwookit.bat bridge serve
@@ -85,13 +86,15 @@ function Invoke-Bridge {
             exit (Invoke-BridgePy @('register', $who))
         }
         'unregister' { exit (Invoke-BridgePy @('unregister', 'all')) }
+        'on' { exit (Invoke-BridgePy @('on')) }
+        'off' { exit (Invoke-BridgePy @('off')) }
         'allow' {
             $level = if ($Rest.Count -gt 1) { "$($Rest[1])" } else { '' }
             $state = if ($Rest.Count -gt 2) { "$($Rest[2])" } else { '' }
             if ($level -ne 'edit' -or $state -notin @('on', 'off')) { Fail 'Usage: bridge allow edit on|off   (python comes later)' }
             exit (Invoke-BridgePy @('allow', $level, $state))
         }
-        default { Fail "Unknown bridge action '$mode'. Use: bridge [status] | register claude|show | unregister | allow edit on|off | serve" }
+        default { Fail "Unknown bridge action '$mode'. Use: bridge [status] | on | off | register claude|show | unregister | allow edit on|off | serve" }
     }
 }
 
@@ -107,6 +110,9 @@ Register-Tool 'bridge' @{
         if ((Test-Path $BridgeDest) -and -not (Test-Managed $BridgeDest)) { return @{ State = 'own'; Detail = '' } }
         $reg = @(Get-BridgeRegistered)
         $detail = if ($reg.Count) { "registered: $($reg -join ', ')" } else { 'no agent registered (bridge register claude)' }
+        $off = $false
+        try { $c = Get-Content -Raw -Encoding UTF8 $BridgeConfig -ErrorAction Stop | ConvertFrom-Json; $off = $c.PSObject.Properties['enabled'] -and $c.enabled -eq $false } catch {}
+        if ($off) { $detail = "off (bridge on); $detail" }
         return @{ State = 'installed'; Detail = $detail }
     }
     Invoke = {

@@ -11,6 +11,9 @@ by the plugin when the editor starts and removed when it closes.
     python bridge_mcp.py register   claude|show --project <dir>
     python bridge_mcp.py unregister [claude] --project <dir>
     python bridge_mcp.py allow      edit on|off --project <dir>   (only the user: the window or the command line)
+    python bridge_mcp.py on|off     --project <dir>   turn DwoBridge on or off without removing it: off, the server lists
+                                    no tools (agents stay registered, it costs them nothing) and the editor plugin stops
+                                    answering and takes its endpoint.json away, within a second, while the editor runs
 
 MCP tools (read only; each answer is capped at MAX_TEXT characters):
     dwookit_status                  connection, installed tools, DwoLens export freshness, the editor, what to read first
@@ -110,6 +113,15 @@ class Project:
     def save_settings(self, s: dict):
         self.forge.mkdir(parents=True, exist_ok=True)
         (self.forge / "bridge.json").write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def enabled(self) -> bool:
+        """bridge.json "enabled": false is off (bridge off, the window); missing is on."""
+        return self.settings().get("enabled") is not False
+
+    def set_enabled(self, on: bool):
+        s = self.settings()
+        s["enabled"] = bool(on)
+        self.save_settings(s)
 
     def allowed(self, level: str) -> bool:
         """read is always on; edit and python only when the user turned them on (bridge.json "allow")."""
@@ -213,6 +225,8 @@ NO_EDITOR = ("The Unreal Editor is not running with this project. The user opens
 
 
 def editor_state_line(p: Project) -> str:
+    if not p.enabled():
+        return "DwoBridge: off for this project (the user turns it on: dwookit window or __dwookit.bat bridge on)."
     if not p.has_plugin():
         return "Unreal Editor tools: the DwoBridge plugin is not installed (__dwookit.bat tool update bridge)."
     ep = p.endpoint()
@@ -429,8 +443,14 @@ for _t in TOOLS:
 def offered(p: Project) -> list[dict]:
     """The tools this project gets: Blueprint queries only with DwoLens, editor tools only with the editor plugin
     (later: edit and python only when the user allows them)."""
+    if not p.enabled():
+        return []
     return [t for t in TOOLS if (not t["lens"] or p.has_lens()) and (not t["editor"] or p.has_plugin())
             and p.allowed(t["level"])]
+
+
+BRIDGE_OFF = ("DwoBridge is off for this project. Only the user turns it on: dwookit window (tools > DwoBridge) or "
+              "__dwookit.bat bridge on. Answer from the project files instead, or ask the user.")
 
 
 EDIT_OFF = ("Editing is off for this project. Only the user turns it on: dwookit window (tools > DwoBridge > allow "
@@ -443,7 +463,8 @@ def call_tool(p: Project, name: str, args: dict) -> dict:
     changed: list = []
     if not tool:
         known = next((t for t in TOOLS if t["name"] == name), None)
-        text, error = (EDIT_OFF if known and not p.allowed(known["level"]) else f"Unknown tool '{name}'."), True
+        text, error = (BRIDGE_OFF if not p.enabled() else EDIT_OFF if known and not p.allowed(known["level"])
+                       else f"Unknown tool '{name}'."), True
     else:
         try:
             out = tool["run"](p, args or {})
@@ -611,7 +632,7 @@ def status(p: Project) -> dict:
     return {"installed": p.installed(), "version": version(), "server": SERVER_NAME, "command": serve_command(p),
             "registered": {a: bool(a in reg) for a in AGENT_NAMES}, "targets": p.targets(),
             "tools": [{"name": t["name"], "level": t["level"], "description": t["description"]} for t in offered(p)],
-            "editor": editor_state_line(p), "allow": {lvl: p.allowed(lvl) for lvl in ("read", "edit", "python")},
+            "enabled": p.enabled(), "editor": editor_state_line(p), "allow": {lvl: p.allowed(lvl) for lvl in ("read", "edit", "python")},
             "calls": p.calls(20), "snippets": snippets(p)}
 
 
@@ -620,7 +641,7 @@ def status(p: Project) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("serve", "status", "register", "unregister", "allow"):
+    for name in ("serve", "status", "register", "unregister", "allow", "on", "off"):
         sp = sub.add_parser(name)
         sp.add_argument("--project", required=True, type=Path)
         if name == "status":
@@ -649,6 +670,15 @@ def main(argv=None) -> int:
         print("bridge: DwoBridge is not installed in this project. Install it: __dwookit.bat tool install bridge",
               file=sys.stderr)
         return 1
+    if a.cmd in ("on", "off"):
+        p.set_enabled(a.cmd == "on")
+        if a.cmd == "on":
+            print("bridge: on. Registered agents get the dwookit tools again (running ones after their next call); an "
+                  "open editor answers within a second.")
+        else:
+            print("bridge: off. Agents stay registered but get no dwookit tools; an open editor stops answering within "
+                  "a second. Turn it on again: bridge on (or the dwookit window).")
+        return 0
     if a.cmd == "allow":
         p.set_allowed(a.level, a.state == "on")
         if a.state == "on":
@@ -675,7 +705,9 @@ def main(argv=None) -> int:
     print(f"DwoBridge {st['version']}: MCP server '{SERVER_NAME}' (stdio), started by: {' '.join(st['command'])}")
     print("registered      : " + (", ".join(AGENT_NAMES[x] for x, on in st["registered"].items() if on) or
                                   "none (__dwookit.bat bridge register claude; other agents: bridge register show)"))
-    print("tools           : " + ", ".join(t["name"] for t in st["tools"]))
+    print("bridge          : " + ("on (bridge off to pause it)" if st["enabled"]
+                                  else "off: agents get no tools (bridge on to turn it on)"))
+    print("tools           : " + (", ".join(t["name"] for t in st["tools"]) or "none"))
     print("editing         : " + ("allowed (bridge allow edit off to stop)" if st["allow"]["edit"]
                                   else "off (bridge allow edit on: agents may then change the open editor)"))
     print(f"editor          : {st['editor']}")

@@ -10,6 +10,9 @@
 // ([HTTPServer.Listeners] DefaultBindAddress or a ListenerOverrides entry for the port), nothing is opened and
 // endpoint.json says why. Not started in commandlets, unattended runs (-unattended) or without __dwookit (the project
 // is not connected to dwookit).
+//
+// On and off: __dwookit/bridge.json "enabled": false (bridge off, or the dwookit window) turns it off. It is read once
+// a second, so the route is unbound and endpoint.json removed (or bound again with a new token) while the editor runs.
 
 #include "CoreMinimal.h"
 #include "Modules/ModuleManager.h"
@@ -35,6 +38,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
+#include "Containers/Ticker.h"
 
 #include "DwoBridgeLog.h"
 #include "DwoBridgeTools.h"
@@ -91,7 +95,7 @@ class FDwoBridgeModule : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
-		PostInit = FCoreDelegates::OnPostEngineInit.AddRaw(this, &FDwoBridgeModule::Start);
+		PostInit = FCoreDelegates::OnPostEngineInit.AddRaw(this, &FDwoBridgeModule::Begin);
 		PreExit = FCoreDelegates::OnEnginePreExit.AddRaw(this, &FDwoBridgeModule::Stop);
 	}
 
@@ -104,6 +108,10 @@ public:
 
 private:
 	FDelegateHandle PostInit, PreExit;
+	FTSTicker::FDelegateHandle Watch;
+	FString SettingsFile;
+	FDateTime SettingsStamp = FDateTime::MinValue();
+	bool bEnabled = true;
 	TSharedPtr<IHttpRouter> Router;
 	FHttpRouteHandle RouteHandle;
 	FString Token;
@@ -116,11 +124,22 @@ private:
 		Obj->SetStringField(TEXT("project"), FApp::GetProjectName());
 		Obj->SetStringField(TEXT("engine"), FEngineVersion::Current().ToString(EVersionComponent::Patch));
 		Obj->SetStringField(TEXT("startedAt"), FDateTime::UtcNow().ToIso8601());
-		Obj->SetStringField(TEXT("plugin"), TEXT("0.3.0"));
+		Obj->SetStringField(TEXT("plugin"), TEXT("0.4.0"));
 		FFileHelper::SaveStringToFile(ToJson(Obj), *EndpointFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	}
 
-	void Start()
+	// bridge.json "enabled" (missing: on)
+	bool ReadEnabled()
+	{
+		FString Text;
+		TSharedPtr<FJsonObject> Obj;
+		bool bOn = true;
+		if (FFileHelper::LoadFileToString(Text, *SettingsFile) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Obj) && Obj.IsValid())
+			Obj->TryGetBoolField(TEXT("enabled"), bOn);
+		return bOn;
+	}
+
+	void Begin()
 	{
 		if (IsRunningCommandlet() || FApp::IsUnattended() || !GIsEditor) return;
 		const FString Forge = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("__dwookit"));
@@ -128,10 +147,37 @@ private:
 		const FString Dir = Forge / TEXT("data/bridge");
 		IFileManager::Get().MakeDirectory(*Dir, true);
 		EndpointFile = Dir / TEXT("endpoint.json");
+		SettingsFile = Forge / TEXT("bridge.json");
 
-		Log = MakeUnique<FDwoBridgeLog>();
+		Log = MakeUnique<FDwoBridgeLog>();   // kept while off too, so log_tail has the lines once it is on again
 		GLog->AddOutputDevice(Log.Get());
 
+		SettingsStamp = IFileManager::Get().GetTimeStamp(*SettingsFile);
+		bEnabled = ReadEnabled();
+		if (bEnabled) Start();
+		else UE_LOG(LogDwoBridge, Display, TEXT("DwoBridge is off for this project (dwookit window or __dwookit.bat bridge on)"));
+		Watch = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FDwoBridgeModule::CheckSettings), 1.0f);
+	}
+
+	bool CheckSettings(float)
+	{
+		const FDateTime Stamp = IFileManager::Get().GetTimeStamp(*SettingsFile);
+		if (Stamp == SettingsStamp) return true;
+		SettingsStamp = Stamp;
+		const bool bOn = ReadEnabled();
+		if (bOn == bEnabled) return true;
+		bEnabled = bOn;
+		if (bOn) Start();
+		else
+		{
+			StopListening();
+			UE_LOG(LogDwoBridge, Display, TEXT("DwoBridge turned off: agents get no editor answers until it is on again"));
+		}
+		return true;
+	}
+
+	void Start()
+	{
 		FHttpServerModule& Http = FHttpServerModule::Get();
 		Http.StartAllListeners();   // so GetHttpRouter binds now and says when a port is taken
 		uint32 Port = 0;
@@ -175,16 +221,28 @@ private:
 
 	void Stop()
 	{
-		if (Router.IsValid())
+		if (Watch.IsValid())
 		{
-			Router->UnbindRoute(RouteHandle);
-			Router.Reset();
+			FTSTicker::GetCoreTicker().RemoveTicker(Watch);
+			Watch.Reset();
 		}
+		StopListening();
 		if (Log.IsValid())
 		{
 			if (GLog) GLog->RemoveOutputDevice(Log.Get());
 			Log.Reset();
 		}
+	}
+
+	// the route goes (the engine's listener keeps the port: other plugins may share it) and so does our endpoint.json
+	void StopListening()
+	{
+		if (Router.IsValid())
+		{
+			Router->UnbindRoute(RouteHandle);
+			Router.Reset();
+		}
+		Token.Empty();
 		if (!EndpointFile.IsEmpty())
 		{
 			// another editor on the same project may have written its own since: only take ours away
@@ -194,7 +252,6 @@ private:
 			if (FFileHelper::LoadFileToString(Text, *EndpointFile) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Obj) && Obj.IsValid()
 			    && Obj->TryGetNumberField(TEXT("pid"), Pid) && (uint32)Pid == FPlatformProcess::GetCurrentProcessId())
 				IFileManager::Get().Delete(*EndpointFile, false, true, true);
-			EndpointFile.Empty();
 		}
 	}
 
@@ -226,7 +283,7 @@ private:
 			return true;
 		}
 		const TArray<FString>* Given = Header(Request, TEXT("X-Dwookit-Token"));
-		if (!Given || Given->Num() != 1 || (*Given)[0] != Token)
+		if (Token.IsEmpty() || !Given || Given->Num() != 1 || (*Given)[0] != Token)
 		{
 			Fail(OnComplete, EHttpServerResponseCodes::Denied, TEXT("missing or wrong token (read endpoint.json again)"));
 			return true;

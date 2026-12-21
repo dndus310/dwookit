@@ -10,6 +10,11 @@
 #include "Editor/Transactor.h"
 #include "Engine/Blueprint.h"
 #include "FileHelpers.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/DateTime.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "BlueprintEditor.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -26,6 +31,13 @@ namespace DwoAssist
 		constexpr double HandlerTimeout = 8.0;    // seconds for Blueprint Assist to pick up a newly focused graph tab
 		constexpr double FormatTimeout = 45.0;    // a large graph measures its node sizes over many frames
 		constexpr double MinFormatTime = 0.3;     // formatting never ends on the frame it starts
+
+		// __dwookit/data/assist/running.json while a run goes on: other dwookit tools (DwoBridge) read it, and leave
+		// the editor alone meanwhile; removed when the run ends
+		FString RunningFile()
+		{
+			return FPaths::Combine(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()), TEXT("__dwookit/data/assist/running.json"));
+		}
 
 		bool HasNodes(const UEdGraph* Graph)
 		{
@@ -91,6 +103,10 @@ namespace DwoAssist
 			}
 		}
 		Current = Job;
+		FFileHelper::SaveStringToFile(FString::Printf(TEXT("{\"pid\": %u, \"mode\": \"%s\", \"graphs\": %d, \"startedAt\": \"%s\"}"),
+		                                              FPlatformProcess::GetCurrentProcessId(), InMode == EMode::Format ? TEXT("format") : TEXT("check"),
+		                                              Job->Items.Num(), *FDateTime::UtcNow().ToIso8601()),
+		                              *RunningFile(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 		Job->TickHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateSP(Job.ToSharedRef(), &FJob::Tick), 0.05f);
 	}
 
@@ -316,6 +332,7 @@ namespace DwoAssist
 		FTSTicker::GetCoreTicker().RemoveTicker(TickHandle);
 		TSharedPtr<FJob> Keep = Current;   // OnDone may start nothing new until this returns
 		Current.Reset();
+		IFileManager::Get().Delete(*RunningFile(), false, true, true);
 		if (OnDone)
 		{
 			OnDone(Mode, Results);

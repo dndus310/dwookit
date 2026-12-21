@@ -469,6 +469,17 @@ namespace
 				Error = TEXT("A dwookit task started from the editor menu is about to close this editor: no edits now");
 				return false;
 			}
+			// DwoAssist is opening graphs one by one in this editor to format or check them (its running.json)
+			const TSharedPtr<FJsonObject> Assist = ReadJsonFile(FPaths::ProjectDir() / TEXT("__dwookit/data/assist/running.json"));
+			Pid = 0;
+			if (Assist.IsValid() && Assist->TryGetNumberField(TEXT("pid"), Pid) && (uint32)Pid == FPlatformProcess::GetCurrentProcessId())
+			{
+				FString Mode;
+				Assist->TryGetStringField(TEXT("mode"), Mode);
+				Error = FString::Printf(TEXT("DwoAssist is %s Blueprint graphs in this editor: no edits until it finishes (try again in a few seconds)"),
+				                        Mode == TEXT("check") ? TEXT("checking") : TEXT("formatting"));
+				return false;
+			}
 			return true;
 		}
 		Error = TEXT("Editing is off. Only the user turns it on: dwookit window (tools > DwoBridge > allow editing) or __dwookit.bat bridge allow edit on");

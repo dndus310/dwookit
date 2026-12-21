@@ -740,7 +740,7 @@ Blueprint Assist는 fpwong이 만든 Fab 유료 플러그인입니다. dwookit�
 - 검사: 같은 정리를 해 보고 노드가 얼마나 움직였는지 잰 뒤 되돌립니다. 노드가 움직이는 그래프가 "정리 안 된 그래프"입니다. 블루프린트는 저장되지 않습니다.
 - 데이터 전용 블루프린트와 블루프린트 인터페이스는 정리할 그래프가 없어 건너뜁니다.
 - 자동 실행: `UnrealEditor <uproject> -DwoAssistQuit -ExecCmds="DwoAssist.Check /Game/폴더"`는 검사 뒤 에디터를 닫습니다(CI, 에이전트용). 그래프를 그려야 하므로 창이 있는 에디터가 필요합니다(`-nullrhi` 불가).
-- 결과: `__dwookit/data/assist/check-<시각>.md`(사람·AI가 먼저 읽는 요약: 움직인 노드가 많은 그래프 순)와 `.json`(`dwookit.assist/1`: 그래프마다 상태, 노드 수, 움직인 노드 수, 최대·평균 이동), `latest-check.json`·`latest-format.json`.
+- 결과: `__dwookit/data/assist/check-<시각>.md`(사람·AI가 먼저 읽는 요약: 움직인 노드가 많은 그래프 순)와 `.json`(`dwookit.assist/1`: 그래프마다 상태, 노드 수, 움직인 노드 수, 최대·평균 이동), `latest-check.json`·`latest-format.json`. 실행 중에는 `running.json`(`pid`, `mode`)을 두고 끝나면 지웁니다. DwoBridge는 이 파일을 보고 그동안 편집 도구를 거부합니다.
 
 ## DwoBridge: AI 에이전트용 MCP 서버
 
@@ -753,9 +753,11 @@ __dwookit.bat bridge register show       :: Copilot(VS Code), Codex, Gemini CLI�
 __dwookit.bat bridge [status]            :: 등록 상태, 제공 중인 MCP 도구, 에디터 실행 여부, 최근 호출
 __dwookit.bat bridge unregister          :: 등록 해제 (tool remove bridge, uninstall도 해제함)
 __dwookit.bat bridge allow edit on|off   :: 에이전트가 열린 에디터를 바꿔도 되는지 (기본 꺼짐. 창의 "편집 허용" 체크와 같음)
+__dwookit.bat bridge off | on            :: 지우지 않고 끄고 켜기 (창의 "켜기" 체크와 같음)
 ```
 
 - 에이전트는 서버를 `cmd /c <프로젝트>\__dwookit.bat bridge serve`로 시작합니다. 실행 파일은 이 명령만 PowerShell을 거치지 않고 Python으로 바로 실행합니다(stdout은 에이전트와 주고받는 통로라 다른 출력이 섞이면 안 되고, 시작도 빠름. 실측 0.4초 안).
+- **켜고 끄기:** `bridge off`(또는 창의 "켜기" 해제)는 설치와 에이전트 등록을 그대로 두고 MCP 도구를 하나도 주지 않습니다(도구 정의 비용 0, 부르면 "꺼져 있음"). 열린 에디터의 플러그인은 1초 안에 응답을 멈추고 `endpoint.json`을 지웁니다. `bridge on`이면 에디터를 다시 열지 않아도 새 토큰으로 다시 답하고, 실행 중인 에이전트는 목록 변경 알림을 받아 도구를 다시 받습니다. 설정은 `__dwookit/bridge.json`의 `enabled`입니다.
 - 에디터가 꺼져 있어도 등록은 그대로입니다. 결과 파일 도구는 그대로 답하고, 에디터 도구는 "에디터를 여세요"라고 답합니다.
 
 | 도구 | 에디터 | 답 |
@@ -783,14 +785,14 @@ __dwookit.bat bridge allow edit on|off   :: 에이전트가 열린 에디터를 
 - 편집 하나가 에디터 트랜잭션 하나(`DwoBridge: <도구> <대상>`)라 Ctrl+Z, 편집 › 실행 취소 기록, `undo`로 되돌립니다. 바꿀 때마다 에디터 오른쪽 아래에 "AI가 바꿈 (DwoBridge): …" 알림이 뜹니다.
 - `save` 말고는 아무것도 저장하지 않습니다. 바뀐 패키지는 응답의 `changed`, 호출 기록, 창의 호출 자세히에 남습니다.
 - World Partition 레벨에서는 액터마다 패키지가 따로라(`__ExternalActors__/…`) `changed`에 그 패키지가 나옵니다.
-- PIE 중에는 `pie_stop` 말고는 편집을 거부하고, 에디터 메뉴 작업(DwoConvert "C++로 전환")이 이 에디터를 닫으려는 중이면 거부합니다.
+- PIE 중에는 `pie_stop` 말고는 편집을 거부합니다. 에디터 메뉴 작업(DwoConvert "C++로 전환")이 이 에디터를 닫으려는 중이거나(`editor-task.json`), DwoAssist가 이 에디터에서 그래프를 정리·검사하는 중이면(`data/assist/running.json`) 거부합니다.
 - 허용은 `__dwookit/bridge.json`의 `allow.edit`이며 사용자만 바꿉니다(MCP 도구로는 못 바꿈). 플러그인도 호출마다 다시 확인합니다. 허용을 바꾸면 실행 중인 에이전트는 다음 호출 뒤에 새 목록을 받습니다(`notifications/tools/list_changed`).
 
 - **안전:** 플러그인은 에디터가 뜨면 `127.0.0.1`의 47780~47799 중 빈 포트에서 듣고, 포트와 에디터 세션마다 새로 만든 토큰을 `__dwookit/data/bridge/endpoint.json`에 씁니다(에디터를 닫으면 지움). 토큰이 없거나 틀린 요청(401), `Origin` 헤더가 있는 요청(403, 브라우저의 웹 페이지), 다른 주소에서 온 요청은 거부합니다. 프로젝트의 `Engine.ini`가 HTTP 서버를 localhost가 아닌 곳에 바인드하게 하면(`[HTTPServer.Listeners]`) 열지 않고 이유를 endpoint.json과 창에 남깁니다. 커맨드릿과 `-unattended` 실행에서는 시작하지 않습니다.
 - **바꾸는 것:** 편집이 꺼져 있으면 없음(`object_get`은 읽을 에셋을 메모리에 불러올 수 있음). 켜면 에이전트가 부른 편집 도구만큼 열린 레벨과 에셋을 바꾸고, `save`를 불렀을 때만 디스크에 씁니다.
 - 도구 정의는 10개에 4,456자(약 1,100토큰, QA 프로젝트, DwoLens와 에디터 플러그인이 있을 때), 편집을 허용하면 18개에 6,999자(약 1,750토큰)이고, 호출은 대부분 0.1~0.35초입니다. 에디터가 백그라운드에서 느리게 돌 때도 같았습니다.
 - 호출마다 `__dwookit/data/bridge/calls.jsonl`에 시각, 도구, 인자, 응답 크기, 오류, 걸린 시간을 남깁니다.
-- 창 (도구 › DwoBridge): 왼쪽에 에디터 상태(실행 중·실행 안 됨·열지 않음과 이유), Claude Code 등록·해제, 다른 에이전트 설정 복사. 편집 허용 체크. 가운데는 MCP 도구별 상태(제공 중 · 에디터를 열면 · 편집 꺼짐 · DwoLens 필요 · 계획 중)와 최근 호출, 오른쪽은 고른 호출(바꾼·저장한 패키지)과 결과 파일입니다.
+- 창 (도구 › DwoBridge): 왼쪽에 DwoBridge 켜기, 에디터 상태(실행 중·실행 안 됨·열지 않음과 이유), Claude Code 등록·해제, 다른 에이전트 설정 복사. 편집 허용 체크. 가운데는 MCP 도구별 상태(제공 중 · 에디터를 열면 · 편집 꺼짐 · DwoLens 필요 · 계획 중)와 최근 호출, 오른쪽은 고른 호출(바꾼·저장한 패키지)과 결과 파일입니다.
 - 등록은 에이전트의 사용자 설정에 들어가고 프로젝트 파일(`.mcp.json`, `.vscode/mcp.json`)은 만들지 않습니다. 설치하면 스킬 `dwookit-bridge`가 켠 에이전트의 폴더에 들어갑니다.
 - 업데이트·제거는 이 프로젝트를 연 에디터가 닫혀 있어야 합니다(플러그인 DLL을 에디터가 쥐고 있음). 1단계로 설치한 프로젝트는 `tool update bridge`가 플러그인을 더합니다.
 

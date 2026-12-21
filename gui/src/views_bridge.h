@@ -34,6 +34,7 @@ struct State
 	std::string editorDetail;
 	bool plugin = false;
 	bool edit = false;                     // bridge.json allow.edit
+	bool enabled = true;                   // bridge.json enabled (missing: on)
 	int edits = 0;                         // calls in calls.jsonl that changed something
 };
 
@@ -65,6 +66,7 @@ static void Scan(App& app, bool force)
 	json cfg = ReadJson(app.project / "__dwookit" / "bridge.json").value_or(json::object());
 	if (cfg.contains("registered") && cfg["registered"].is_object())
 		for (auto it = cfg["registered"].begin(); it != cfg["registered"].end(); ++it) s.registered.push_back(it.key());
+	s.enabled = !(cfg.contains("enabled") && cfg["enabled"].is_boolean() && !cfg["enabled"].get<bool>());
 	s.edit = cfg.contains("allow") && cfg["allow"].is_object() && cfg["allow"].value("edit", false) == true;
 	std::error_code ec;
 	s.plugin = fs::exists(app.project / "Plugins" / "__DwoBridge" / "DwoBridge.uplugin", ec);
@@ -178,10 +180,22 @@ static void DrawNav(App& app)
 	Scan(app, false);
 	bool ready = app.hasUProject && Installed(app) && app.attached;
 	bool idle = !app.runner.running;
+	SectionHeader("DwoBridge");
+	{
+		bool on = s.enabled;
+		ImGui::BeginDisabled(!ready || !idle);
+		if (ImGui::Checkbox("켜기", &on)) { app.Run(on ? "bridge on" : "bridge off"); s.scannedAt = -100; }
+		ImGui::EndDisabled();
+		Tooltip("끄면 에이전트 등록은 그대로 두고 MCP 도구를 하나도 주지 않습니다(도구 설명 비용도 0). 열린 에디터는 1초 안에 응답을 멈춥니다.\n"
+		        "켜면 실행 중인 에이전트도 다음 호출 뒤에 도구를 다시 받습니다. 제거하지 않아도 필요할 때만 켤 수 있습니다.\n명령: bridge on, bridge off");
+		ImGui::SameLine();
+		TextDim(s.enabled ? "에이전트가 dwookit 도구를 씀" : "꺼짐: 에이전트에게 도구 없음");
+	}
+	ImGui::Spacing();
 	SectionHeader("언리얼 에디터");
-	StatusDot(s.editor == 1 ? col::Pass : s.editor == 2 ? col::Fail : col::Muted);
+	StatusDot(!s.enabled ? col::Muted : s.editor == 1 ? col::Pass : s.editor == 2 ? col::Fail : col::Muted);
 	ImGui::SameLine();
-	ImGui::TextUnformatted(!s.plugin ? "에디터 플러그인 없음" : s.editor == 1 ? "실행 중: 에디터 도구 제공" : s.editor == 2 ? "열지 않음" : "실행 안 됨");
+	ImGui::TextUnformatted(!s.plugin ? "에디터 플러그인 없음" : !s.enabled ? "DwoBridge 꺼짐: 응답 안 함" : s.editor == 1 ? "실행 중: 에디터 도구 제공" : s.editor == 2 ? "열지 않음" : "실행 안 됨");
 	if (!s.editorDetail.empty()) Tooltip(s.editorDetail.c_str());
 	if (!s.plugin)
 	{
@@ -190,6 +204,7 @@ static void DrawNav(App& app)
 		Tooltip("Plugins/__DwoBridge를 넣습니다(편집기 전용, git에서 숨김). 이 프로젝트를 연 에디터는 닫아 두세요.\n명령: tool update bridge");
 		ImGui::EndDisabled();
 	}
+	else if (!s.enabled) TextDim("켜면 열린 에디터가 1초 안에 다시 답합니다.");
 	else if (s.editor == 0) TextDim("에디터를 열면 에디터 도구가 답합니다.");
 	else if (s.editor == 2) { ImGui::PushTextWrapPos(0); TextDim(s.editorDetail); ImGui::PopTextWrapPos(); }
 	ImGui::Spacing();
@@ -203,7 +218,8 @@ static void DrawNav(App& app)
 		        "바꿀 때마다 에디터에 알림이 뜨고 Ctrl+Z로 되돌릴 수 있습니다. 저장은 에이전트가 save를 부를 때만 합니다.\n"
 		        "실행 중인 에이전트는 다음 호출 뒤에 새 도구를 봅니다.\n명령: bridge allow edit on|off");
 		ImGui::PushTextWrapPos(0);
-		if (s.edit) TextColored(col::Warn, "켜짐: 에이전트가 레벨과 에셋을 바꿀 수 있습니다. 저장은 save를 부를 때만.");
+		if (s.edit && !s.enabled) TextDim("켜짐 (DwoBridge가 꺼져 있어 지금은 쓰이지 않음)");
+		else if (s.edit) TextColored(col::Warn, "켜짐: 에이전트가 레벨과 에셋을 바꿀 수 있습니다. 저장은 save를 부를 때만.");
 		else TextDim("꺼짐: 에이전트는 읽기만 합니다.");
 		ImGui::PopTextWrapPos();
 		if (s.edits) TextDim(Fmt("바꾼 호출 %d (기록의 changed)", s.edits));
@@ -273,7 +289,7 @@ static const ToolRow kRows[] = {
 static void DrawMain(App& app)
 {
 	State& s = St();
-	ViewHeader(ICON_NETWORK, "DwoBridge", "AI 에이전트가 MCP로 dwookit 결과를 묻는 서버");
+	ViewHeader(ICON_NETWORK, "DwoBridge", "AI 에이전트가 MCP로 dwookit 결과와 열린 에디터를 읽고, 허용하면 바꾸는 서버");
 	if (NeedsInstall(app)) return;
 	Scan(app, false);
 	SectionHeader("MCP 도구", "서버 이름 dwookit");
@@ -296,12 +312,14 @@ static void DrawMain(App& app)
 			ImGui::TextWrapped("%s", r.what);
 			ImGui::TableNextColumn();
 			bool editor = r.need == 3 || (r.need == 4 && s.edit);
-			bool on = r.need == 0 || (r.need == 1 && app.lensInstalled) || (editor && s.plugin && s.editor == 1);
-			bool waiting = editor && s.plugin && s.editor != 1;
-			bool off = r.need == 4 && !s.edit;
-			StatusDot(on ? col::Pass : r.need == 2 || off ? col::Muted : waiting ? col::Info : col::Warn);
+			bool on = s.enabled && (r.need == 0 || (r.need == 1 && app.lensInstalled) || (editor && s.plugin && s.editor == 1));
+			bool waiting = s.enabled && editor && s.plugin && s.editor != 1;
+			bool off = s.enabled && r.need == 4 && !s.edit;
+			bool paused = !s.enabled && r.need != 2;
+			StatusDot(on ? col::Pass : r.need == 2 || off || paused ? col::Muted : waiting ? col::Info : col::Warn);
 			ImGui::SameLine();
-			ImGui::TextUnformatted(on ? "제공 중" : r.need == 1 ? "DwoLens 필요" : r.need == 2 ? "계획 중" : off ? "편집 꺼짐" : waiting ? "에디터를 열면" : "플러그인 필요");
+			ImGui::TextUnformatted(on ? "제공 중" : r.need == 2 ? "계획 중" : paused ? "꺼짐" : r.need == 1 ? "DwoLens 필요" : off ? "편집 꺼짐" : waiting ? "에디터를 열면" : "플러그인 필요");
+			if (paused) Tooltip("왼쪽 DwoBridge '켜기'를 켜면 에이전트 목록에 나옵니다.");
 			if (off) Tooltip("왼쪽 '편집 허용'을 켜면 에이전트 목록에 나옵니다.");
 			if (r.need == 1 && !on) Tooltip("DwoLens를 설치하면 목록에 나옵니다. 블루프린트 결과는 bp add, bp export로 만듭니다.");
 			if (waiting) Tooltip("에이전트 목록에는 있고, 에디터가 꺼져 있으면 '에디터를 여세요'라고 답합니다.");

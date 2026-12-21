@@ -3107,6 +3107,45 @@ class BridgeTests(TempDir):
         self.assertEqual([m.get("id", m.get("method")) for m in msgs], [1, 2, "notifications/tools/list_changed", 3, 4, 5])
         self.assertIn("save", [t["name"] for t in msgs[4]["result"]["tools"]])
 
+    def test_bridge_turns_off_and_on_without_removing_it(self):
+        bm, p, seen = self.editor(lambda body: (200, {"ok": True, "result": {}}))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(bm.main(["off", "--project", str(p.root)]), 0)
+        self.assertIn("bridge: off", out.getvalue())
+        self.assertFalse(json.loads((p.forge / "bridge.json").read_text(encoding="utf-8"))["enabled"])
+        self.assertEqual(bm.offered(p), [])                              # no tools: nothing in the agent's context
+        res = bm.call_tool(p, "editor_state", {})
+        self.assertTrue(res["isError"])
+        self.assertIn("DwoBridge is off", res["content"][0]["text"])
+        self.assertEqual(seen, [])                                       # the editor is not asked
+        self.assertFalse(bm.status(p)["enabled"])
+        self.assertIn("off", bm.status(p)["editor"])
+
+        def lines():
+            yield json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}).encode()
+            yield json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).encode()
+            p.set_enabled(True)                                          # the user turns it on meanwhile
+            yield json.dumps({"jsonrpc": "2.0", "id": 3, "method": "ping"}).encode()
+            yield json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}).encode()
+
+        out = io.BytesIO()
+        bm.serve(p, stdin=lines(), stdout=out)
+        msgs = [json.loads(l) for l in out.getvalue().decode("utf-8").splitlines()]
+        self.assertEqual(msgs[1]["result"]["tools"], [])
+        self.assertEqual(msgs[2].get("method"), "notifications/tools/list_changed")
+        self.assertIn("editor_state", [t["name"] for t in msgs[4]["result"]["tools"]])
+        self.assertTrue(bm.Project(p.root).enabled())
+
+    def test_plugin_follows_on_and_off_and_dwookit_runs(self):
+        src = ROOT / "plugin" / "DwoBridge" / "Source" / "DwoBridge" / "Private"
+        module = (src / "DwoBridgeModule.cpp").read_text(encoding="utf-8")
+        for needle in ('TEXT("enabled")', "CheckSettings", "StopListening", "Token.IsEmpty() ||"):
+            self.assertIn(needle, module)
+        tools = (src / "DwoBridgeTools.cpp").read_text(encoding="utf-8")
+        self.assertIn("__dwookit/data/assist/running.json", tools)
+        job = (ROOT / "plugin" / "DwoAssist" / "Source" / "DwoAssist" / "Private" / "DwoAssistJob.cpp").read_text(encoding="utf-8")
+        self.assertIn("__dwookit/data/assist/running.json", job)       # DwoAssist writes it, DwoBridge only reads it
+
     def test_edit_tools_in_the_plugin(self):
         cpp = (ROOT / "plugin" / "DwoBridge" / "Source" / "DwoBridge" / "Private" / "DwoBridgeTools.cpp").read_text(encoding="utf-8")
         for name in self.EDIT:
