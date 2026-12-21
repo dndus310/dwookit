@@ -6,11 +6,12 @@ rem  lives in the project).
 rem    __dwookit.bat                     open dwookit (connect first if needed)
 rem    help                    every command, grouped by tool (also -h, --help)
 rem    tools                   tool versions and updates (--json for scripts)
-rem    tool install^|update^|remove ^<lens^|canvas^|convert^|assist^|builder^>   tool update --all
+rem    tool install^|update^|remove ^<lens^|canvas^|convert^|assist^|bridge^|builder^>   tool update --all
 rem    DwoLens         analyze^|verify^|logs^|smoke^|perf^|sizes^|trace^|play [map] [-- game arguments]
 rem                    sm-record [--port N] [--out file] [--seconds S]
 rem    DwoCanvas       canvas-validate ^<file^>^|canvas-import ^<file^> [--reset] [--doc Name]
 rem    DwoBuilder      compile^|package^|ci-trigger [--reason text] [--stages compile,lens,package]^|ci-status
+rem    DwoBridge       bridge [status]^|register claude^|show^|unregister^|serve (serve: the MCP server agents start)
 rem    connect^|status^|doctor^|update^|uninstall [--keep-data^|--delete-data] [--force]
 rem ============================================================================
 setlocal EnableExtensions
@@ -47,6 +48,13 @@ if not exist "%HOME_DIR%\tools\dwookit.ps1" (
   exit /b 1
 )
 dir /b "%PROJ%\*.uproject" >nul 2>&1 || (echo [dwookit] No .uproject next to this file. & exit /b 1)
+
+rem ---- DwoBridge's MCP server: an agent talks to it over stdin/stdout, so Python runs directly (no PowerShell
+rem      between them to re-encode or hold back its output, and it starts fast) ----
+if /i "%CMD%"=="bridge" if /i "%~2"=="serve" (
+  python "%HOME_DIR%\tools\bridge_mcp.py" serve --project "%PROJ%"
+  exit /b
+)
 
 set "DWOOKIT_FROM_BAT=1"
 set "DWO_FORGE_FROM_BAT="

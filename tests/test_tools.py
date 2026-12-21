@@ -2176,7 +2176,7 @@ class ToolContextTests(LibraryTests):
     def test_shipped_contexts_are_valid(self):
         import dwookit_context
         src = dwookit_context.sources()
-        self.assertEqual(sorted(src), ["assist", "canvas", "convert"])
+        self.assertEqual(sorted(src), ["assist", "bridge", "canvas", "convert"])
         for tool, entry in src.items():
             self.assertEqual(entry["problems"], [], tool)
             self.assertIn(f"dwookit-{tool}", entry["skills"])
@@ -2793,9 +2793,9 @@ class CatalogAndConfigTests(unittest.TestCase):
             self.assertIn(t["kind"], ("build", "wrap", "ai"))
             self.assertIn(t["status"], ("ready", "planned"))
             self.assertRegex(t["station"], r"^(ST-[1-5]|BUILD|OPS|UI)$")
-            self.assertIn(t["tool"], ("lens", "canvas", "convert", "assist", "builder", "forge"))
+            self.assertIn(t["tool"], ("lens", "canvas", "convert", "assist", "bridge", "builder", "forge"))
         tools = {t["tool"] for t in catalog["tools"]}
-        self.assertEqual(tools, {"lens", "canvas", "convert", "assist", "builder", "forge"}, "every dwookit tool group has catalog entries")
+        self.assertEqual(tools, {"lens", "canvas", "convert", "assist", "bridge", "builder", "forge"}, "every dwookit tool group has catalog entries")
         commands = " ".join(t["command"] for t in catalog["tools"])
         for command in ("canvas-install", "canvas-remove", "canvas-import", "canvas-validate", "sm-install", "sm-remove"):
             self.assertIn(command, commands)
@@ -2804,6 +2804,179 @@ class CatalogAndConfigTests(unittest.TestCase):
         cfg = json.loads((ROOT / "config" / "default.json").read_text(encoding="utf-8"))
         for section in ("scope", "naming", "complexity", "unused", "verify", "logs", "smoke", "perf", "sizes", "trace", "stateMonitor"):
             self.assertIn(section, cfg)
+
+
+# =============================================================================== DwoBridge (MCP server)
+
+class BridgeTests(TempDir):
+    """tools/bridge_mcp.py: the MCP messages, the tools a project gets, the call log, registration."""
+
+    def project(self, tools=("bridge",)):
+        root = self.tmp / "프로젝트 A"
+        write(root / "__dwookit" / "state.json", json.dumps(
+            {"project": "ProjA", "engineVersion": "5.7.4", "tools": {t: {"version": "3.0.0"} for t in tools}}))
+        import bridge_mcp
+        return bridge_mcp, bridge_mcp.Project(root)
+
+    def call(self, server, mid, method, params=None):
+        msg = {"jsonrpc": "2.0", "id": mid, "method": method}
+        if params is not None:
+            msg["params"] = params
+        return server.handle(msg)
+
+    def test_initialize_list_and_call(self):
+        bm, p = self.project()
+        server = bm.Server(p)
+        init = self.call(server, 1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})["result"]
+        self.assertEqual(init["protocolVersion"], "2025-06-18")
+        self.assertEqual(init["serverInfo"]["name"], "dwookit")
+        self.assertIn("tools", init["capabilities"])
+        newer = self.call(server, 2, "initialize", {"protocolVersion": "2099-01-01"})["result"]
+        self.assertEqual(newer["protocolVersion"], bm.PROTOCOLS[0])          # one it speaks
+        self.assertIsNone(server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        self.assertEqual(self.call(server, 3, "ping")["result"], {})
+        names = [t["name"] for t in self.call(server, 4, "tools/list")["result"]["tools"]]
+        self.assertEqual(names, ["dwookit_status"])                           # no DwoLens: no Blueprint queries
+        res = self.call(server, 5, "tools/call", {"name": "dwookit_status", "arguments": {}})["result"]
+        self.assertFalse(res["isError"])
+        self.assertIn("ProjA (UE 5.7.4)", res["content"][0]["text"])
+        self.assertIn("DwoLens is not installed", res["content"][0]["text"])
+        self.assertTrue(self.call(server, 6, "tools/call", {"name": "bp_find", "arguments": {"text": "x"}})["result"]["isError"])
+        self.assertEqual(self.call(server, 7, "resources/list")["error"]["code"], -32601)
+        self.assertEqual(server.handle({"id": 8})["error"]["code"], -32600)
+        log = [json.loads(l) for l in (p.forge / "data" / "bridge" / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([c["tool"] for c in log], ["dwookit_status", "bp_find"])
+        self.assertEqual([c["error"] for c in log], [False, True])
+
+    def test_blueprint_tools_come_with_lens(self):
+        bm, p = self.project(("bridge", "lens"))
+        server = bm.Server(p)
+        names = [t["name"] for t in self.call(server, 1, "tools/list")["result"]["tools"]]
+        self.assertEqual(names, ["dwookit_status", "bp_find", "bp_context", "bp_refs"])
+        for t in self.call(server, 1, "tools/list")["result"]["tools"]:
+            self.assertEqual(t["inputSchema"]["type"], "object")
+            self.assertLess(len(t["description"]), 300)                       # sent to the agent on every turn
+        missing = self.call(server, 2, "tools/call", {"name": "bp_context", "arguments": {}})["result"]
+        self.assertTrue(missing["isError"])
+        self.assertIn("'name' is required", missing["content"][0]["text"])
+        no_export = self.call(server, 3, "tools/call", {"name": "bp_refs", "arguments": {"symbol": "Health"}})["result"]
+        self.assertTrue(no_export["isError"])
+        self.assertIn("bp export", no_export["content"][0]["text"])
+
+    def test_blueprint_query_runs_lens_ctx(self):
+        bm, p = self.project(("bridge", "lens"))
+        bp = p.forge / "blueprints"
+        write(bp / "facts.json", json.dumps({"blueprints": []}))
+        calls = []
+
+        class Done:
+            returncode, stdout, stderr = 0, "BP_Player: 3 parts".encode("utf-8"), b""
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            return Done()
+        real = bm.subprocess.run
+        bm.subprocess.run = fake_run
+        try:
+            res = bm.call_tool(p, "bp_context", {"name": "BP_Player"})
+        finally:
+            bm.subprocess.run = real
+        self.assertFalse(res["isError"])
+        self.assertEqual(res["content"][0]["text"], "BP_Player: 3 parts")
+        self.assertTrue(calls[0][1].endswith("lens_ctx.py"))
+        self.assertEqual(calls[0][-2:], ["bp", "BP_Player"])
+
+    def test_answers_are_capped(self):
+        import bridge_mcp
+        text = bridge_mcp.cap("x" * (bridge_mcp.MAX_TEXT + 500))
+        self.assertLess(len(text), bridge_mcp.MAX_TEXT + 100)
+        self.assertIn("500 more characters cut", text)
+
+    def test_serve_over_stdio(self):
+        _, p = self.project()
+        proc = subprocess.Popen([sys.executable, str(TOOLS / "bridge_mcp.py"), "serve", "--project", str(p.root)],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            def ask(msg):                          # one answer per line, while the pipe stays open (as agents use it)
+                proc.stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline().decode("utf-8"))
+            self.assertEqual(ask({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["id"], 1)
+            proc.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\nnot json\n')
+            proc.stdin.flush()
+            self.assertEqual(json.loads(proc.stdout.readline())["error"]["code"], -32700)
+            res = ask({"jsonrpc": "2.0", "id": "한", "method": "tools/call", "params": {"name": "dwookit_status"}})
+            self.assertEqual(res["id"], "한")
+            self.assertIn("프로젝트 A", res["result"]["content"][0]["text"])
+        finally:
+            proc.stdin.close()
+            self.assertEqual(proc.wait(30), 0)
+            proc.stdout.close()
+            proc.stderr.close()
+
+    def test_serve_refuses_a_project_without_the_tool(self):
+        _, p = self.project(("lens",))
+        r = subprocess.run([sys.executable, str(TOOLS / "bridge_mcp.py"), "serve", "--project", str(p.root)],
+                           input=b"", capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, b"")                                       # stdout belongs to the agent
+        self.assertIn(b"tool install bridge", r.stderr)
+
+    def test_register_and_unregister_claude(self):
+        bm, p = self.project()
+        seen = []
+
+        class Ok:
+            returncode, stdout, stderr = 0, b"", b""
+
+        real_which, real_run = bm.shutil.which, bm.subprocess.run
+        bm.shutil.which = lambda name: None
+        try:
+            notes, ok = bm.register_claude(p)                                 # no claude command: the line to run
+            self.assertFalse(ok)
+            self.assertIn("claude mcp add --scope local dwookit -- cmd /c", notes[0])
+            bm.shutil.which = lambda name: "claude.exe"
+            bm.subprocess.run = lambda cmd, **kw: (seen.append((cmd, kw.get("cwd"))), Ok())[1]
+            notes, ok = bm.register_claude(p)
+            self.assertTrue(ok)
+            add = [c for c, _ in seen if c[2] == "add"][0]
+            self.assertEqual(add[:6], ["claude.exe", "mcp", "add", "--scope", "local", "dwookit"])
+            self.assertEqual(add[7:], ["cmd", "/c", str(p.root / "__dwookit.bat"), "bridge", "serve"])
+            self.assertTrue(all(cwd == p.root for _, cwd in seen))            # local scope is keyed by the folder
+            self.assertEqual(bm.status(p)["registered"]["claude"], True)
+            seen.clear()
+            bm.unregister(p, list(bm.AGENT_NAMES))
+            self.assertEqual(seen[0][0][:6], ["claude.exe", "mcp", "remove", "--scope", "local", "dwookit"])
+            self.assertEqual(bm.status(p)["registered"]["claude"], False)
+        finally:
+            bm.shutil.which, bm.subprocess.run = real_which, real_run
+
+    def test_snippets_for_other_agents(self):
+        bm, p = self.project()
+        snip = bm.snippets(p)
+        self.assertEqual(sorted(snip), ["claude", "codex", "copilot", "gemini"])
+        launcher = json.dumps(str(p.root / "__dwookit.bat"))
+        for agent in ("copilot", "gemini"):
+            self.assertIn(launcher, snip[agent])
+        self.assertIn("[mcp_servers.dwookit]", snip["codex"])
+
+    def test_wired_into_dwookit(self):
+        ps = (TOOLS / "dwookit_bridge.ps1").read_text(encoding="utf-8")
+        self.assertIn("Register-Tool 'bridge'", ps)
+        main = (TOOLS / "dwookit.ps1").read_text(encoding="utf-8")
+        self.assertIn("dwookit_bridge.ps1", main)
+        self.assertIn("'bridge'  { Invoke-Bridge }", main)
+        # serve runs before anything that could print (migration, launcher sync)
+        self.assertLess(main.index("{ Invoke-Bridge }\n"), main.index("{ Invoke-Migration }"))
+        bat = (TOOLS / "project-launcher.bat").read_text(encoding="utf-8")
+        self.assertIn('if /i "%CMD%"=="bridge" if /i "%~2"=="serve"', bat)
+        self.assertLess(bat.index("bridge_mcp.py"), bat.index("powershell -NoProfile -ExecutionPolicy Bypass -File"))
+        catalog = json.loads((TOOLS / "catalog.json").read_text(encoding="utf-8"))
+        ids = {t["id"]: t["status"] for t in catalog["tools"] if t["tool"] == "bridge"}
+        for ready in ("bridge-install", "bridge-server", "bridge-register", "bridge-offline-read", "bridge-agent-skill"):
+            self.assertEqual(ids.get(ready), "ready", ready)
+        self.assertEqual(ids.get("bridge-editor-edit"), "planned")
+        self.assertTrue(any(c["tool"] == "bridge" for c in catalog["commands"]))
 
 
 if __name__ == "__main__":

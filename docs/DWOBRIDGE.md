@@ -129,6 +129,8 @@ Remote Control은 켜면 웹 서버(기본 30010)가 열리고 **아무 객체�
 
 ## 10. 구현 순서
 
+1단계 완료 (2026-12-21): 12의 결정 1~3은 추천안대로 두고 만들었습니다(이름 DwoBridge, MCP 서버는 DwoBridge 하나로 하고 DwoLens 조회는 `ctx` 명령 출력을 읽음, 지금은 읽기 도구만). 에이전트는 `__dwookit.bat bridge serve`로 시작하고, 실행 파일이 이 명령만 Python으로 바로 넘깁니다. 화면(도구 › DwoBridge)과 README 절도 1단계에 넣었습니다(4의 일부). QA 프로젝트에서 Claude Code 등록 → `claude mcp list` 연결됨 → 실제 호출 → 제거·연결 해제 때 등록이 빠지는 것까지 확인했습니다.
+
 1. 에디터 없는 서버: `bridge_mcp.py`(MCP stdio, `dwookit_status`, `bp_*`), `bridge register claude`, `Register-Tool`. 테스트: MCP 초기화·도구 목록·호출 왕복, 허용 수준별 목록.
 2. 플러그인 읽기 도구: HTTP 엔드포인트, 토큰, `endpoint.json`, loopback 확인, `Origin` 거부, 읽기 도구.
 3. 편집 도구: 트랜잭션, `undo`, `save`, 알림, 호출 기록, 다른 작업 중 거부.

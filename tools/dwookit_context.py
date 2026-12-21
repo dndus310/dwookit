@@ -56,7 +56,7 @@ AGENTS = {
     "gemini": {"name": "Gemini CLI", "skills": ".agents/skills", "rules": ""},
 }
 TOOL_NAMES = {"lens": "DwoLens", "canvas": "DwoCanvas", "convert": "DwoConvert", "assist": "DwoAssist",
-              "builder": "DwoBuilder"}
+              "builder": "DwoBuilder", "bridge": "DwoBridge"}
 NAME_RE = re.compile(r"^dwookit-[a-z0-9]+(-[a-z0-9]+)*$")
 SKIP = {".git", "__pycache__", ".DS_Store", "Thumbs.db", MARKER}
 

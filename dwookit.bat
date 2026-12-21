@@ -11,6 +11,7 @@ rem        DwoStateMonitor sm-install [--runtime], sm-remove
 rem        DwoCanvas       canvas-install, canvas-remove, canvas-validate ^<file^>,
 rem                        canvas-import ^<file^> [--reset] [--doc Name]
 rem        build           compile, package
+rem        DwoBridge       bridge [status] ^| register claude^|show ^| unregister   (MCP server for coding agents)
 rem    dwookit.bat ci-bundle ^| ci-install [--bundle zip] ^| ci-start ^| ci-stop ^| ci-status ^| ci-remove
 rem        DwoBuilder (Jenkins on this PC, offline bundle). Per project: __dwookit.bat ci-job / ci-trigger
 rem    dwookit.bat library [list] ^| add-instruction ^<file.md^> ^| add-skill ^<folder^|SKILL.md^|zip^> ^| remove ^<kind^> ^<name^>

@@ -107,6 +107,8 @@ event Construct
 
 ### 3.4 (3단계) MCP 서버
 
+> 2026-12-21: 이 MCP 서버는 DwoBridge(`tools/bridge_mcp.py`, [DWOBRIDGE.md](DWOBRIDGE.md))로 옮겼습니다. DwoBridge가 DwoLens의 `ctx` 결과를 `bp_find`·`bp_context`·`bp_refs`로 제공하고, 아래의 `forge_*` 도구는 만들지 않습니다.
+
 같은 조회를 MCP 도구(`forge_status`, `forge_find`, `forge_class`, `forge_bp`, `forge_refs`, `forge_problems`, `forge_sql`)로 내보내는 stdio 서버 `__dwookit.bat mcp`입니다. 검사 실행 도구(`forge_verify`, `forge_compile`)는 오래 걸리고 에디터 상태에 영향을 받으므로 별도 단계에서 판단합니다.
 
 등록은 프로젝트 파일을 건드리지 않는 방법만 씁니다. Claude Code는 `claude mcp add --scope local`(사용자 설정에 저장)을 쓰고, VS Code는 등록 명령을 안내만 합니다. 1·2단계로 쓸모가 확인된 뒤 진행합니다.

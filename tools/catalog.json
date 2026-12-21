@@ -659,6 +659,96 @@
       "output": "skill dwookit-assist: .claude/skills/, .github/skills/, .agents/skills/; named in AGENT.md"
     },
     {
+      "id": "bridge-install",
+      "tool": "bridge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "tool install bridge",
+      "invocation": "Records the tool in __dwookit/state.json and makes __dwookit/data/bridge; puts nothing into the project (no plugin until the editor tools). Remove takes the agent registrations back out and deletes the call log and bridge.json",
+      "output": "__dwookit/state.json (tools.bridge)"
+    },
+    {
+      "id": "bridge-server",
+      "tool": "bridge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "bridge serve",
+      "invocation": "tools/bridge_mcp.py: an MCP server over stdio (JSON-RPC 2.0, standard library only, no network). Agents start it as cmd /c <project>/__dwookit.bat bridge serve; the project launcher runs Python directly for it. Every call is logged; answers are capped at 8000 characters",
+      "output": "__dwookit/data/bridge/calls.jsonl (time, tool, arguments, answer size, error, ms)"
+    },
+    {
+      "id": "bridge-register",
+      "tool": "bridge",
+      "station": "OPS",
+      "kind": "wrap",
+      "status": "ready",
+      "command": "bridge register claude|show",
+      "invocation": "Claude Code: claude mcp add --scope local dwookit (the user's ~/.claude.json, this project only; no project file is written). show: the settings to paste for Copilot (VS Code mcp.json), Codex (config.toml) and Gemini CLI (settings.json). unregister, tool remove and uninstall take the Claude Code entry back out",
+      "output": "__dwookit/bridge.json (registered agents)"
+    },
+    {
+      "id": "bridge-offline-read",
+      "tool": "bridge",
+      "station": "ST-1",
+      "kind": "build",
+      "status": "ready",
+      "command": "(MCP) dwookit_status, bp_find, bp_context, bp_refs",
+      "invocation": "Answers from result files, Unreal Editor not needed. dwookit_status: engine, installed tools, Blueprint export freshness. bp_*: runs DwoLens's ctx find|bp|refs (listed only when DwoLens is installed)",
+      "output": "answers only"
+    },
+    {
+      "id": "bridge-editor-read",
+      "tool": "bridge",
+      "station": "ST-1",
+      "kind": "build",
+      "status": "planned",
+      "command": "(MCP) editor_state, asset_find, asset_info, level_actors, object_get, log_tail",
+      "invocation": "DwoBridge editor plugin (Plugins/__DwoBridge): HTTP on 127.0.0.1 with a session token, requests with an Origin header refused",
+      "output": "answers only"
+    },
+    {
+      "id": "bridge-editor-edit",
+      "tool": "bridge",
+      "station": "ST-5",
+      "kind": "build",
+      "status": "planned",
+      "command": "(MCP) object_set, actor_spawn, actor_delete, bp_compile, pie_start, pie_stop, undo, save",
+      "invocation": "Only when the user allows editing; one undoable transaction per call; assets saved only by save. Changes the open level and assets",
+      "output": "changed level and assets, calls.jsonl"
+    },
+    {
+      "id": "bridge-python",
+      "tool": "bridge",
+      "station": "ST-5",
+      "kind": "wrap",
+      "status": "planned",
+      "command": "(MCP) python_exec",
+      "invocation": "Editor Python, only when the user allows it separately and the project has the Python plugin on. Can change anything",
+      "output": "output, calls.jsonl"
+    },
+    {
+      "id": "bridge-editor-menu",
+      "tool": "bridge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "planned",
+      "command": "(editor) dwookit > DwoBridge",
+      "invocation": "State, allowed levels, recent calls, restart the server",
+      "output": "__dwookit/bridge.json"
+    },
+    {
+      "id": "bridge-agent-skill",
+      "tool": "bridge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "tool install bridge",
+      "invocation": "agent-context/bridge copied by tools/dwookit_context.py into the reserved folders of each agent the project has on once DwoBridge is installed; removed with it",
+      "output": "skill dwookit-bridge: .claude/skills/, .github/skills/, .agents/skills/; named in AGENT.md"
+    },
+    {
       "id": "editor-task",
       "tool": "forge",
       "station": "OPS",
@@ -805,6 +895,12 @@
       "command": "assist",
       "usage": "assist [status] | check [/Game/... ...] | format [/Game/... ...] [--timeout minutes]",
       "summary": "Blueprint Assist graph check (changes nothing) or format (saves the Blueprints) with the editor closed: opens the editor, runs DwoAssist.Check|Format, closes it; status shows the last runs."
+    },
+    {
+      "tool": "bridge",
+      "command": "bridge",
+      "usage": "bridge [status] | register claude|show | unregister | serve",
+      "summary": "DwoBridge, the MCP server for coding agents: status and recent calls, register it with Claude Code (or show the settings for Copilot, Codex, Gemini CLI), take registrations out; serve is what the agent starts."
     },
     {
       "tool": "forge",

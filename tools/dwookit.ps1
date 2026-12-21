@@ -16,7 +16,7 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('connect', 'tool', 'attach', 'update', 'status', 'analyze', 'verify', 'logs', 'smoke', 'perf', 'sizes', 'trace', 'play', 'tools', 'gui',
                  'sm-install', 'sm-remove', 'sm-record', 'help', '-h', '--help', 'canvas-install', 'canvas-remove', 'canvas-import', 'canvas-validate',
-                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'native', 'convert', 'assist',
+                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'native', 'convert', 'assist', 'bridge',
                  'editor-task', 'ci-job', 'ci-trigger', 'ci-hook', 'ci-hooks', 'ci-status', 'ci-install', 'ci-start', 'ci-stop', 'ci-remove', 'ci-bundle')]
     [string]$Command,
     [Parameter(Mandatory = $true)]
@@ -82,6 +82,7 @@ $AppDataDir  = Join-Path $env:LOCALAPPDATA 'dwookit'
 . (Join-Path $PSScriptRoot 'dwookit_tools.ps1')    # tool registry: Register-Tool, status, install/update/remove
 . (Join-Path $PSScriptRoot 'dwookit_plugins.ps1')  # plugin builds: source hashes, the build cache
 . (Join-Path $PSScriptRoot 'dwookit_assist.ps1')   # DwoAssist (Blueprint Assist formatting)
+. (Join-Path $PSScriptRoot 'dwookit_bridge.ps1')   # DwoBridge (MCP server for coding agents)
 # Earlier names, migrated on the first command run against the project: dwo-Forge 2.x, then dwo-Lens 1.x.
 # FromBat: that version's launcher is the one running this command (it cannot be deleted while cmd reads it).
 $LegacyGens = @(
@@ -2427,6 +2428,8 @@ function Invoke-Help {
     $groups = [ordered]@{ forge = 'dwookit (project, tools, window)'; lens = 'DwoLens (analysis, verify, Blueprints, live state)  - tool install lens'
                           convert = 'DwoConvert (Blueprint -> C++, changes the project)  - tool install convert'
                           canvas = 'DwoCanvas (design file -> Widget Blueprints)  - tool install canvas'
+                          assist = 'DwoAssist (Blueprint Assist graph formatting)  - tool install assist --from <folder>'
+                          bridge = 'DwoBridge (MCP server for coding agents)  - tool install bridge'
                           builder = 'DwoBuilder (compile and package need no install; local Jenkins jobs: tool install builder)' }
     Write-Output "dwookit $(Get-SystemVersion): __dwookit.bat <command> [options] in the project folder"
     Write-Output '  (or dwookit.bat <command> <project folder> [options] in the dwookit folder)'
@@ -3574,6 +3577,7 @@ function Get-UninstallScan {
         EditorIni   = @(Find-EditorIniLines)
         CodeUses    = @(Find-CodeUses $skip)
         Agent       = @(Get-AgentPointers)
+        Bridge      = @(Get-BridgeRegistered)
         SkipNames   = $skip
     }
 }
@@ -3585,6 +3589,7 @@ function Write-UninstallScan($Scan) {
     Write-Host "    launcher, state  : $((@($Scan.Launchers) + @('__dwookit\')) -join ', ')"
     Write-Host "    git exclude      : $(if ($Scan.Exclude) { "dwookit block in $($Scan.Exclude)" } else { 'none' })"
     Write-Host "    agent pointers   : $(if ($Scan.Agent.Count) { $Scan.Agent -join ', ' } else { 'none' })"
+    if ($Scan.Bridge.Count) { Write-Host "    MCP registration : DwoBridge in $($Scan.Bridge -join ', ') (your agent settings)" }
     Write-Host "    test leftovers   : $(@($Scan.Artifacts | Where-Object { $_ -like 'Content\*' -or $_ -like '*Tests' }) -join ', ')"
     Write-Host "  project files that name dwookit plugins (backed up, then cleaned)"
     Write-Host "    .uproject        : $(if ($Scan.Uproject.Count) { $Scan.Uproject -join ', ' } else { 'none' })"
@@ -3806,7 +3811,8 @@ function Invoke-Uninstall {
     if ($keepData) { Say "Run history and reports kept at $keepDir" } elseif ($hasHistory) { Say 'Run history and reports deleted.' }
     if ($cleanRefs -and (Test-Path $backupDir)) { Say "Backup of edited project files: $backupDir" }
 
-    # 5. Agent pointer files, attach state, launcher, exclude block.
+    # 5. Agent registrations of DwoBridge (the agent's own settings), agent pointer files, attach state, launcher, exclude block.
+    if (@(Get-BridgeRegistered).Count) { $null = Invoke-BridgePy @('unregister', 'all') }
     if ($scan.Agent.Count) { & python (Join-Path $SystemDir 'tools\lens_agent.py') remove --project $Project --backup (Join-Path $keepDir 'instructions') }
     $cleared = Clear-ExcludeBlock
     Set-Location $Project
@@ -3851,6 +3857,8 @@ function Invoke-Uninstall {
 }
 
 # Every command first migrates what dwo-Lens 1.x left in the project ('tools' does not touch a project).
+# 'bridge serve' is the MCP server: an agent reads its stdout, so nothing else may write there.
+if ($Command -eq 'bridge' -and $Rest.Count -and "$($Rest[0])" -eq 'serve') { Invoke-Bridge }
 if ($Command -notin @('tools', 'tool', 'library', 'help') -and $Command -notlike 'ci-*') { Invoke-Migration }
 if ($Command -notin @('tools', 'tool', 'library', 'help', 'uninstall', 'detach', 'connect', 'attach', 'update') -and $Command -notlike 'ci-*') { Sync-ConnectionFiles }
 
@@ -3867,6 +3875,7 @@ switch ($Command) {
     'native'  { Invoke-Native }
     'convert' { Invoke-Native }
     'assist'  { Invoke-Assist }
+    'bridge'  { Invoke-Bridge }
     'editor-task' { Invoke-EditorTask }
     'agent'   { Invoke-Agent }
     'library' { Invoke-Library }
