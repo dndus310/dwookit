@@ -95,6 +95,7 @@ class ForgeCliTests(unittest.TestCase):
         e = dict(os.environ)
         e["LOCALAPPDATA"] = str(self.appdata)
         e["DWOOKIT_PERSONAL"] = str(self.tmp / "personal")    # not the user's own pack (<dwookit>/personal)
+        e["DWOOKIT_PACKS"] = str(self.tmp / "no-packs")       # no built-in packs, except where a test asks for them
         for k in ("DWOOKIT_FROM_BAT", "DWO_FORGE_FROM_BAT", "DWO_LENS_FROM_BAT"):
             e.pop(k, None)
         e.update(extra)
@@ -664,7 +665,7 @@ class ForgeCliTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("instruction  my-rules", out)
         self.assertIn("hook         guard (PreToolUse)", out)
-        team = {"CLAUDE.md": "# team\n", ".claude/settings.json": "{}\n"}
+        team = {"CLAUDE.md": "# team\n", ".claude/settings.json": "{}\n", "AGENTS.md": "# team agents\n"}
         for rel, text in team.items():
             write(self.project / rel, text)
         if HAS_GIT:
@@ -672,18 +673,28 @@ class ForgeCliTests(unittest.TestCase):
             self.git("add", "Game.uproject", *team)
             self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
         self.connect_fake(vcs="git" if HAS_GIT else "none")
-        code, out = self.forge("agent", "refresh")
+        packs = str(ROOT / "packs")                              # the built-in best-practice pack too
+        code, out = self.forge("personal", DWOOKIT_PACKS=packs)
+        self.assertIn("built-in pack best-practice: on", out)
+        code, out = self.forge("agent", "use", "claude", "copilot", "codex", DWOOKIT_PACKS=packs)
         self.assertEqual(code, 0, out)
-        self.assertIn("@__dwookit/context/instructions/personal-my-rules.md", (self.project / "CLAUDE.local.md").read_text(encoding="utf-8"))
+        claude = (self.project / "CLAUDE.local.md").read_text(encoding="utf-8")
+        self.assertIn("@__dwookit/context/instructions/personal-my-rules.md", claude)
+        self.assertIn("@__dwookit/context/instructions/best-practice-principles.md", claude)
         self.assertIn("PreToolUse", (self.project / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
         self.assertTrue((self.project / ".claude" / "hooks" / "guard" / "g.py").exists())
+        self.assertTrue((self.project / ".claude" / "hooks" / "dwookit-guard" / "guard.py").exists())
+        self.assertTrue((self.project / ".github" / "instructions" / "dwookit-best-practice-principles.instructions.md").exists())
+        self.assertIn("best-practice-principles.md", (self.project / ".codex" / "config.toml").read_text(encoding="utf-8"))
+        self.assertIn("dwookit-guard", (self.project / ".codex" / "hooks.json").read_text(encoding="utf-8"))
         for rel, text in team.items():
             self.assertEqual((self.project / rel).read_text(encoding="utf-8"), text, rel)
         if HAS_GIT:
             self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "", "the personal copies stay hidden from git")
-        code, out = self.forge("uninstall", "--delete-data")
+        code, out = self.forge("uninstall", "--delete-data", DWOOKIT_PACKS=packs)
         self.assertIn(code, (0, 3), out)
-        for rel in (".claude/settings.local.json", ".claude/hooks", "CLAUDE.local.md", "__dwookit"):
+        for rel in (".claude/settings.local.json", ".claude/hooks", "CLAUDE.local.md", "__dwookit", ".codex",
+                    ".github/instructions/dwookit-best-practice-principles.instructions.md"):
             self.assertFalse((self.project / rel).exists(), f"{rel} left behind\n{out}")
         for rel, text in team.items():
             self.assertEqual((self.project / rel).read_text(encoding="utf-8"), text, rel)

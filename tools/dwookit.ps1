@@ -3260,10 +3260,11 @@ function Invoke-Library {
 }
 
 function Invoke-Personal {
-    # The personal pack needs no project: <dwookit>\personal (git-ignored; DWOOKIT_PERSONAL moves it). Its
-    # instructions, skills and Claude hooks go to every connected project on each agent write, in personal places only
-    # (CLAUDE.local.md block, git-excluded copies, .claude\settings.local.json); team files are never touched.
-    # list [--json], init, path.
+    # Personal guidance needs no project: the built-in packs (<dwookit>\packs, e.g. best-practice; DWOOKIT_PACKS moves
+    # them) and the personal pack (<dwookit>\personal, git-ignored; DWOOKIT_PERSONAL moves it). Their instructions,
+    # skills and hooks go to every connected project on each agent write, in personal places only (CLAUDE.local.md
+    # block, git-excluded copies, .claude\settings.local.json, .codex\config.toml and hooks.json); team files are never
+    # touched. list [--json], init, path, on|off <pack>.
     $pyArgs = @((Join-Path $SystemDir 'tools\dwookit_personal.py')) + @($Rest)
     if (-not $Rest.Count) { $pyArgs += 'list' }
     & python @pyArgs

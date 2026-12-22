@@ -348,7 +348,7 @@ A/
 │  ├─ blueprints/                 # (bp export) 블루프린트별 폴더: <이름>.md 의사코드, <이름>.json 전체, 큰 것은 parts/,
 │  │                              #   <이름>.html·.explain.json 사람이 읽는 설명, index.html
 │  ├─ context/AGENT.md            # 에이전트 안내 (읽는 순서, 결과물 형식, 명령). 매번 다시 씀
-│  ├─ context/instructions/       # library에서 고른 지침서와 개인 지침(personal-<이름>.md) 사본 (Claude Code가 import)
+│  ├─ context/instructions/       # library에서 고른 지침서와 개인 지침(personal-<이름>.md, best-practice-<이름>.md) 사본
 │  ├─ context/installed.json      # 고른 지침서·스킬 때문에 __dwookit 밖에 쓴 경로 (git exclude, 제거에 씀)
 │  ├─ agent.json                  # 적용할 에이전트, 고른 지침서·스킬, (agent off) 안내 파일을 쓰지 않음
 │  ├─ sm-watch.txt                # DwoStateMonitor가 관찰할 클래스 (창에서 고름, 게임이 시작할 때 읽음)
@@ -358,10 +358,13 @@ A/
 ├─ CLAUDE.local.md                # Claude Code 안내: 관리 블록 하나 (AGENT.md와 사용자 지침 import)
 ├─ .github/instructions/
 │  ├─ dwookit.instructions.md   # Copilot 안내: AGENT.md를 먼저 읽으라는 짧은 지침
-│  ├─ dwookit-<이름>.instructions.md  # (Copilot 선택 시) library에서 고른 지침서, 개인 지침은 dwookit-personal-<이름>
+│  ├─ dwookit-<이름>.instructions.md  # (Copilot 선택 시) library에서 고른 지침서, 개인 지침은 dwookit-personal-<이름>, dwookit-best-practice-<이름>
 │  └─ project.instructions.md     # 사용자 지침 (빈 파일로 만들어 둠, 다시 쓰지 않음, 제거 때 백업 후 삭제)
 ├─ .github/skills/<이름>/          # (Copilot 선택 시) library에서 고른 스킬 사본 (.dwookit-managed 표식)
 ├─ .claude/skills/<이름>/          # (Claude Code 선택 시) library에서 고른 스킬과 개인 스킬 사본 (.dwookit-managed 표식)
+├─ .claude/hooks/<이름>/           # 개인 지침의 훅 스크립트 (모든 에이전트가 씀), 훅은 .claude/settings.local.json에 합침
+├─ .codex/config.toml             # (Codex 선택, 팀 AGENTS.md가 있을 때) dwookit 안내와 개인 지침을 developer_instructions로
+├─ .codex/hooks.json              # (Codex 선택 시) 개인 지침의 훅
 ├─ Plugins/__DwoLensInspector/    # (DwoLens) 미리 빌드된 에디터 전용 플러그인 (Source 없음, 기본 비활성)
 ├─ Plugins/__DwoStateMonitor/     # (DwoStateMonitor) 숨김
 ├─ Plugins/__DwoCanvas/           # (DwoCanvas) 에디터 플러그인, 숨김
@@ -721,17 +724,26 @@ library는 각 에이전트가 저장소에서 읽는 **예약 폴더**를 그�
 
 ### 개인 지침 (창: 홈 › AI 지침·스킬 › 개인 지침)
 
-내 작업 원칙, 개인 스킬, Claude Code 훅을 dwookit 폴더의 `personal/`에 두면 **연결한 모든 프로젝트에 항상** 들어갑니다. 프로젝트마다 고르는 library와 달리 끄는 체크가 없고, dwookit가 AI 안내를 다시 쓸 때마다(연결, 업데이트, 분석, 블루프린트 내보내기, `agent use`, 도구 설치·업데이트·제거) 함께 반영됩니다. `personal/`은 git에서 제외되어 dwookit 저장소에 올라가지 않습니다.
+연결한 모든 프로젝트에 **항상** 들어가는 지침서·스킬·훅입니다. 두 가지가 함께 들어갑니다.
 
-| `personal/` 안 | 프로젝트에 들어가는 곳 (모두 개인 위치) |
-|---|---|
-| `instructions/<이름>.md` | Claude Code: `CLAUDE.local.md` 관리 블록이 `@__dwookit/context/instructions/personal-<이름>.md`를 불러옴. Copilot: `.github/instructions/dwookit-personal-<이름>.instructions.md`. Codex·Gemini CLI: dwookit가 만든 `AGENTS.md`·`GEMINI.md`가 있을 때만 |
-| `skills/<이름>/SKILL.md` | 켠 에이전트의 스킬 폴더(`.claude/skills/<이름>/` 등). library에 같은 이름이 있으면 개인 것을 넣음 |
-| `hooks/<이름>.json` (+ `hooks/<이름>/` 스크립트) | `{"hooks": …}`를 `.claude/settings.local.json`에 합침. 스크립트는 `.claude/hooks/<이름>/`에 복사 |
+- **기본 지침** (`packs/best-practice/`, dwookit에 들어 있음): [claude-code-best-practice](https://github.com/shanraisshan/claude-code-best-practice)를 요약한 작업 원칙 지침서, 위험한 명령 차단 훅, C++ 자동 정렬 훅. 받은 사람 누구나 켜진 채로 씁니다. 이 PC에서 끄려면 `dwookit.bat personal off best-practice`(다시 켜기 `personal on best-practice`)나 창의 체크를 씁니다. 반영한 커밋은 `packs/best-practice/source.json`에 있습니다.
+- **내 개인 지침** (`personal/`, git에서 제외): 내 작업 원칙, 개인 스킬, 훅. 끄는 체크가 없습니다. 기본 지침과 같은 이름의 훅·스킬을 두면 이쪽이 대신 들어갑니다.
 
-- **팀 지침은 건드리지 않습니다**: 커밋된 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/settings.json`, `.github/copilot-instructions.md`, git이 추적하는 모든 파일. 개인 지침은 위 개인 위치에만 들어가고, 넣은 사본은 git exclude에 더해 `git status`에 보이지 않습니다.
-- 창: 개인 지침 항목을 켜진 체크(끌 수 없음)로 보여 주고, **개인 지침 폴더 열기**로 폴더를 엽니다. 명령: `dwookit.bat personal` (목록), `personal init` (폴더 만들기), `personal path`.
-- `DWOOKIT_PERSONAL` 환경 변수로 위치를 바꿀 수 있습니다.
+dwookit가 AI 안내를 다시 쓸 때마다(연결, 업데이트, 분석, 블루프린트 내보내기, `agent use`, 도구 설치·업데이트·제거) 함께 반영됩니다. 들어가는 곳은 에이전트가 읽는 **개인 위치**뿐입니다.
+
+| 에이전트 | 지침서 | 훅 |
+|---|---|---|
+| Claude Code | `CLAUDE.local.md` 관리 블록이 `@__dwookit/context/instructions/<사본>.md`를 불러옴 (`personal-<이름>`, `best-practice-<이름>`) | `.claude/settings.local.json` |
+| GitHub Copilot | `.github/instructions/dwookit-<사본>.instructions.md` (`applyTo: "**"`) | `.claude/settings.local.json` (Copilot CLI·VS Code가 함께 읽음) |
+| Codex | 프로젝트에 `AGENTS.md`가 없으면 dwookit가 만든 `AGENTS.md`, 팀 `AGENTS.md`가 있으면 `.codex/config.toml`의 `developer_instructions` (Codex는 폴더마다 AGENTS.md 하나만 읽음) | `.codex/hooks.json` |
+| Gemini CLI | dwookit가 만든 `GEMINI.md`가 있을 때만 | 없음 |
+
+- 스킬은 켠 에이전트의 스킬 폴더(`.claude/skills/<이름>/`, `.github/skills/<이름>/`, `.agents/skills/<이름>/`)에 넣습니다. library에 같은 이름이 있으면 개인 것을 넣습니다.
+- 훅 스크립트는 `.claude/hooks/<이름>/`에 한 번만 복사하고, 모든 에이전트의 훅 명령이 그 폴더를 절대 경로로 가리킵니다(훅 JSON의 `${DWOOKIT_HOOK_DIR}`). 차단 훅은 Claude Code·Codex·Copilot이 보내는 입력을 모두 읽고 exit 2로 막습니다(Copilot에는 `permissionDecision: deny`도 냄).
+- Codex는 **신뢰한 프로젝트**에서만 `.codex/`를 읽고, 훅은 처음에 `/hooks`에서 검토·신뢰해야 실행합니다. 프로젝트나 팀의 `.codex/config.toml`·`.codex/hooks.json`이 이미 있으면 건드리지 않습니다.
+- **팀 지침은 건드리지 않습니다**: 커밋된 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/settings.json`, `.github/copilot-instructions.md`, git이 추적하는 모든 파일. 넣은 사본은 git exclude에 더해 `git status`에 보이지 않고, 기본 지침을 끄거나 `uninstall`하면 지웁니다.
+- 창: 기본 지침은 켜고 끄는 체크(연결된 프로젝트는 바로 다시 씀), 내 개인 지침은 켜진 체크(끌 수 없음)로 보여 주고, **개인 지침 폴더 열기**로 `personal/`을 엽니다. 명령: `dwookit.bat personal` (목록), `personal on|off <기본 지침>`, `personal init` (폴더 만들기), `personal path`.
+- `DWOOKIT_PERSONAL`, `DWOOKIT_PACKS` 환경 변수로 위치를 바꿀 수 있습니다.
 
 전체 목록과 계획 중인 도구(정적 분석 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, assist, bridge, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
 

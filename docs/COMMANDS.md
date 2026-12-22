@@ -31,7 +31,7 @@ dwookit의 모든 명령을 도구별로 정리했습니다. 같은 명령을 �
 | `uninstall [--keep-data\|--delete-data] [--force]` (`detach`) | 프로젝트에서 dwookit 파일을 모두 제거 | 닫고 | |
 | `agent [refresh\|status\|on\|off\|use ...]` | AI 에이전트 맥락(`AGENT.md`, `CLAUDE.local.md`, Copilot 지침)과 에이전트별 예약 폴더. `agent use claude gemini`처럼 에이전트 이름만 써도 됨 | 상관없음 | `__dwookit\context\AGENT.md` |
 | `library [list\|add-instruction\|add-skill\|...]` | 여러 프로젝트가 함께 쓰는 지침·스킬 (프로젝트 불필요) | 상관없음 | `<dwookit>\library` |
-| `personal [list\|init\|path]` | 개인 지침: 연결한 모든 프로젝트에 항상 들어가는 내 지침서·스킬·Claude 훅. 개인 위치(`CLAUDE.local.md`, `.claude\settings.local.json`, git에서 숨긴 사본)에만 넣고 팀 파일은 건드리지 않음 (프로젝트 불필요) | 상관없음 | `<dwookit>\personal` |
+| `personal [list\|init\|path\|on <팩>\|off <팩>]` | 개인 지침: 연결한 모든 프로젝트에 항상 들어가는 기본 지침(`packs\best-practice`, PC마다 켜고 끔)과 내 지침서·스킬·훅. Claude Code·Copilot·Codex의 개인 위치(`CLAUDE.local.md`, `.claude\settings.local.json`, `.codex\config.toml`·`hooks.json`, git에서 숨긴 사본)에만 넣고 팀 파일은 건드리지 않음 (프로젝트 불필요) | 상관없음 | `<dwookit>\personal\settings.json` (on/off) |
 | `play [map] [--mode standalone\|pie\|package] [--config C] [--build] [-- 인자]` | 게임 실행(독립 실행, 에디터 PIE, 패키지)과 pid. `play --modes`는 모드별 조건 | pie는 닫고, 나머지 상관없음 | 화면 (pid) |
 | `editor-task <json>` | 에디터 메뉴가 적은 단계를 에디터가 닫힌 뒤 실행하고 다시 엶 (에디터가 시작) | 에디터가 시작 | `__dwookit\data\editor-task.result.json` |
 

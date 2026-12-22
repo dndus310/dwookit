@@ -41,8 +41,10 @@ What a connected project gets for its selection (__dwookit/agent.json: instructi
                      .claude/skills/<name>/ (a copy, with a .dwookit-managed marker)
     GitHub Copilot   .github/instructions/dwookit-<name>.instructions.md (applyTo from the file, else "**")
                      .github/skills/<name>/ (a copy, with a .dwookit-managed marker)
-    Codex            AGENTS.md (lens_agent.py, only when the project has none) names the instruction copies
+    Codex            AGENTS.md (lens_agent.py, only when the project has none) names the instruction copies;
+                     where the project has its own, .codex/config.toml developer_instructions (lens_agent.py)
                      .agents/skills/<name>/ (a copy, with the marker; Codex reads skills only there)
+                     .codex/hooks.json: the personal guidance's hooks (dwookit_personal.py)
     Gemini CLI       GEMINI.md (lens_agent.py, only when the project has none) imports the instruction copies
                      .agents/skills/<name>/ (the same copy as Codex: Gemini reads .agents/skills first)
 
@@ -380,6 +382,8 @@ RESERVED = [
 RESERVED_BY_ID = {k["id"]: k for k in RESERVED}
 CLAUDE_SETTINGS = ".claude/settings.local.json"
 HOOK_STATE = "context/claude-hooks.json"
+CODEX_HOOKS = ".codex/hooks.json"           # Codex reads it in a trusted project (after /hooks review)
+HOOK_DIR_TOKEN = "${DWOOKIT_HOOK_DIR}"      # in a hook command: the absolute path of .claude/hooks/<name>/
 
 
 def _kind_items(base: Path, kind: dict) -> list[Path]:
@@ -579,10 +583,66 @@ def remove_reserved(root: Path, rel: str) -> list[str]:
     return [f"'{rel}' removed from the library (projects keep their copy until their selection changes)"]
 
 
+def hook_sets(f: Path, project: Path) -> dict | None:
+    """The "hooks" of a hook file ({"hooks": {event: [groups]}}), with ${DWOOKIT_HOOK_DIR} in any string replaced by
+    the absolute path of the folder its scripts are copied to (.claude/hooks/<name>/): every agent then finds the script
+    without a variable of its own (Copilot and Codex do not set CLAUDE_PROJECT_DIR). None: not JSON."""
+    try:
+        data = json.loads(f.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    if not isinstance(hooks, dict):
+        return {}
+    folder = Path(os.path.abspath(project / RESERVED_BY_ID["claude-hooks"]["dir"] / f.stem)).as_posix()
+
+    def sub(v):
+        if isinstance(v, str):
+            return v.replace(HOOK_DIR_TOKEN, folder)
+        if isinstance(v, dict):
+            return {k: sub(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [sub(x) for x in v]
+        return v
+    return sub(hooks)
+
+
+def _sync_codex_hooks(project: Path, hook_files: list[Path], tracked, before: set[str]) -> tuple[list[str], list[str]]:
+    """Codex reads hooks from .codex/hooks.json in a trusted project, in the same shape as Claude Code's settings
+    ("hooks": {event: [{matcher, hooks: [{type, command, timeout}]}]}). dwookit writes the file only when the project has
+    none, or has the one dwookit wrote before (in installed.json, and git does not track it); no hooks: dwookit's goes.
+    Returns (notes, paths written)."""
+    notes = []
+    f = project / CODEX_HOOKS
+    ours = CODEX_HOOKS in before and not tracked(CODEX_HOOKS)
+    hooks: dict = {}
+    for hf in hook_files:
+        for event, groups in (hook_sets(hf, project) or {}).items():
+            for g in groups if isinstance(groups, list) else []:
+                if g not in hooks.setdefault(event, []):
+                    hooks[event].append(g)
+    if not hooks:
+        if f.exists() and ours:
+            f.unlink()
+            notes.append(f"{CODEX_HOOKS}: removed")
+            _remove_empty_up(project, f.parent)
+        return notes, []
+    if f.exists() and not ours:
+        notes.append(f"{CODEX_HOOKS} exists and is not dwookit's: left alone (Codex hooks not added)")
+        return notes, []
+    text = json.dumps({"hooks": hooks}, ensure_ascii=False, indent=2) + "\n"
+    if not f.exists() or f.read_text(encoding="utf-8-sig") != text:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8", newline="\n")
+        notes.append(f"{CODEX_HOOKS}: written (Codex runs it in a trusted project after you review it with /hooks)")
+    return notes, [CODEX_HOOKS]
+
+
 def _merge_claude_hooks(project: Path, forge: Path, hook_files: list[Path], tracked) -> tuple[list[str], bool]:
     """Claude Code reads hooks from settings files: the selected hook sets go into .claude/settings.local.json (the
-    local, not committed one). What dwookit added is kept in __dwookit/context/claude-hooks.json so it can take
-    exactly that out again. Returns (notes, whether dwookit created the settings file)."""
+    local, not committed one; GitHub Copilot CLI and VS Code read it too). What dwookit added is kept in
+    __dwookit/context/claude-hooks.json so it can take exactly that out again. Returns (notes, whether dwookit created
+    the settings file)."""
     notes = []
     state_file = forge / HOOK_STATE
     try:
@@ -608,12 +668,11 @@ def _merge_claude_hooks(project: Path, forge: Path, hook_files: list[Path], trac
             del hooks[event]
     added = {}
     for f in hook_files:
-        try:
-            data = json.loads(f.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
+        data = hook_sets(f, project)
+        if data is None:
             notes.append(f"{f.name}: not JSON, skipped")
             continue
-        for event, groups in (data.get("hooks") or {}).items():
+        for event, groups in data.items():
             for g in groups if isinstance(groups, list) else []:
                 if g not in hooks.setdefault(event, []):
                     hooks[event].append(g)
@@ -654,8 +713,11 @@ def sync_reserved(project: Path, forge: Path, files: list[str], targets: list[st
                   common: set[str], extra_hooks: list[Path] | None = None) -> tuple[list[str], list[str]]:
     """Copies the selected reserved items to the same paths in the project (folders created as needed) and removes
     the ones dwookit copied before that are no longer selected. common: what the library's common instructions and
-    skills wrote this time (kept, and their skill folders are not taken twice). extra_hooks: the personal pack's
-    Claude hook files (hooks/<name>.json, scripts in hooks/<name>/), merged like a selected .claude/hooks/<name>.json."""
+    skills wrote this time (kept, and their skill folders are not taken twice). extra_hooks: the personal guidance's
+    hook files (built-in packs and the personal pack: hooks/<name>.json, scripts in hooks/<name>/). Their scripts go to
+    .claude/hooks/<name>/ for any of Claude Code, Copilot and Codex; the sets are merged into
+    .claude/settings.local.json for Claude Code and Copilot (which reads it too) and written to .codex/hooks.json for
+    Codex. A library .claude/hooks/<name>.json stays Claude Code's."""
     notes, installed = [], []
     taken = {p.rstrip("/") for p in common if p.endswith("/")}
     before = _read_installed(forge)
@@ -707,8 +769,9 @@ def sync_reserved(project: Path, forge: Path, files: list[str], targets: list[st
                     dest.write_bytes(data)
                     notes.append(f"{r}: written")
                 installed.append(r)
-    for src in (extra_hooks or []) if "claude" in targets else []:
-        hook_files.append(src)
+    pack_hooks = list(extra_hooks or [])
+    on = set(targets)
+    for src in pack_hooks if on & {"claude", "copilot", "codex"} else []:
         extra, r = src.parent / src.stem, f"{RESERVED_BY_ID['claude-hooks']['dir']}/{src.stem}"
         if not extra.is_dir():
             continue
@@ -722,12 +785,16 @@ def sync_reserved(project: Path, forge: Path, files: list[str], targets: list[st
         if dest.exists():
             shutil.rmtree(dest)
         shutil.copytree(extra, dest, ignore=shutil.ignore_patterns(*SKIP))
-        (dest / MANAGED).write_text("Copied by dwookit from its personal pack; removed by __dwookit.bat uninstall.\n", encoding="utf-8")
+        (dest / MANAGED).write_text("Copied by dwookit from its personal guidance; removed by __dwookit.bat uninstall.\n", encoding="utf-8")
         installed.append(r + "/")
-    hook_notes, created = _merge_claude_hooks(project, forge, hook_files if "claude" in targets else [], tracked)
+    settings_hooks = (hook_files if "claude" in on else []) + (pack_hooks if on & {"claude", "copilot"} else [])
+    hook_notes, created = _merge_claude_hooks(project, forge, settings_hooks, tracked)
     notes += hook_notes
     if created:
         installed.append(CLAUDE_SETTINGS)
+    codex_notes, codex_paths = _sync_codex_hooks(project, pack_hooks if "codex" in on else [], tracked, before)
+    notes += codex_notes
+    installed += codex_paths
     # what dwookit copied before and is no longer selected
     keep = set(installed)
     for r in sorted(before - keep):

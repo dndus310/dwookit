@@ -16,9 +16,10 @@ rem    dwookit.bat ci-bundle ^| ci-install [--bundle zip] ^| ci-start ^| ci-stop
 rem        DwoBuilder (Jenkins on this PC, offline bundle). Per project: __dwookit.bat ci-job / ci-trigger
 rem    dwookit.bat library [list] ^| add-instruction ^<file.md^> ^| add-skill ^<folder^|SKILL.md^|zip^> ^| remove ^<kind^> ^<name^>
 rem        AI instructions and skills for Claude Code, Copilot, Codex and Gemini CLI, per project on connect
-rem    dwookit.bat personal [list] ^| init ^| path
-rem        your personal pack (personal\): instructions, skills and Claude hooks every connected project always gets,
-rem        in personal places only (CLAUDE.local.md, .claude\settings.local.json, git-excluded copies)
+rem    dwookit.bat personal [list] ^| init ^| path ^| on ^<pack^> ^| off ^<pack^>
+rem        personal guidance every connected project always gets: the built-in packs (packs\, e.g. best-practice;
+rem        on/off per PC) and your personal pack (personal\): instructions, skills and hooks for Claude Code, Copilot
+rem        and Codex, in personal places only (CLAUDE.local.md, .claude\settings.local.json, .codex\, git-excluded copies)
 rem    dwookit.bat path [status] ^| on ^| off   Dwo (Dwo.cmd: dwookit commands in any project folder, also while the
 rem        Unreal Editor runs) in every command window: puts this folder in your user PATH or takes it out
 rem ============================================================================
@@ -72,7 +73,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%HOME_DIR%\tools\dwookit.ps
 exit /b %ERRORLEVEL%
 
 :personal
-rem ---- the personal pack every connected project gets (no project needed) ----
+rem ---- the personal guidance every connected project gets (no project needed) ----
 powershell -NoProfile -ExecutionPolicy Bypass -File "%HOME_DIR%\tools\dwookit.ps1" -Command personal -Project "%HOME_DIR%" %2 %3 %4
 exit /b %ERRORLEVEL%
 

@@ -10,9 +10,11 @@
 //     (kKinds, the same table as RESERVED in tools/lens_library.py). Every file found there is listed with a checkbox
 //     and is copied to the same path in the project when applied ('library add --kind', 'library import').
 //   - The library is read again whenever this page is open (files dropped into the folder by hand show up too).
-//   - Personal pack (<dwookit>/personal, tools/dwookit_personal.py): instructions, skills and Claude hooks every
-//     connected project always gets, in personal places only (CLAUDE.local.md, .claude/settings.local.json,
-//     git-excluded copies). Shown as fixed rows; team files (committed CLAUDE.md, AGENTS.md, ...) are never touched.
+//   - Personal guidance (tools/dwookit_personal.py): the built-in packs that ship with dwookit (<dwookit>/packs, e.g.
+//     best-practice; each can be turned off on this PC) and the user's own pack (<dwookit>/personal). Every connected
+//     project always gets them, for Claude Code, Copilot and Codex, in personal places only (CLAUDE.local.md,
+//     .claude/settings.local.json, .codex/config.toml and hooks.json, git-excluded copies). Team files (committed
+//     CLAUDE.md, AGENTS.md, ...) are never touched.
 //   - Uninstall removes everything dwookit put into the project for this (lens_agent.py remove).
 #pragma once
 
@@ -64,8 +66,8 @@ struct Agent
 };
 static const Agent kAgents[] = {
 	{ "claude", "Claude Code", "CLAUDE.local.md에 dwookit 안내와 지침서를 연결하고, 스킬을 .claude/skills에 넣습니다." },
-	{ "copilot", "GitHub Copilot", ".github/instructions에 안내와 지침서를, .github/skills에 스킬을 넣습니다 (VS Code, Visual Studio, JetBrains IDE의 Copilot 채팅)." },
-	{ "codex", "Codex", "프로젝트에 AGENTS.md가 없으면 dwookit 안내를 담아 만들고, 스킬을 .agents/skills에 넣습니다. 커밋된 AGENTS.md는 건드리지 않습니다." },
+	{ "copilot", "GitHub Copilot", ".github/instructions에 안내와 지침서를, .github/skills에 스킬을 넣습니다 (VS Code, Visual Studio, JetBrains IDE의 Copilot 채팅, Copilot CLI). 개인 지침의 훅은 Copilot이 함께 읽는 .claude/settings.local.json에 넣습니다." },
+	{ "codex", "Codex", "프로젝트에 AGENTS.md가 없으면 dwookit 안내를 담아 만들고, 있으면(팀 지침) 건드리지 않고 개인 파일 .codex/config.toml로 알립니다. 스킬은 .agents/skills, 개인 지침의 훅은 .codex/hooks.json에 넣습니다." },
 	{ "gemini", "Gemini CLI", "프로젝트에 GEMINI.md가 없으면 dwookit 안내를 @로 불러오게 만들고, 스킬을 .agents/skills에 넣습니다." },
 };
 
@@ -85,6 +87,14 @@ struct State
 	std::set<std::string> defT = { "claude", "copilot" };   // agents a project gets when connected
 	fs::path personalRoot;               // the personal pack (always applied)
 	std::vector<Item> pInstructions, pSkills, pHooks;   // pHooks: description holds the hook events
+	struct Pack
+	{
+		std::string name, title;         // title: README.md's first heading
+		bool on = true;                  // off: <personal>/settings.json {"packs": {"<name>": false}}
+		std::vector<Item> instructions, skills, hooks;
+	};
+	fs::path packsRoot;                  // built-in packs that ship with dwookit
+	std::vector<Pack> packs;
 	double scannedAt = -100;
 	bool wasRunning = false;
 	// connected project: what it has (agent.json) and the edit in progress
@@ -116,6 +126,14 @@ static fs::path PersonalRoot(const App& app)
 	DWORD n = GetEnvironmentVariableW(L"DWOOKIT_PERSONAL", buf, 1024);
 	if (n > 0 && n < 1024) return fs::path(buf);
 	return app.home / "personal";
+}
+
+static fs::path PacksRoot(const App& app)
+{
+	wchar_t buf[1024];
+	DWORD n = GetEnvironmentVariableW(L"DWOOKIT_PACKS", buf, 1024);
+	if (n > 0 && n < 1024) return fs::path(buf);
+	return app.home / "packs";
 }
 
 // Front matter value (key: value, quotes stripped) and the body after it.
@@ -342,48 +360,74 @@ static void Scan(App& app, bool force)
 	std::sort(s.instructions.begin(), s.instructions.end(), byName);
 	std::sort(s.skills.begin(), s.skills.end(), byName);
 
-	// the personal pack: same names as tools/dwookit_personal.py collect() accepts
+	// personal guidance: the built-in packs and the personal pack, same names as tools/dwookit_personal.py collect()
+	auto scanPack = [&](const fs::path& pr, std::vector<Item>& ins, std::vector<Item>& sks, std::vector<Item>& hks) {
+		ins.clear();
+		sks.clear();
+		hks.clear();
+		if (fs::is_directory(pr / "instructions", ec))
+			for (auto& e : fs::directory_iterator(pr / "instructions", ec))
+			{
+				if (!e.is_regular_file(ec) || e.path().extension() != ".md") continue;
+				std::string body, text = ReadText(e.path());
+				Item it;
+				it.name = PathUtf8(e.path().stem());
+				it.description = FrontValue(text, "description", &body);
+				if (it.description.empty()) it.description = FirstLine(body, false);
+				ins.push_back(it);
+			}
+		if (fs::is_directory(pr / "skills", ec))
+			for (auto& e : fs::directory_iterator(pr / "skills", ec))
+			{
+				if (!e.is_directory(ec) || !fs::exists(e.path() / "SKILL.md", ec)) continue;
+				std::string body, text = ReadText(e.path() / "SKILL.md");
+				Item it;
+				it.name = PathUtf8(e.path().filename());
+				it.description = FrontValue(text, "description", &body);
+				if (it.description.empty()) it.description = FirstLine(body, false);
+				sks.push_back(it);
+			}
+		if (fs::is_directory(pr / "hooks", ec))
+			for (auto& e : fs::directory_iterator(pr / "hooks", ec))
+			{
+				if (!e.is_regular_file(ec) || e.path().extension() != ".json") continue;
+				Item it;
+				it.name = PathUtf8(e.path().stem());
+				json h = ReadJson(e.path()).value_or(json::object());
+				if (h.is_object() && h.contains("hooks") && h["hooks"].is_object())
+					for (auto& ev : h["hooks"].items()) it.description += (it.description.empty() ? "" : ", ") + ev.key();
+				hks.push_back(it);
+			}
+		std::sort(ins.begin(), ins.end(), byName);
+		std::sort(sks.begin(), sks.end(), byName);
+		std::sort(hks.begin(), hks.end(), byName);
+	};
 	s.personalRoot = PersonalRoot(app);
-	s.pInstructions.clear();
-	s.pSkills.clear();
-	s.pHooks.clear();
-	fs::path pr = s.personalRoot;
-	if (fs::is_directory(pr / "instructions", ec))
-		for (auto& e : fs::directory_iterator(pr / "instructions", ec))
+	scanPack(s.personalRoot, s.pInstructions, s.pSkills, s.pHooks);
+	s.packsRoot = PacksRoot(app);
+	s.packs.clear();
+	json psettings = ReadJson(s.personalRoot / "settings.json").value_or(json::object());
+	const json& off = Obj(psettings, "packs");
+	if (fs::is_directory(s.packsRoot, ec))
+		for (auto& e : fs::directory_iterator(s.packsRoot, ec))
 		{
-			if (!e.is_regular_file(ec) || e.path().extension() != ".md") continue;
-			std::string body, text = ReadText(e.path());
-			Item it;
-			it.name = PathUtf8(e.path().stem());
-			it.description = FrontValue(text, "description", &body);
-			if (it.description.empty()) it.description = FirstLine(body, false);
-			s.pInstructions.push_back(it);
+			if (!e.is_directory(ec)) continue;
+			State::Pack p;
+			p.name = PathUtf8(e.path().filename());
+			p.on = !(off.is_object() && off.contains(p.name) && off[p.name].is_boolean() && !off[p.name].get<bool>());
+			std::string readme = ReadText(e.path() / "README.md");
+			for (size_t at = 0; at < readme.size();)
+			{
+				size_t nl = readme.find('\n', at);
+				std::string line = readme.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+				if (line.rfind("# ", 0) == 0) { p.title = line.substr(2); break; }
+				if (nl == std::string::npos) break;
+				at = nl + 1;
+			}
+			scanPack(e.path(), p.instructions, p.skills, p.hooks);
+			s.packs.push_back(p);
 		}
-	if (fs::is_directory(pr / "skills", ec))
-		for (auto& e : fs::directory_iterator(pr / "skills", ec))
-		{
-			if (!e.is_directory(ec) || !fs::exists(e.path() / "SKILL.md", ec)) continue;
-			std::string body, text = ReadText(e.path() / "SKILL.md");
-			Item it;
-			it.name = PathUtf8(e.path().filename());
-			it.description = FrontValue(text, "description", &body);
-			if (it.description.empty()) it.description = FirstLine(body, false);
-			s.pSkills.push_back(it);
-		}
-	if (fs::is_directory(pr / "hooks", ec))
-		for (auto& e : fs::directory_iterator(pr / "hooks", ec))
-		{
-			if (!e.is_regular_file(ec) || e.path().extension() != ".json") continue;
-			Item it;
-			it.name = PathUtf8(e.path().stem());
-			json h = ReadJson(e.path()).value_or(json::object());
-			if (h.is_object() && h.contains("hooks") && h["hooks"].is_object())
-				for (auto& ev : h["hooks"].items()) it.description += (it.description.empty() ? "" : ", ") + ev.key();
-			s.pHooks.push_back(it);
-		}
-	std::sort(s.pInstructions.begin(), s.pInstructions.end(), byName);
-	std::sort(s.pSkills.begin(), s.pSkills.end(), byName);
-	std::sort(s.pHooks.begin(), s.pHooks.end(), byName);
+	std::sort(s.packs.begin(), s.packs.end(), [](const State::Pack& a, const State::Pack& b) { return a.name < b.name; });
 
 	json lib = ReadJson(root / "library.json").value_or(json::object());
 	const json& d = Obj(lib, "defaults");
@@ -617,16 +661,22 @@ static void AgentCheckboxes(App& app, bool connected)
 	}
 }
 
-// The personal pack: fixed rows (always applied to every connected project), where each goes, and its folder.
+// Personal guidance: the built-in packs (a switch each: on for every connected project unless turned off on this PC)
+// and the user's own pack (fixed rows: always applied), where each item goes for each agent, and the personal folder.
 static void DrawPersonal(App& app)
 {
 	State& s = St();
+	bool idle = !app.runner.running;
+	bool connected = app.hasUProject && app.attached;
 	int n = (int)(s.pInstructions.size() + s.pSkills.size() + s.pHooks.size());
+	for (auto& p : s.packs)
+		if (p.on) n += (int)(p.instructions.size() + p.skills.size() + p.hooks.size());
 	SectionHeader(Fmt("개인 지침 (%d)", n).c_str());
 	ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
-	TextDim("연결한 모든 프로젝트에 항상 적용되는 내 지침서·스킬·훅입니다. 개인 위치(CLAUDE.local.md, .claude/settings.local.json, "
-	        "git에서 숨긴 사본)에만 넣고, 팀 지침(커밋된 CLAUDE.md, AGENTS.md, GEMINI.md, .claude/settings.json, "
-	        ".github/copilot-instructions.md)은 건드리지 않습니다.");
+	TextDim("연결한 모든 프로젝트에 항상 들어가는 지침서·스킬·훅입니다. dwookit 기본 지침과 내 개인 지침이 함께 들어가고, "
+	        "Claude Code, GitHub Copilot, Codex가 읽는 개인 위치(CLAUDE.local.md, .claude/settings.local.json, .codex/config.toml, "
+	        ".codex/hooks.json, git에서 숨긴 사본)에만 넣습니다. 팀 지침(커밋된 CLAUDE.md, AGENTS.md, GEMINI.md, "
+	        ".claude/settings.json, .github/copilot-instructions.md)은 건드리지 않습니다.");
 	ImGui::PopTextWrapPos();
 	if (ImGui::Button(ICON_FOLDER "  개인 지침 폴더 열기"))
 	{
@@ -635,10 +685,14 @@ static void DrawPersonal(App& app)
 		OpenWithShell(s.personalRoot);
 		s.scannedAt = -100;
 	}
-	Tooltip(("개인 지침 폴더: " + PathUtf8(s.personalRoot) + "\ninstructions/<이름>.md: 지침서 · skills/<이름>/SKILL.md: 스킬 · hooks/<이름>.json: Claude Code 훅"
+	Tooltip(("개인 지침 폴더: " + PathUtf8(s.personalRoot) + "\ninstructions/<이름>.md: 지침서 · skills/<이름>/SKILL.md: 스킬 · hooks/<이름>.json: 훅 (Claude Code 형식)"
+	         "\n기본 지침과 같은 이름의 훅·스킬을 두면 이쪽이 대신 들어갑니다."
 	         "\n바꾼 내용은 다음에 AI 안내를 다시 쓸 때(연결, 업데이트, 분석, 이 탭의 적용) 프로젝트에 반영됩니다."
 	         "\n명령: personal").c_str());
 	ImGui::Dummy(ImVec2(0, S(2)));
+	const char* whereI = "Claude Code: CLAUDE.local.md · Copilot: .github/instructions · Codex: AGENTS.md, 팀 AGENTS.md가 있으면 .codex/config.toml";
+	const char* whereS = "에이전트 스킬 폴더 (git에서 숨김)";
+	const char* whereH = "Claude Code·Copilot: .claude/settings.local.json · Codex: .codex/hooks.json";
 	auto row = [](const char* kind, const Item& it, const char* where) {
 		bool on = true;
 		ImGui::BeginDisabled();
@@ -647,13 +701,48 @@ static void DrawPersonal(App& app)
 		ImGui::SameLine();
 		ImGui::AlignTextToFramePadding();
 		TextBold(std::string(kind) + " · " + it.name);
+		Tooltip(where);
 		ImGui::SameLine(0, S(10));
-		TextDim(it.description.empty() ? std::string(where) : it.description + " · " + where);
+		TextDim(it.description.empty() ? std::string(where) : it.description);
 	};
-	for (auto& it : s.pInstructions) row("지침서", it, "CLAUDE.local.md에서 불러옴");
-	for (auto& it : s.pSkills) row("스킬", it, "에이전트 스킬 폴더 (git에서 숨김)");
-	for (auto& it : s.pHooks) row("훅", it, ".claude/settings.local.json");
-	if (!n) TextDim("개인 지침이 없습니다. 폴더의 instructions, skills, hooks에 파일을 넣으면 모든 프로젝트에 항상 적용됩니다.");
+
+	// built-in packs: a switch each
+	for (auto& p : s.packs)
+	{
+		ImGui::PushID(p.name.c_str());
+		bool on = p.on;
+		ImGui::BeginDisabled(!idle);
+		if (ImGui::Checkbox("##pack", &on))
+		{
+			app.Run(std::string("personal ") + (on ? "on " : "off ") + p.name);
+			if (connected) app.Run("agent refresh");
+			s.scannedAt = -100;
+		}
+		ImGui::EndDisabled();
+		Tooltip(("dwookit에 들어 있는 기본 지침입니다. 끄면 이 PC에서 연결한 모든 프로젝트에서 빠집니다 (다음에 AI 안내를 다시 쓸 때, 연결된 프로젝트는 바로)."
+		         "\n폴더: " + PathUtf8(s.packsRoot / fs::u8path(p.name)) + "\n명령: personal on|off " + p.name).c_str());
+		ImGui::SameLine();
+		ImGui::AlignTextToFramePadding();
+		TextBold("기본 지침 · " + p.name);
+		ImGui::SameLine(0, S(10));
+		TextDim(p.on ? (p.title.empty() ? std::string("켜짐") : p.title) : std::string("꺼짐: 프로젝트에 넣지 않습니다"));
+		if (p.on)
+		{
+			ImGui::Indent(S(24));
+			for (auto& it : p.instructions) row("지침서", it, whereI);
+			for (auto& it : p.skills) row("스킬", it, whereS);
+			for (auto& it : p.hooks) row("훅", it, whereH);
+			ImGui::Unindent(S(24));
+		}
+		ImGui::PopID();
+	}
+
+	// the user's own pack: always applied
+	for (auto& it : s.pInstructions) row("지침서", it, whereI);
+	for (auto& it : s.pSkills) row("스킬", it, whereS);
+	for (auto& it : s.pHooks) row("훅", it, whereH);
+	if (s.pInstructions.empty() && s.pSkills.empty() && s.pHooks.empty())
+		TextDim("내 개인 지침이 없습니다. 폴더의 instructions, skills, hooks에 파일을 넣으면 모든 프로젝트에 항상 적용됩니다.");
 }
 
 // The project page before connecting: which agents get dwookit's guidance and the installed tools' skills.

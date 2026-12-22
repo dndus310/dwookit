@@ -120,7 +120,17 @@
       "status": "ready",
       "command": "personal",
       "invocation": "tools/dwookit_personal.py; added to every project's selection by lens_agent.py write (connect, update, analyze, bp export, agent use, tool install|update|remove). Window: 홈 › AI 지침·스킬 › 개인 지침",
-      "output": "CLAUDE.local.md block imports __dwookit/context/instructions/personal-<name>.md; .github/instructions/dwookit-personal-<name>.instructions.md (Copilot); skills in the agents' skill folders; hooks merged into .claude/settings.local.json with scripts in .claude/hooks/<name>/ (all git-excluded). Never CLAUDE.md, AGENTS.md/GEMINI.md that are not dwookit's, .claude/settings.json, .github/copilot-instructions.md or tracked files"
+      "output": "CLAUDE.local.md block imports __dwookit/context/instructions/personal-<name>.md; .github/instructions/dwookit-personal-<name>.instructions.md (Copilot); Codex: dwookit's AGENTS.md, or .codex/config.toml developer_instructions where the project has its own AGENTS.md; skills in the agents' skill folders; hooks merged into .claude/settings.local.json (Claude Code, Copilot) and written to .codex/hooks.json (Codex), scripts in .claude/hooks/<name>/ (all git-excluded). Never CLAUDE.md, AGENTS.md/GEMINI.md that are not dwookit's, .claude/settings.json, .github/copilot-instructions.md, a .codex file that is not dwookit's, or tracked files"
+    },
+    {
+      "id": "agent-best-practice-pack",
+      "tool": "forge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "personal",
+      "invocation": "packs/best-practice (ships with dwookit; summary of shanraisshan/claude-code-best-practice, source.json holds the reviewed commit). Applied with the personal pack on every agent write; personal off|on best-practice turns it off or on for this PC. Window: 홈 › AI 지침·스킬 › 개인 지침 › 기본 지침",
+      "output": "Instruction principles (CLAUDE.local.md import, .github/instructions/dwookit-best-practice-principles.instructions.md, Codex AGENTS.md or .codex/config.toml); hooks dwookit-guard (blocks rm -rf, Remove-Item -Recurse -Force, rd /s, git push --force, git reset --hard, git clean -f for Claude Code, Copilot and Codex) and dwookit-format (clang-format on edited C++ when the project has .clang-format) in .claude/settings.local.json and .codex/hooks.json, scripts in .claude/hooks/. Personal places only, never team files"
     },
     {
       "id": "asset-reference-scan",
@@ -925,8 +935,8 @@
     {
       "tool": "forge",
       "command": "personal",
-      "usage": "personal [list|init|path]",
-      "summary": "Your personal pack (<dwookit>\\personal): instructions, skills and Claude hooks every connected project always gets, in personal places only (CLAUDE.local.md, .claude/settings.local.json, git-excluded copies); team files are never touched (no project needed)."
+      "usage": "personal [list|init|path|on <pack>|off <pack>]",
+      "summary": "Personal guidance every connected project always gets: the built-in packs (<dwookit>\\packs, e.g. best-practice; on|off per PC) and your personal pack (<dwookit>\\personal). Instructions, skills and hooks for Claude Code, Copilot and Codex, in personal places only (CLAUDE.local.md, .claude/settings.local.json, .codex/config.toml and hooks.json, git-excluded copies); team files are never touched (no project needed)."
     },
     {
       "tool": "forge",

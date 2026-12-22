@@ -1,0 +1,25 @@
+{
+  "repo": "shanraisshan/claude-code-best-practice",
+  "branch": "main",
+  "lastReviewedCommit": "1e4fd2a32ce7551261d559ae39fe5c0e787daeb9",
+  "reviewedAt": "2026-12-23",
+  "watch": [
+    "best-practice/",
+    "reports/claude-global-vs-project-settings.md",
+    "reports/claude-agent-memory.md",
+    "reports/claude-skills-for-larger-mono-repos.md",
+    "reports/claude-usage-and-rate-limits.md",
+    "reports/why-harness-is-important.md",
+    "reports/claude-agent-command-skill.md",
+    "tips/",
+    "CLAUDE.md",
+    ".claude/settings.json",
+    ".mcp.json",
+    ".claude/rules/",
+    "README.md"
+  ],
+  "contents": {
+    "instructions": ["principles"],
+    "hooks": ["dwookit-guard", "dwookit-format"]
+  }
+}

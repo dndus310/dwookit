@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|apply_patch|edit|create",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,runpy;p=os.path.join(r'${DWOOKIT_HOOK_DIR}','format.py');os.path.isfile(p) and runpy.run_path(p,run_name='__main__')\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

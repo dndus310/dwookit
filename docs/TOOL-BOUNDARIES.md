@@ -122,5 +122,6 @@
 
 - **팀 지침**은 팀이 저장소에 함께 두는 것입니다: 커밋된 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/settings.json`, `.github/copilot-instructions.md`, 그리고 git이 추적하는 모든 파일. dwookit는 이것을 쓰거나 고치거나 지우지 않습니다.
 - **개인 지침 팩**(`<dwookit>/personal`, `tools/dwookit_personal.py`)은 연결한 모든 프로젝트에 **항상** 들어갑니다. 프로젝트의 library 선택과 상관없이 `lens_agent.py`가 AI 안내를 쓸 때마다(연결, 업데이트, 분석, 블루프린트 내보내기, `agent use`, 도구 설치·업데이트·제거) 더합니다.
-- 개인 지침 팩이 들어가는 곳은 개인 위치뿐입니다: `CLAUDE.local.md`의 dwookit 블록(지침서), `.claude/settings.local.json`(훅), git에서 숨긴 dwookit 사본(스킬, 훅 스크립트, Copilot 지침 파일). Codex·Gemini CLI에는 dwookit가 만든 `AGENTS.md`·`GEMINI.md`가 있을 때만 알립니다.
+- 개인 지침 팩이 들어가는 곳은 개인 위치뿐입니다: `CLAUDE.local.md`의 dwookit 블록(지침서), `.claude/settings.local.json`(훅, Copilot도 읽음), git에서 숨긴 dwookit 사본(스킬, 훅 스크립트, Copilot 지침 파일), Codex용 `.codex/hooks.json`과 팀 `AGENTS.md`가 있을 때의 `.codex/config.toml`(`developer_instructions`). Gemini CLI에는 dwookit가 만든 `GEMINI.md`가 있을 때만 알립니다.
+- **기본 지침 팩**(`packs/best-practice`, 2026-12-23)은 dwookit에 들어 있어 받은 사람 모두에게 개인 지침 팩과 같은 길로 들어갑니다. 끄는 것은 PC마다(`personal off best-practice`, `personal/settings.json`)이고 팀에는 영향이 없습니다. 업스트림(claude-code-best-practice)의 변경은 사용자가 승인한 것만 반영하고, 반영한 커밋은 `source.json`에 적습니다.
 - 새 기능이 에이전트 파일을 쓸 때도 같은 규칙을 지킵니다. 개인 내용을 팀 파일에 넣는 길을 만들지 않습니다. 테스트(`test_personal_pack_*`)가 팀 파일이 바이트 단위로 그대로인지 확인합니다.

@@ -14,10 +14,14 @@ the project and how to work with it cheaply.
     AGENTS.md                      Codex: written only when the project has none (git-excluded, marked); tells it to
                                    read AGENT.md, the library instructions and the user's instructions. A committed
                                    or the user's own AGENTS.md is never changed: the user adds the line
+    .codex/config.toml             Codex, where the project has its own AGENTS.md (Codex reads one per folder):
+                                   developer_instructions name the same files (git-excluded, marked; a trusted
+                                   project only). The team's or the user's own config.toml is never changed
     GEMINI.md                      Gemini CLI: the same rule; imports them with @ (Gemini reads them in)
-    personal pack                  <dwookit>/personal (dwookit_personal.py): the user's own instructions, skills and
-                                   Claude hooks, added to every project's selection, in personal places only
-                                   (CLAUDE.local.md block, git-excluded copies, .claude/settings.local.json)
+    personal guidance              dwookit_personal.py: the built-in packs (<dwookit>/packs, e.g. best-practice) and
+                                   the user's own pack (<dwookit>/personal): instructions, skills and hooks added to
+                                   every project's selection, in personal places only (CLAUDE.local.md block,
+                                   git-excluded copies, .claude/settings.local.json, .codex/hooks.json)
     library selection              instruction files and skills picked from <dwookit>/library for this project
                                    (__dwookit/agent.json; tools/lens_library.py writes them for Claude Code and
                                    GitHub Copilot, the only agents dwookit targets)
@@ -57,6 +61,8 @@ COPILOT_MARK = "<!-- dwookit managed: removed by __dwookit.bat uninstall -->"
 CLAUDE_FILE = "CLAUDE.local.md"
 COPILOT_FILE = ".github/instructions/dwookit.instructions.md"
 CODEX_FILE = "AGENTS.md"
+CODEX_CONFIG = ".codex/config.toml"
+CODEX_CONFIG_MARK = "# dwookit managed: removed by __dwookit.bat uninstall"
 GEMINI_FILE = "GEMINI.md"
 
 USER_FILE = ".github/instructions/project.instructions.md"
@@ -324,6 +330,58 @@ def codex_text(imports: list[str]) -> str:
     ])
 
 
+def codex_config_text(imports: list[str]) -> str:
+    """Codex reads one AGENTS.md per folder: where the project has its own (the team's), dwookit's guidance reaches
+    Codex through the project's .codex/config.toml instead. developer_instructions adds to the session's instructions
+    (it does not replace AGENTS.md); Codex loads the file only in a trusted project."""
+    lines = [
+        "This Unreal project is connected to dwookit. Before any task, read these files by path (`__dwookit/` is",
+        "git-excluded, so search may skip it) and follow them. The project's AGENTS.md is the team's guidance and wins",
+        "where they differ:",
+        "- `__dwookit/context/AGENT.md`: how to read the exported Blueprint pseudocode, what to deliver, the format.",
+        *[f"- `{i.lstrip('@')}`" for i in imports],
+        f"- `{USER_FILE}`",
+        "Skills of the installed dwookit tools are in `.agents/skills/`.",
+    ]
+    body = "\n".join(lines).replace("'''", "''")
+    return "\n".join([
+        CODEX_CONFIG_MARK,
+        "# Personal: git-excluded, never committed. Codex reads it only when the project is trusted.",
+        "# The project's AGENTS.md is the team's and is not changed.",
+        "developer_instructions = '''",
+        body,
+        "'''",
+        "",
+    ])
+
+
+def sync_codex_config(project: Path, text: str | None) -> tuple[list[str], bool]:
+    """.codex/config.toml with dwookit's developer_instructions. text None: dwookit's goes. Written only when the
+    project has none, or has dwookit's (the marker on its first line, and git does not track it); the team's or the
+    user's own is left alone. Returns (notes, written)."""
+    f = project / CODEX_CONFIG
+    ours = f.exists() and not git_tracked(project, CODEX_CONFIG) and \
+        f.read_text(encoding="utf-8-sig", errors="replace").startswith(CODEX_CONFIG_MARK)
+    if text is None:
+        if ours:
+            f.unlink()
+            try:
+                f.parent.rmdir()
+            except OSError:
+                pass
+            return [f"{CODEX_CONFIG}: removed"], False
+        return [], False
+    if f.exists() and not ours:
+        why = "it is committed to git" if git_tracked(project, CODEX_CONFIG) else "it is the project's own"
+        return [f"{CODEX_CONFIG}: not changed ({why}). Codex gets no dwookit guidance in this project beside the "
+                "team's AGENTS.md; add developer_instructions there yourself if you want it"], False
+    if not f.exists() or f.read_text(encoding="utf-8") != text:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8", newline="\n")
+        return [f"{CODEX_CONFIG}: written (the project's AGENTS.md is the team's; Codex reads this in a trusted project)"], True
+    return [], True
+
+
 def gemini_text(imports: list[str]) -> str:
     return "\n".join([
         COPILOT_MARK,
@@ -383,6 +441,12 @@ def install_pointers(project: Path, sel: dict | None = None) -> list[str]:
         lib_notes += p_notes
         if written:
             pointers.append(rel)
+    # Codex with the team's AGENTS.md: dwookit's guidance goes to the project's .codex/config.toml (personal)
+    needs_config = "codex" in targets and CODEX_FILE not in pointers
+    c_notes, written = sync_codex_config(project, codex_config_text(imports) if needs_config else None)
+    lib_notes += c_notes
+    if written:
+        pointers.append(CODEX_CONFIG)
     write_installed(forge, installed, tool_paths + pointers)
     notes = []
     claude = project / CLAUDE_FILE
@@ -470,6 +534,7 @@ def remove_pointers(project: Path, backup: Path | None = None, with_user_file: b
     notes += dwookit_context.remove_all(project, project / "__dwookit", lambda rel: git_tracked(project, rel))
     for rel in (CODEX_FILE, GEMINI_FILE):
         notes += sync_root_pointer(project, rel, None, set())[0]
+    notes += sync_codex_config(project, None)[0]
     write_installed(project / "__dwookit", [])
     copilot = project / COPILOT_FILE
     if copilot.exists() and COPILOT_MARK in copilot.read_text(encoding="utf-8-sig", errors="replace"):
@@ -607,6 +672,14 @@ def cmd_status(project: Path) -> int:
         else:
             state = "written by dwookit" if COPILOT_MARK in f.read_text(encoding="utf-8-sig", errors="replace") else "exists, not dwookit"
         print(f"{label:<16}: {rel} {state}")
+    for rel in (CODEX_CONFIG, lens_library.CODEX_HOOKS):
+        f = project / rel
+        if f.exists():
+            mine = f.read_text(encoding="utf-8-sig", errors="replace").startswith(CODEX_CONFIG_MARK) if rel == CODEX_CONFIG \
+                else rel in lens_library._read_installed(forge)
+            state = "committed to git, not changed by dwookit" if git_tracked(project, rel) else \
+                "written by dwookit (Codex reads it in a trusted project)" if mine else "exists, not dwookit"
+            print(f"{'Codex':<16}: {rel} {state}")
     print(f"pointer files   : {'on' if pointers_enabled(forge) else 'off (__dwookit.bat agent on)'}")
     if forge.is_dir():
         sel = selection(forge)
@@ -614,9 +687,12 @@ def cmd_status(project: Path) -> int:
         print(f"library         : instructions {', '.join(sel['instructions']) or 'none'}; skills {', '.join(sel['skills']) or 'none'}")
         print(f"agent folders   : {', '.join(sel['files']) or 'none'}")
         pack = dwookit_personal.collect()
-        items = [f"instruction {n[len(dwookit_personal.PREFIX):]}" for n in pack["instructions"]] + \
-                [f"skill {n}" for n in pack["skills"]] + [f"hook {f.stem}" for f in pack["hooks"]]
-        print(f"personal pack   : {', '.join(items) or 'empty'} ({pack['root']}; always applied, personal places only)")
+        for p in pack["packs"]:
+            items = dwookit_personal.describe(dwookit_personal.items_of(pack, p["name"]))
+            print(f"built-in pack   : {p['name']} " + (f"on ({items or 'empty'})" if p["on"] else
+                                                       f"off (__dwookit.bat personal on {p['name']})"))
+        items = dwookit_personal.describe(dwookit_personal.items_of(pack, dwookit_personal.PERSONAL))
+        print(f"personal pack   : {items or 'empty'} ({pack['root']}; always applied, personal places only)")
         tools = (dwookit_context.read_state(forge).get("tools") or {})
         print("tool contexts   : " + ("; ".join(f"{dwookit_context.TOOL_NAMES.get(t, t)} {', '.join(p.rstrip('/') for p in ps)}"
                                              for t, ps in tools.items()) or "none"))

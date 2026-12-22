@@ -28,6 +28,9 @@ os.environ["DWOOKIT_AGENTS"] = "claude,copilot"
 # (a folder that does not exist), except where a test sets its own.
 NO_PERSONAL = str(ROOT / "tests" / "fixtures" / "no-personal-pack")
 os.environ["DWOOKIT_PERSONAL"] = NO_PERSONAL
+# The built-in packs (<dwookit>/packs, e.g. best-practice) go in too: none in the tests, except BuiltinPackTests.
+NO_PACKS = str(ROOT / "tests" / "fixtures" / "no-builtin-packs")
+os.environ["DWOOKIT_PACKS"] = NO_PACKS
 
 import lens_analyze as analyze  # noqa: E402
 import lens_behaviors as behaviors  # noqa: E402
@@ -2267,6 +2270,242 @@ class PersonalPackTests(LibraryCase):
             self.assertIn(needle, gui)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("### 개인 지침", readme)
+
+
+class BuiltinPackTests(LibraryCase):
+    """packs/best-practice ships with dwookit: every connected project gets it with the personal pack, for Claude Code,
+    GitHub Copilot and Codex, in personal places only; the team's files are never touched."""
+
+    TEAM = PersonalPackTests.TEAM
+    PACK = ROOT / "packs" / "best-practice"
+
+    def setUp(self):
+        super().setUp()
+        self.personal = self.tmp / "personal"
+        os.environ["DWOOKIT_PERSONAL"] = str(self.personal)
+        os.environ["DWOOKIT_PACKS"] = str(ROOT / "packs")
+
+    def tearDown(self):
+        os.environ["DWOOKIT_PERSONAL"] = NO_PERSONAL
+        os.environ["DWOOKIT_PACKS"] = NO_PACKS
+        super().tearDown()
+
+    def commit_team_files(self, team=None):
+        team = team if team is not None else self.TEAM
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        for rel, text in team.items():
+            write(self.project / rel, text)
+        if team:
+            subprocess.run(["git", "-C", str(self.project), "add", *team], check=True)
+            subprocess.run(["git", "-C", str(self.project), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                            "-m", "team"], check=True)
+        return {rel: (self.project / rel).read_bytes() for rel in team}
+
+    def use(self, targets="claude,copilot,codex,gemini"):
+        import lens_agent
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(lens_agent.main(["use", "--project", str(self.project), "--targets", targets]), 0)
+        return out.getvalue()
+
+    def hook_command(self, rel, event):
+        data = json.loads((self.project / rel).read_text(encoding="utf-8"))
+        return data["hooks"][event][0]["hooks"][0]["command"]
+
+    def run_hook(self, command, payload):
+        """The hook command as an agent runs it: through the shell, the payload on stdin."""
+        data = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+        return subprocess.run(command, shell=True, input=data, capture_output=True, timeout=60)
+
+    def test_the_pack_ships_with_dwookit_and_is_on_until_turned_off(self):
+        import dwookit_personal
+        self.assertNotIn("packs/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+        source = json.loads((self.PACK / "source.json").read_text(encoding="utf-8"))
+        self.assertEqual(source["repo"], "shanraisshan/claude-code-best-practice")
+        self.assertRegex(source["lastReviewedCommit"], r"^[0-9a-f]{40}$")
+        pack = dwookit_personal.collect()
+        self.assertEqual([(p["name"], p["on"]) for p in pack["packs"]], [("best-practice", True)])
+        self.assertEqual(list(pack["instructions"]), ["best-practice-principles"])
+        self.assertEqual(sorted(f.stem for f in pack["hooks"]), ["dwookit-format", "dwookit-guard"])
+        self.assertEqual(sorted(source["contents"]["hooks"]), sorted(f.stem for f in pack["hooks"]))
+        self.assertEqual(pack["notes"], [])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(dwookit_personal.main(["off", "best-practice"]), 0)
+        self.assertEqual(json.loads((self.personal / "settings.json").read_text(encoding="utf-8")), {"packs": {"best-practice": False}})
+        pack = dwookit_personal.collect()
+        self.assertEqual((pack["packs"][0]["on"], pack["instructions"], pack["hooks"]), (False, {}, []))
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(dwookit_personal.main(["list", "--json"]), 0)
+        self.assertFalse(json.loads(out.getvalue().split("\n", 1)[1])["packs"][0]["on"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(dwookit_personal.main(["on", "best-practice"]), 0)
+        self.assertFalse((self.personal / "settings.json").exists())
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(dwookit_personal.main(["off", "no-such-pack"]), 1)
+
+    def test_every_agent_gets_it_in_personal_places_only(self):
+        import lens_agent
+        team = self.commit_team_files()
+        notes = self.use()
+        p = self.project
+        # Claude Code: the CLAUDE.local.md block imports the instruction copy
+        self.assertIn("@__dwookit/context/instructions/best-practice-principles.md", (p / "CLAUDE.local.md").read_text(encoding="utf-8"))
+        self.assertIn("되돌리기 어려운 명령", (self.forge / "context" / "instructions" / "best-practice-principles.md").read_text(encoding="utf-8"))
+        # GitHub Copilot: a git-excluded instruction file for every path
+        copilot = (p / ".github" / "instructions" / "dwookit-best-practice-principles.instructions.md").read_text(encoding="utf-8")
+        self.assertTrue(copilot.startswith('---\napplyTo: "**"\n'), copilot[:80])
+        self.assertIn("되돌리기 어려운 명령", copilot)
+        # Codex: the team's AGENTS.md stays; .codex/config.toml (dwookit's) names the copies
+        config = (p / ".codex" / "config.toml").read_text(encoding="utf-8")
+        self.assertTrue(config.startswith(lens_agent.CODEX_CONFIG_MARK))
+        try:
+            import tomllib
+            dev = tomllib.loads(config)["developer_instructions"]
+        except ImportError:                       # Python before 3.11
+            dev = config
+        self.assertIn("`__dwookit/context/instructions/best-practice-principles.md`", dev)
+        self.assertIn("AGENTS.md is the team's guidance", dev)
+        self.assertIn(".codex/config.toml: written", notes)
+        # hooks: one copy of the scripts, an absolute path in every agent's hook file
+        hook_dir = Path(os.path.abspath(p / ".claude" / "hooks" / "dwookit-guard")).as_posix()
+        for rel in (".claude/settings.local.json", ".codex/hooks.json"):
+            cmd = self.hook_command(rel, "PreToolUse")
+            self.assertIn(hook_dir, cmd, rel)
+            self.assertNotIn("${DWOOKIT_HOOK_DIR}", (p / rel).read_text(encoding="utf-8"), rel)
+            self.assertIn("format.py", self.hook_command(rel, "PostToolUse"), rel)
+        self.assertTrue((p / ".claude" / "hooks" / "dwookit-guard" / "guard.py").exists())
+        self.assertTrue((p / ".claude" / "hooks" / "dwookit-format" / ".dwookit-managed").exists())
+        paths = json.loads((self.forge / "context" / "installed.json").read_text(encoding="utf-8"))["paths"]
+        for rel in (".codex/config.toml", ".codex/hooks.json", ".claude/settings.local.json", ".claude/hooks/dwookit-guard/",
+                    ".github/instructions/dwookit-best-practice-principles.instructions.md"):
+            self.assertIn(rel, paths)                                   # git-excluded, removed on uninstall
+        for rel, data in team.items():
+            self.assertEqual((p / rel).read_bytes(), data, rel)         # the team's files: byte for byte
+        self.assertEqual(subprocess.run(["git", "-C", str(p), "status", "--porcelain", "--", *self.TEAM],
+                                        capture_output=True, text=True).stdout, "")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            lens_agent.main(["status", "--project", str(p)])
+        self.assertIn("built-in pack   : best-practice on (instruction principles, hook dwookit-format, hook dwookit-guard)", out.getvalue())
+        self.assertIn(".codex/config.toml written by dwookit", out.getvalue())
+
+        # the installed guard, run the way each agent runs it, stops the same commands
+        guard = self.hook_command(".claude/settings.local.json", "PreToolUse")
+        self.assertEqual(guard, self.hook_command(".codex/hooks.json", "PreToolUse"))
+        r = self.run_hook(guard, {"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}})              # Claude Code
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("rm -rf", r.stderr.decode("utf-8"))
+        r = self.run_hook(guard, {"tool_name": "Bash", "tool_input": {"command": ["bash", "-lc", "git reset --hard"]}})   # Codex
+        self.assertEqual(r.returncode, 2, r.stderr)
+        r = self.run_hook(guard, {"toolName": "bash", "toolArgs": json.dumps({"command": "git push --force origin main"})})  # Copilot
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(json.loads(r.stdout.decode("utf-8"))["permissionDecision"], "deny")
+        for safe in ({"tool_input": {"command": "git push origin develop"}}, {"toolName": "bash", "toolArgs": {"command": "git status"}}):
+            r = self.run_hook(guard, safe)
+            self.assertEqual((r.returncode, r.stdout), (0, b""), r.stderr)
+        self.assertEqual(self.run_hook(guard, b"not json").returncode, 0)
+
+        # uninstall: every copy goes, the team's files stay
+        with contextlib.redirect_stdout(io.StringIO()):
+            lens_agent.main(["remove", "--project", str(p)])
+        for rel in (".codex", ".claude/hooks", ".claude/settings.local.json",
+                    ".github/instructions/dwookit-best-practice-principles.instructions.md"):
+            self.assertFalse((p / rel).exists(), rel)
+        for rel, data in team.items():                                  # .claude/settings.json among them
+            self.assertEqual((p / rel).read_bytes(), data, rel)
+
+    def test_codex_without_a_team_agents_md_reads_dwookits_agents_md(self):
+        self.commit_team_files({})
+        self.use("codex")
+        p = self.project
+        self.assertIn("`__dwookit/context/instructions/best-practice-principles.md`", (p / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertFalse((p / ".codex" / "config.toml").exists())      # AGENTS.md is dwookit's: no second pointer
+        self.assertTrue((p / ".codex" / "hooks.json").exists())
+        self.assertTrue((p / ".claude" / "hooks" / "dwookit-guard" / "guard.py").exists())   # the scripts Codex runs
+        self.assertFalse((p / ".claude" / "settings.local.json").exists())   # neither Claude Code nor Copilot is on
+
+    def test_copilot_alone_reads_the_hooks_from_claude_settings_local(self):
+        self.commit_team_files({})
+        self.use("copilot")
+        p = self.project
+        self.assertIn("guard.py", self.hook_command(".claude/settings.local.json", "PreToolUse"))
+        self.assertFalse((p / "CLAUDE.local.md").exists())
+        self.assertFalse((p / ".codex").exists())
+
+    def test_a_codex_file_of_the_team_or_the_user_is_left_alone(self):
+        team = self.commit_team_files({**self.TEAM, ".codex/config.toml": 'model = "team"\n'})
+        mine = '{"hooks": {"Stop": []}}\n'
+        write(self.project / ".codex" / "hooks.json", mine)
+        notes = self.use()
+        self.assertEqual((self.project / ".codex" / "config.toml").read_bytes(), team[".codex/config.toml"])
+        self.assertEqual((self.project / ".codex" / "hooks.json").read_text(encoding="utf-8"), mine)
+        self.assertIn(".codex/config.toml: not changed (it is committed to git)", notes)
+        self.assertIn(".codex/hooks.json exists and is not dwookit's", notes)
+        import lens_agent
+        with contextlib.redirect_stdout(io.StringIO()):
+            lens_agent.main(["remove", "--project", str(self.project)])
+        self.assertEqual((self.project / ".codex" / "config.toml").read_bytes(), team[".codex/config.toml"])
+        self.assertEqual((self.project / ".codex" / "hooks.json").read_text(encoding="utf-8"), mine)
+
+    def test_a_personal_hook_of_the_same_name_replaces_the_packs(self):
+        import dwookit_personal
+        mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "python my-guard.py"}]}
+        write(self.personal / "hooks" / "dwookit-guard.json", json.dumps({"hooks": {"PreToolUse": [mine]}}))
+        pack = dwookit_personal.collect()
+        self.assertEqual([i["origin"] for i in pack["items"] if i["name"] == "dwookit-guard"], ["personal"])
+        self.assertTrue(any("replaces" in n for n in pack["notes"]))
+        self.commit_team_files({})
+        self.use("claude")
+        settings = json.loads((self.project / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["hooks"]["PreToolUse"], [mine])
+        self.assertIn("PostToolUse", settings["hooks"])                 # the pack's other hook stays
+
+    def test_turning_the_pack_off_takes_it_out_of_the_project(self):
+        import dwookit_personal
+        self.commit_team_files({})
+        self.use()
+        dwookit_personal.set_pack("best-practice", False)
+        self.use()
+        p = self.project
+        for rel in (".claude/settings.local.json", ".claude/hooks", ".codex/hooks.json",
+                    "__dwookit/context/instructions/best-practice-principles.md",
+                    ".github/instructions/dwookit-best-practice-principles.instructions.md"):
+            self.assertFalse((p / rel).exists(), rel)
+        self.assertNotIn("best-practice", (p / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_the_hooks_read_every_agents_payload(self):
+        import runpy
+        guard = runpy.run_path(str(self.PACK / "hooks" / "dwookit-guard" / "guard.py"))
+        fmt = runpy.run_path(str(self.PACK / "hooks" / "dwookit-format" / "format.py"))
+        cmd = guard["command_of"]
+        self.assertEqual(cmd({"tool_input": {"command": "ls"}}), ("ls", False))
+        self.assertEqual(cmd({"tool_input": {"command": ["git", "status"]}}), ("git status", False))
+        self.assertEqual(cmd({"toolName": "bash", "toolArgs": {"command": "ls"}}), ("ls", True))
+        self.assertEqual(cmd({"toolName": "bash", "toolArgs": '{"command": "ls"}'}), ("ls", True))
+        for bad in ("rm -fr x", "rm -r -f x", "Remove-Item -Force -Recurse x", "rd /s /q x", "git push origin +main",
+                    "git push --force-with-lease", "git reset --hard", "git clean -fdx"):
+            self.assertIsNotNone(guard["check"](bad), bad)
+        for ok in ("rm -r x", "rm x", "git reset --soft HEAD~1", "git clean -n", "Remove-Item -Force x", "ls -rf"):
+            self.assertIsNone(guard["check"](ok), ok)
+        base = str(self.tmp)
+        paths = fmt["paths_of"]
+        self.assertEqual(paths({"tool_input": {"file_path": "a.cpp"}}, base), [os.path.abspath(os.path.join(base, "a.cpp"))])
+        self.assertEqual(paths({"toolName": "edit", "toolArgs": '{"path": "b.h"}'}, base), [os.path.abspath(os.path.join(base, "b.h"))])
+        patch = "*** Begin Patch\n*** Update File: Source/c.cpp\n@@\n-x\n+y\n*** Add File: d.h\n+z\n*** End Patch"
+        self.assertEqual(paths({"cwd": base, "tool_input": {"command": patch}}, "elsewhere"),
+                         [os.path.abspath(os.path.join(base, "Source/c.cpp")), os.path.abspath(os.path.join(base, "d.h"))])
+
+    def test_window_catalog_and_docs_show_the_builtin_pack(self):
+        gui = (ROOT / "gui" / "src" / "views_agentlib.h").read_text(encoding="utf-8")
+        for needle in ("DWOOKIT_PACKS", "기본 지침 · ", "\"personal \"", ".codex/config.toml", ".codex/hooks.json"):
+            self.assertIn(needle, gui)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for needle in ("packs/best-practice", "personal off best-practice", ".codex/config.toml"):
+            self.assertIn(needle, readme)
+        catalog = json.loads((ROOT / "tools" / "catalog.json").read_text(encoding="utf-8"))
+        self.assertIn("agent-best-practice-pack", {f["id"] for f in catalog["tools"]})
+        self.assertIn("packs/best-practice", (ROOT / "docs" / "TOOL-BOUNDARIES.md").read_text(encoding="utf-8"))
 
 
 class ToolContextTests(LibraryTests):
