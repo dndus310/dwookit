@@ -15,6 +15,9 @@ the project and how to work with it cheaply.
                                    read AGENT.md, the library instructions and the user's instructions. A committed
                                    or the user's own AGENTS.md is never changed: the user adds the line
     GEMINI.md                      Gemini CLI: the same rule; imports them with @ (Gemini reads them in)
+    personal pack                  <dwookit>/personal (dwookit_personal.py): the user's own instructions, skills and
+                                   Claude hooks, added to every project's selection, in personal places only
+                                   (CLAUDE.local.md block, git-excluded copies, .claude/settings.local.json)
     library selection              instruction files and skills picked from <dwookit>/library for this project
                                    (__dwookit/agent.json; tools/lens_library.py writes them for Claude Code and
                                    GitHub Copilot, the only agents dwookit targets)
@@ -44,6 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dwookit_context  # noqa: E402
+import dwookit_personal  # noqa: E402
 import lens_bp  # noqa: E402
 import lens_library  # noqa: E402
 
@@ -368,8 +372,10 @@ def install_pointers(project: Path, sel: dict | None = None) -> list[str]:
     for rel in (CODEX_FILE, GEMINI_FILE):       # a library AGENTS.md / GEMINI.md the user picked replaces dwookit's
         if rel in (sel.get("files") or []):
             pre += sync_root_pointer(project, rel, None, set())[0]
-    lib_notes, imports, installed = lens_library.sync_project(project, forge, sel, lens_library.root_of(), tracked)
-    lib_notes = pre + lib_notes
+    pack = dwookit_personal.collect()          # always applied, whatever the library selection is
+    lib_notes, imports, installed = lens_library.sync_project(project, forge, sel, lens_library.root_of(), tracked,
+                                                              personal=pack)
+    lib_notes = pre + lib_notes + pack["notes"] + ([dwookit_personal.summary(pack)] if dwookit_personal.summary(pack) else [])
     tool_notes, tool_paths = dwookit_context.sync(project, forge, targets, tracked)
     pointers = []
     for t, rel, make in (("codex", CODEX_FILE, codex_text), ("gemini", GEMINI_FILE, gemini_text)):
@@ -607,6 +613,10 @@ def cmd_status(project: Path) -> int:
         print(f"agents          : {', '.join(lens_library.TARGET_NAMES[t] for t in sel['targets']) or 'none'}")
         print(f"library         : instructions {', '.join(sel['instructions']) or 'none'}; skills {', '.join(sel['skills']) or 'none'}")
         print(f"agent folders   : {', '.join(sel['files']) or 'none'}")
+        pack = dwookit_personal.collect()
+        items = [f"instruction {n[len(dwookit_personal.PREFIX):]}" for n in pack["instructions"]] + \
+                [f"skill {n}" for n in pack["skills"]] + [f"hook {f.stem}" for f in pack["hooks"]]
+        print(f"personal pack   : {', '.join(items) or 'empty'} ({pack['root']}; always applied, personal places only)")
         tools = (dwookit_context.read_state(forge).get("tools") or {})
         print("tool contexts   : " + ("; ".join(f"{dwookit_context.TOOL_NAMES.get(t, t)} {', '.join(p.rstrip('/') for p in ps)}"
                                              for t, ps in tools.items()) or "none"))

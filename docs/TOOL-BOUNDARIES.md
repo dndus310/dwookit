@@ -117,3 +117,10 @@
 - 메뉴가 있는 도구는 소스와 미리 빌드한 바이너리를 함께 설치합니다(켜진 바이너리 전용 프로젝트 플러그인은 C++ 프로젝트 빌드를 멈추게 함). 에디터 모듈만 있으므로 패키지에는 들어가지 않습니다.
 - 지금 메뉴가 있는 도구: DwoLens (블루프린트 맥락: 상태, 지금 내보내기, AI 맥락 복사; 맨 위), DwoConvert (C++ 전환), DwoAssist (그래프 정리).
 - 예외: 열린 편집기 화면이 있어야 하는 일은 에디터 안에서 실행합니다. DwoAssist의 정리·검사는 Blueprint Assist가 열린 그래프 탭의 노드 크기로 배치하므로 커맨드렛이나 `editor-task`로 할 수 없습니다. 그래서 메뉴(와 콘솔 명령 `DwoAssist.Format`·`DwoAssist.Check`)가 이 에디터에서 그래프를 하나씩 열어 실행하고, 결과 파일(`__dwookit/data/assist/`)을 씁니다.
+
+## 개인 지침과 팀 지침 (2026-12-23)
+
+- **팀 지침**은 팀이 저장소에 함께 두는 것입니다: 커밋된 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/settings.json`, `.github/copilot-instructions.md`, 그리고 git이 추적하는 모든 파일. dwookit는 이것을 쓰거나 고치거나 지우지 않습니다.
+- **개인 지침 팩**(`<dwookit>/personal`, `tools/dwookit_personal.py`)은 연결한 모든 프로젝트에 **항상** 들어갑니다. 프로젝트의 library 선택과 상관없이 `lens_agent.py`가 AI 안내를 쓸 때마다(연결, 업데이트, 분석, 블루프린트 내보내기, `agent use`, 도구 설치·업데이트·제거) 더합니다.
+- 개인 지침 팩이 들어가는 곳은 개인 위치뿐입니다: `CLAUDE.local.md`의 dwookit 블록(지침서), `.claude/settings.local.json`(훅), git에서 숨긴 dwookit 사본(스킬, 훅 스크립트, Copilot 지침 파일). Codex·Gemini CLI에는 dwookit가 만든 `AGENTS.md`·`GEMINI.md`가 있을 때만 알립니다.
+- 새 기능이 에이전트 파일을 쓸 때도 같은 규칙을 지킵니다. 개인 내용을 팀 파일에 넣는 길을 만들지 않습니다. 테스트(`test_personal_pack_*`)가 팀 파일이 바이트 단위로 그대로인지 확인합니다.

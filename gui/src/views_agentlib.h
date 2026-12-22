@@ -10,6 +10,9 @@
 //     (kKinds, the same table as RESERVED in tools/lens_library.py). Every file found there is listed with a checkbox
 //     and is copied to the same path in the project when applied ('library add --kind', 'library import').
 //   - The library is read again whenever this page is open (files dropped into the folder by hand show up too).
+//   - Personal pack (<dwookit>/personal, tools/dwookit_personal.py): instructions, skills and Claude hooks every
+//     connected project always gets, in personal places only (CLAUDE.local.md, .claude/settings.local.json,
+//     git-excluded copies). Shown as fixed rows; team files (committed CLAUDE.md, AGENTS.md, ...) are never touched.
 //   - Uninstall removes everything dwookit put into the project for this (lens_agent.py remove).
 #pragma once
 
@@ -80,6 +83,8 @@ struct State
 	std::vector<FileItem> files;         // reserved agent folders
 	std::set<std::string> defI, defS, defF;   // library defaults
 	std::set<std::string> defT = { "claude", "copilot" };   // agents a project gets when connected
+	fs::path personalRoot;               // the personal pack (always applied)
+	std::vector<Item> pInstructions, pSkills, pHooks;   // pHooks: description holds the hook events
 	double scannedAt = -100;
 	bool wasRunning = false;
 	// connected project: what it has (agent.json) and the edit in progress
@@ -103,6 +108,14 @@ static fs::path LibraryRoot(const App& app)
 	DWORD n = GetEnvironmentVariableW(L"DWOOKIT_LIBRARY", buf, 1024);
 	if (n > 0 && n < 1024) return fs::path(buf);
 	return app.home / "library";
+}
+
+static fs::path PersonalRoot(const App& app)
+{
+	wchar_t buf[1024];
+	DWORD n = GetEnvironmentVariableW(L"DWOOKIT_PERSONAL", buf, 1024);
+	if (n > 0 && n < 1024) return fs::path(buf);
+	return app.home / "personal";
 }
 
 // Front matter value (key: value, quotes stripped) and the body after it.
@@ -328,6 +341,49 @@ static void Scan(App& app, bool force)
 	auto byName = [](const Item& a, const Item& b) { return a.name < b.name; };
 	std::sort(s.instructions.begin(), s.instructions.end(), byName);
 	std::sort(s.skills.begin(), s.skills.end(), byName);
+
+	// the personal pack: same names as tools/dwookit_personal.py collect() accepts
+	s.personalRoot = PersonalRoot(app);
+	s.pInstructions.clear();
+	s.pSkills.clear();
+	s.pHooks.clear();
+	fs::path pr = s.personalRoot;
+	if (fs::is_directory(pr / "instructions", ec))
+		for (auto& e : fs::directory_iterator(pr / "instructions", ec))
+		{
+			if (!e.is_regular_file(ec) || e.path().extension() != ".md") continue;
+			std::string body, text = ReadText(e.path());
+			Item it;
+			it.name = PathUtf8(e.path().stem());
+			it.description = FrontValue(text, "description", &body);
+			if (it.description.empty()) it.description = FirstLine(body, false);
+			s.pInstructions.push_back(it);
+		}
+	if (fs::is_directory(pr / "skills", ec))
+		for (auto& e : fs::directory_iterator(pr / "skills", ec))
+		{
+			if (!e.is_directory(ec) || !fs::exists(e.path() / "SKILL.md", ec)) continue;
+			std::string body, text = ReadText(e.path() / "SKILL.md");
+			Item it;
+			it.name = PathUtf8(e.path().filename());
+			it.description = FrontValue(text, "description", &body);
+			if (it.description.empty()) it.description = FirstLine(body, false);
+			s.pSkills.push_back(it);
+		}
+	if (fs::is_directory(pr / "hooks", ec))
+		for (auto& e : fs::directory_iterator(pr / "hooks", ec))
+		{
+			if (!e.is_regular_file(ec) || e.path().extension() != ".json") continue;
+			Item it;
+			it.name = PathUtf8(e.path().stem());
+			json h = ReadJson(e.path()).value_or(json::object());
+			if (h.is_object() && h.contains("hooks") && h["hooks"].is_object())
+				for (auto& ev : h["hooks"].items()) it.description += (it.description.empty() ? "" : ", ") + ev.key();
+			s.pHooks.push_back(it);
+		}
+	std::sort(s.pInstructions.begin(), s.pInstructions.end(), byName);
+	std::sort(s.pSkills.begin(), s.pSkills.end(), byName);
+	std::sort(s.pHooks.begin(), s.pHooks.end(), byName);
 
 	json lib = ReadJson(root / "library.json").value_or(json::object());
 	const json& d = Obj(lib, "defaults");
@@ -561,6 +617,45 @@ static void AgentCheckboxes(App& app, bool connected)
 	}
 }
 
+// The personal pack: fixed rows (always applied to every connected project), where each goes, and its folder.
+static void DrawPersonal(App& app)
+{
+	State& s = St();
+	int n = (int)(s.pInstructions.size() + s.pSkills.size() + s.pHooks.size());
+	SectionHeader(Fmt("개인 지침 (%d)", n).c_str());
+	ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+	TextDim("연결한 모든 프로젝트에 항상 적용되는 내 지침서·스킬·훅입니다. 개인 위치(CLAUDE.local.md, .claude/settings.local.json, "
+	        "git에서 숨긴 사본)에만 넣고, 팀 지침(커밋된 CLAUDE.md, AGENTS.md, GEMINI.md, .claude/settings.json, "
+	        ".github/copilot-instructions.md)은 건드리지 않습니다.");
+	ImGui::PopTextWrapPos();
+	if (ImGui::Button(ICON_FOLDER "  개인 지침 폴더 열기"))
+	{
+		std::error_code ec;
+		for (const char* d : { "instructions", "skills", "hooks" }) fs::create_directories(s.personalRoot / d, ec);
+		OpenWithShell(s.personalRoot);
+		s.scannedAt = -100;
+	}
+	Tooltip(("개인 지침 폴더: " + PathUtf8(s.personalRoot) + "\ninstructions/<이름>.md: 지침서 · skills/<이름>/SKILL.md: 스킬 · hooks/<이름>.json: Claude Code 훅"
+	         "\n바꾼 내용은 다음에 AI 안내를 다시 쓸 때(연결, 업데이트, 분석, 이 탭의 적용) 프로젝트에 반영됩니다."
+	         "\n명령: personal").c_str());
+	ImGui::Dummy(ImVec2(0, S(2)));
+	auto row = [](const char* kind, const Item& it, const char* where) {
+		bool on = true;
+		ImGui::BeginDisabled();
+		ImGui::Checkbox(("##p" + std::string(kind) + it.name).c_str(), &on);
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::AlignTextToFramePadding();
+		TextBold(std::string(kind) + " · " + it.name);
+		ImGui::SameLine(0, S(10));
+		TextDim(it.description.empty() ? std::string(where) : it.description + " · " + where);
+	};
+	for (auto& it : s.pInstructions) row("지침서", it, "CLAUDE.local.md에서 불러옴");
+	for (auto& it : s.pSkills) row("스킬", it, "에이전트 스킬 폴더 (git에서 숨김)");
+	for (auto& it : s.pHooks) row("훅", it, ".claude/settings.local.json");
+	if (!n) TextDim("개인 지침이 없습니다. 폴더의 instructions, skills, hooks에 파일을 넣으면 모든 프로젝트에 항상 적용됩니다.");
+}
+
 // The project page before connecting: which agents get dwookit's guidance and the installed tools' skills.
 static void DrawAgentSwitches(App& app)
 {
@@ -605,6 +700,10 @@ static void Draw(App& app)
 	// agents
 	SectionHeader("적용할 에이전트");
 	AgentCheckboxes(app, connected);
+	ImGui::Dummy(ImVec2(0, S(8)));
+
+	// personal pack: always applied, personal places only
+	DrawPersonal(app);
 	ImGui::Dummy(ImVec2(0, S(8)));
 
 	// instructions

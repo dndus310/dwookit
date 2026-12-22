@@ -651,10 +651,11 @@ def _read_installed(forge: Path) -> set[str]:
 
 
 def sync_reserved(project: Path, forge: Path, files: list[str], targets: list[str], root: Path, tracked,
-                  common: set[str]) -> tuple[list[str], list[str]]:
+                  common: set[str], extra_hooks: list[Path] | None = None) -> tuple[list[str], list[str]]:
     """Copies the selected reserved items to the same paths in the project (folders created as needed) and removes
     the ones dwookit copied before that are no longer selected. common: what the library's common instructions and
-    skills wrote this time (kept, and their skill folders are not taken twice)."""
+    skills wrote this time (kept, and their skill folders are not taken twice). extra_hooks: the personal pack's
+    Claude hook files (hooks/<name>.json, scripts in hooks/<name>/), merged like a selected .claude/hooks/<name>.json."""
     notes, installed = [], []
     taken = {p.rstrip("/") for p in common if p.endswith("/")}
     before = _read_installed(forge)
@@ -706,6 +707,23 @@ def sync_reserved(project: Path, forge: Path, files: list[str], targets: list[st
                     dest.write_bytes(data)
                     notes.append(f"{r}: written")
                 installed.append(r)
+    for src in (extra_hooks or []) if "claude" in targets else []:
+        hook_files.append(src)
+        extra, r = src.parent / src.stem, f"{RESERVED_BY_ID['claude-hooks']['dir']}/{src.stem}"
+        if not extra.is_dir():
+            continue
+        dest = project / r
+        if r + "/" in installed:
+            notes.append(f"{r}: a library hook of the same name is already applied there; the personal scripts skipped")
+            continue
+        if dest.exists() and (not _is_ours_dir(dest) or tracked(r)):
+            notes.append(f"{r} exists and is not dwookit's: left alone")
+            continue
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(extra, dest, ignore=shutil.ignore_patterns(*SKIP))
+        (dest / MANAGED).write_text("Copied by dwookit from its personal pack; removed by __dwookit.bat uninstall.\n", encoding="utf-8")
+        installed.append(r + "/")
     hook_notes, created = _merge_claude_hooks(project, forge, hook_files if "claude" in targets else [], tracked)
     notes += hook_notes
     if created:
@@ -777,13 +795,23 @@ def _remove_empty(*dirs: Path):
             pass
 
 
-def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> tuple[list[str], list[str], list[str]]:
+def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked,
+                 personal: dict | None = None) -> tuple[list[str], list[str], list[str]]:
     """Makes the project match the selection. Returns (notes, Claude import lines, paths written outside __dwookit).
-    tracked(rel) says whether git tracks a path: such files are never changed."""
+    tracked(rel) says whether git tracks a path: such files are never changed.
+    personal: the personal pack (dwookit_personal.collect): its instructions, skills and Claude hooks are added to every
+    selection and go only where the library's own instructions, skills and hooks go (CLAUDE.local.md block,
+    git-excluded copies, .claude/settings.local.json), never to a team file."""
     notes, imports, installed = [], [], []
     targets = [t for t in sel.get("targets", []) if t in TARGETS]
-    names_i = list(dict.fromkeys(sel.get("instructions", [])))
-    names_s = list(dict.fromkeys(sel.get("skills", [])))
+    personal = personal or {}
+    p_instr = dict(personal.get("instructions") or {})       # copy name (personal-<n>) -> file
+    p_skills = dict(personal.get("skills") or {})            # skill name -> folder
+    names_i = list(dict.fromkeys(list(sel.get("instructions", [])) + list(p_instr)))
+    for n in sel.get("skills", []):
+        if n in p_skills:
+            notes.append(f"skill '{n}': the personal pack has one of the same name; the personal one is applied")
+    names_s = list(dict.fromkeys(list(sel.get("skills", [])) + list(p_skills)))
     files = list(dict.fromkeys(sel.get("files", [])))
     # skill folders the reserved selection keeps (the common skills below must not take them away)
     reserved_dirs = {f for f in files if (kind_of(f) or {}).get("unit") == "dir"}
@@ -794,7 +822,7 @@ def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> 
         if f.stem not in names_i:
             f.unlink()
     for n in names_i:
-        src = root / "instructions" / f"{n}.md"
+        src = p_instr.get(n) or root / "instructions" / f"{n}.md"
         copy = instruction_copy(forge, n)
         if src.exists():
             fm, body = split_front_matter(read_md(src))
@@ -816,7 +844,7 @@ def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> 
             copy = instruction_copy(forge, n)
             if not copy.exists():
                 continue
-            src = root / "instructions" / f"{n}.md"
+            src = p_instr.get(n) or root / "instructions" / f"{n}.md"
             fm = split_front_matter(read_md(src))[0] if src.exists() else []
             dest = copilot_instruction(project, n)
             rel = dest.relative_to(project).as_posix()
@@ -845,7 +873,7 @@ def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> 
         if not on:
             continue
         for n in names_s:
-            src = root / "skills" / n
+            src = p_skills.get(n) or root / "skills" / n
             dest = base / n
             rel = dest.relative_to(project).as_posix()
             if not src.is_dir():
@@ -859,13 +887,15 @@ def sync_project(project: Path, forge: Path, sel: dict, root: Path, tracked) -> 
                 continue
             if dest.exists():
                 shutil.rmtree(dest)
-            shutil.copytree(src, dest)
-            (dest / MANAGED).write_text("Copied by dwookit from its library; removed by __dwookit.bat uninstall.\n", encoding="utf-8")
+            shutil.copytree(src, dest, ignore=shutil.ignore_patterns(*SKIP))
+            (dest / MANAGED).write_text(f"Copied by dwookit from its {'personal pack' if n in p_skills else 'library'}; "
+                                        "removed by __dwookit.bat uninstall.\n", encoding="utf-8")
             installed.append(rel + "/")
         if names_s:
             who = ", ".join(TARGET_NAMES[t] for t in TARGETS if t in readers & set(targets))
             notes.append(f"{who} skills: {', '.join(names_s)}")
-    r_notes, r_installed = sync_reserved(project, forge, files, targets, root, tracked, set(installed))
+    r_notes, r_installed = sync_reserved(project, forge, files, targets, root, tracked, set(installed),
+                                         extra_hooks=list(personal.get("hooks") or []))
     notes += r_notes
     installed += r_installed
     _remove_empty(project / ".claude" / "skills", project / ".claude", project / ".github" / "skills",

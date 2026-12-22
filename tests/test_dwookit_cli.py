@@ -94,6 +94,7 @@ class ForgeCliTests(unittest.TestCase):
     def env(self, **extra):
         e = dict(os.environ)
         e["LOCALAPPDATA"] = str(self.appdata)
+        e["DWOOKIT_PERSONAL"] = str(self.tmp / "personal")    # not the user's own pack (<dwookit>/personal)
         for k in ("DWOOKIT_FROM_BAT", "DWO_FORGE_FROM_BAT", "DWO_LENS_FROM_BAT"):
             e.pop(k, None)
         e.update(extra)
@@ -650,6 +651,43 @@ class ForgeCliTests(unittest.TestCase):
         for rel in (".claude", ".github", "CLAUDE.local.md", "__dwookit"):
             self.assertFalse((self.project / rel).exists(), f"{rel} left behind\n{out}")
         self.assertTrue((lib / "skills" / "bp-review" / "SKILL.md").exists(), "the library itself stays")
+
+    def test_personal_pack_reaches_every_project_and_never_the_team_files(self):
+        pack = self.tmp / "personal"
+        code, out = self.forge("personal", "init")
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.project / "__dwookit").exists(), "the personal pack needs no project")
+        write(pack / "instructions" / "my-rules.md", "# Mine\nReport in Korean.\n")
+        write(pack / "hooks" / "guard.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python g.py"}]}]}}))
+        write(pack / "hooks" / "guard" / "g.py", "pass\n")
+        code, out = self.forge("personal")
+        self.assertEqual(code, 0, out)
+        self.assertIn("instruction  my-rules", out)
+        self.assertIn("hook         guard (PreToolUse)", out)
+        team = {"CLAUDE.md": "# team\n", ".claude/settings.json": "{}\n"}
+        for rel, text in team.items():
+            write(self.project / rel, text)
+        if HAS_GIT:
+            subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+            self.git("add", "Game.uproject", *team)
+            self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+        self.connect_fake(vcs="git" if HAS_GIT else "none")
+        code, out = self.forge("agent", "refresh")
+        self.assertEqual(code, 0, out)
+        self.assertIn("@__dwookit/context/instructions/personal-my-rules.md", (self.project / "CLAUDE.local.md").read_text(encoding="utf-8"))
+        self.assertIn("PreToolUse", (self.project / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+        self.assertTrue((self.project / ".claude" / "hooks" / "guard" / "g.py").exists())
+        for rel, text in team.items():
+            self.assertEqual((self.project / rel).read_text(encoding="utf-8"), text, rel)
+        if HAS_GIT:
+            self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "", "the personal copies stay hidden from git")
+        code, out = self.forge("uninstall", "--delete-data")
+        self.assertIn(code, (0, 3), out)
+        for rel in (".claude/settings.local.json", ".claude/hooks", "CLAUDE.local.md", "__dwookit"):
+            self.assertFalse((self.project / rel).exists(), f"{rel} left behind\n{out}")
+        for rel, text in team.items():
+            self.assertEqual((self.project / rel).read_text(encoding="utf-8"), text, rel)
+        self.assertTrue((pack / "instructions" / "my-rules.md").exists(), "the pack itself stays")
 
     def test_agent_use_takes_bare_agent_names(self):
         # FirstFPS regression: "agent use claude copilot codex gemini" ignored the names and said nothing (exit 0)

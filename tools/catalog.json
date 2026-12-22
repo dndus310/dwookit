@@ -113,6 +113,16 @@
       "output": "__dwookit/context/AGENT.md, CLAUDE.local.md block (Claude Code), .github/instructions/dwookit.instructions.md (Copilot), AGENTS.md (Codex) and GEMINI.md (Gemini CLI) only when the project has none, .github/instructions/project.instructions.md (user's, empty shell), the installed tools' skills (dwookit_context.py)"
     },
     {
+      "id": "agent-personal-pack",
+      "tool": "forge",
+      "station": "OPS",
+      "kind": "build",
+      "status": "ready",
+      "command": "personal",
+      "invocation": "tools/dwookit_personal.py; added to every project's selection by lens_agent.py write (connect, update, analyze, bp export, agent use, tool install|update|remove). Window: 홈 › AI 지침·스킬 › 개인 지침",
+      "output": "CLAUDE.local.md block imports __dwookit/context/instructions/personal-<name>.md; .github/instructions/dwookit-personal-<name>.instructions.md (Copilot); skills in the agents' skill folders; hooks merged into .claude/settings.local.json with scripts in .claude/hooks/<name>/ (all git-excluded). Never CLAUDE.md, AGENTS.md/GEMINI.md that are not dwookit's, .claude/settings.json, .github/copilot-instructions.md or tracked files"
+    },
+    {
       "id": "asset-reference-scan",
       "tool": "lens",
       "station": "ST-1",
@@ -911,6 +921,12 @@
       "command": "agent",
       "usage": "agent [refresh|status|on|off|use ...]",
       "summary": "AI agent context: AGENT.md, CLAUDE.local.md and Copilot instruction files."
+    },
+    {
+      "tool": "forge",
+      "command": "personal",
+      "usage": "personal [list|init|path]",
+      "summary": "Your personal pack (<dwookit>\\personal): instructions, skills and Claude hooks every connected project always gets, in personal places only (CLAUDE.local.md, .claude/settings.local.json, git-excluded copies); team files are never touched (no project needed)."
     },
     {
       "tool": "forge",

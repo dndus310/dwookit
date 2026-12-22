@@ -24,6 +24,10 @@ sys.path.insert(0, str(TOOLS))
 
 # The agents a project gets by default depend on what this PC has (~/.codex, ~/.gemini): fixed for the tests.
 os.environ["DWOOKIT_AGENTS"] = "claude,copilot"
+# The user's own personal pack (<dwookit>/personal) goes into every project dwookit writes for: none in the tests
+# (a folder that does not exist), except where a test sets its own.
+NO_PERSONAL = str(ROOT / "tests" / "fixtures" / "no-personal-pack")
+os.environ["DWOOKIT_PERSONAL"] = NO_PERSONAL
 
 import lens_analyze as analyze  # noqa: E402
 import lens_behaviors as behaviors  # noqa: E402
@@ -1839,8 +1843,8 @@ class BlueprintContextTests(TempDir):
         self.assertIn("`dwookit-convert` (DwoConvert): Move Blueprint logic", lens_agent.agent_md(self.tmp, self.tmp))
 
 
-class LibraryTests(TempDir):
-    """lens_library.py: the instruction and skill library, and what a project gets for Claude Code and Copilot."""
+class LibraryCase(TempDir):
+    """A connected project and an empty library of its own (DWOOKIT_LIBRARY)."""
 
     def setUp(self):
         super().setUp()
@@ -1869,6 +1873,10 @@ class LibraryTests(TempDir):
         n1, _ = lens_library.add_instruction(self.lib, ins)
         n2, notes = lens_library.add_skill(self.lib, skill)
         return n1, n2, notes
+
+
+class LibraryTests(LibraryCase):
+    """lens_library.py: the instruction and skill library, and what a project gets for Claude Code and Copilot."""
 
     def test_add_checks_names_and_front_matter(self):
         import lens_library
@@ -2104,6 +2112,161 @@ class AgentTargetTests(LibraryTests):
                 os.environ["CODEX_HOME"] = old_codex
             lens_library.Path.home, lens_library.shutil.which = old_home, old_which
         self.assertEqual(lens_library.load_settings(self.lib)["targets"], ["claude", "copilot"])   # no library.json
+
+
+class PersonalPackTests(LibraryCase):
+    """dwookit_personal.py: the user's own instructions, skills and Claude hooks go into every project, always, and only
+    into personal places; the team's files are never touched."""
+
+    TEAM = {"CLAUDE.md": "# team rules\n", "AGENTS.md": "team agents\n", "GEMINI.md": "team gemini\n",
+            ".claude/settings.json": '{"permissions": {"deny": ["Read(.env)"]}}\n',
+            ".github/copilot-instructions.md": "team copilot\n"}
+
+    def setUp(self):
+        super().setUp()
+        self.pack = self.tmp / "personal"
+        os.environ["DWOOKIT_PERSONAL"] = str(self.pack)
+
+    def tearDown(self):
+        os.environ["DWOOKIT_PERSONAL"] = NO_PERSONAL
+        super().tearDown()
+
+    def make_pack(self):
+        write(self.pack / "instructions" / "work-rules.md", "---\ndescription: my rules\n---\n# My rules\nVerify before reporting.\n")
+        write(self.pack / "skills" / "my-helper" / "SKILL.md", "---\nname: my-helper\ndescription: Helps.\n---\nSteps.\n")
+        write(self.pack / "skills" / "my-helper" / "__pycache__" / "x.pyc", "junk")
+        self.hook = {"matcher": "Bash", "hooks": [{"type": "command", "command": "python guard.py"}]}
+        write(self.pack / "hooks" / "guard.json", json.dumps({"hooks": {"PreToolUse": [self.hook]}}))
+        write(self.pack / "hooks" / "guard" / "guard.py", "import sys\nsys.exit(0)\n")
+        write(self.pack / "hooks" / "Bad Name.json", "{}")
+        write(self.pack / "skills" / "no-skill-md" / "notes.txt", "x")
+
+    def commit_team_files(self):
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        for rel, text in self.TEAM.items():
+            write(self.project / rel, text)
+        subprocess.run(["git", "-C", str(self.project), "add", *self.TEAM], check=True)
+        subprocess.run(["git", "-C", str(self.project), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "team"],
+                       check=True)
+        return {rel: (self.project / rel).read_bytes() for rel in self.TEAM}
+
+    def test_collect_and_command(self):
+        import dwookit_personal
+        self.make_pack()
+        pack = dwookit_personal.collect()
+        self.assertEqual(list(pack["instructions"]), ["personal-work-rules"])
+        self.assertEqual(list(pack["skills"]), ["my-helper"])
+        self.assertEqual([f.name for f in pack["hooks"]], ["guard.json"])
+        self.assertEqual(len(pack["notes"]), 2)                       # Bad Name.json, no-skill-md
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(dwookit_personal.main(["list", "--json"]), 0)
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["hooks"][0]["events"], ["PreToolUse"])
+        self.assertIn(".claude/settings.json", data["teamFilesNeverTouched"])
+        empty = self.tmp / "fresh"
+        os.environ["DWOOKIT_PERSONAL"] = str(empty)
+        self.assertEqual(dwookit_personal.collect()["instructions"], {})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(dwookit_personal.main(["init"]), 0)
+        for d in ("instructions", "skills", "hooks"):
+            self.assertTrue((empty / d).is_dir())
+        self.assertIn("(.gitignore)", dwookit_personal.README)
+        self.assertIn("personal/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+
+    def test_personal_pack_goes_to_personal_places_only(self):
+        import lens_agent
+        import lens_library
+        team = self.commit_team_files()
+        self.make_pack()
+        self.assertEqual(lens_agent.main(["use", "--project", str(self.project), "--targets", "claude,copilot,codex,gemini"]), 0)
+        p = self.project
+        claude = (p / "CLAUDE.local.md").read_text(encoding="utf-8")
+        self.assertIn("@__dwookit/context/instructions/personal-work-rules.md", claude)
+        self.assertIn("Verify before reporting.", (self.forge / "context" / "instructions" / "personal-work-rules.md").read_text(encoding="utf-8"))
+        self.assertIn("Verify before reporting.", (p / ".github" / "instructions" / "dwookit-personal-work-rules.instructions.md").read_text(encoding="utf-8"))
+        for base in (".claude/skills", ".github/skills", ".agents/skills"):
+            self.assertTrue((p / base / "my-helper" / ".dwookit-managed").exists(), base)
+            self.assertFalse((p / base / "my-helper" / "__pycache__").exists(), base)
+        settings = json.loads((p / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["hooks"]["PreToolUse"], [self.hook])
+        self.assertTrue((p / ".claude" / "hooks" / "guard" / "guard.py").exists())
+        self.assertTrue((p / ".claude" / "hooks" / "guard" / ".dwookit-managed").exists())
+        installed = json.loads((self.forge / "context" / "installed.json").read_text(encoding="utf-8"))["paths"]
+        for rel in (".claude/hooks/guard/", ".claude/settings.local.json", ".claude/skills/my-helper/",
+                    ".github/instructions/dwookit-personal-work-rules.instructions.md"):
+            self.assertIn(rel, installed)                               # git-excluded, removed on uninstall
+        self.assertEqual(json.loads((self.forge / "agent.json").read_text(encoding="utf-8"))["instructions"], [])   # not a library choice
+        for rel, data in team.items():
+            self.assertEqual((p / rel).read_bytes(), data, rel)         # the team's files: byte for byte
+        status = subprocess.run(["git", "-C", str(p), "status", "--porcelain", "--", *self.TEAM], capture_output=True, text=True).stdout
+        self.assertEqual(status, "")
+
+        # the library selection changes: the personal pack stays
+        self.add_samples()
+        self.assertEqual(lens_agent.main(["use", "--project", str(p), "--instructions", "team-rules", "--skills", ""]), 0)
+        claude = (p / "CLAUDE.local.md").read_text(encoding="utf-8")
+        self.assertIn("@__dwookit/context/instructions/team-rules.md", claude)
+        self.assertIn("@__dwookit/context/instructions/personal-work-rules.md", claude)
+        self.assertTrue((p / ".claude" / "skills" / "my-helper").is_dir())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            lens_agent.main(["status", "--project", str(p)])
+        self.assertIn("personal pack   : instruction work-rules, skill my-helper, hook guard", out.getvalue())
+
+        # an item leaves the pack: it leaves the project; the hook goes out of settings.local.json, which dwookit made
+        shutil.rmtree(self.pack / "skills" / "my-helper")
+        (self.pack / "hooks" / "guard.json").unlink()
+        lens_agent.main(["write", "--project", str(p)])
+        self.assertFalse((p / ".claude" / "skills" / "my-helper").exists())
+        self.assertFalse((p / ".claude" / "hooks" / "guard").exists())
+        self.assertFalse((p / ".claude" / "settings.local.json").exists())
+
+        # uninstall: the personal copies go, the team's files stay
+        lens_agent.main(["remove", "--project", str(p)])
+        local = p / "CLAUDE.local.md"
+        self.assertNotIn("personal-work-rules", local.read_text(encoding="utf-8") if local.exists() else "")
+        self.assertFalse((p / ".github" / "instructions" / "dwookit-personal-work-rules.instructions.md").exists())
+        for rel, data in team.items():
+            self.assertEqual((p / rel).read_bytes(), data, rel)
+        self.assertEqual(lens_library.CLAUDE_SETTINGS, ".claude/settings.local.json")
+
+    def test_personal_hooks_keep_the_users_settings_and_skip_a_committed_one(self):
+        import lens_agent
+        self.make_pack()
+        mine = {"permissions": {"allow": ["Bash(npm test)"]}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "beep"}]}]}}
+        write(self.project / ".claude" / "settings.local.json", json.dumps(mine))
+        lens_agent.main(["write", "--project", str(self.project)])
+        s = json.loads((self.project / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+        self.assertEqual(s["permissions"], mine["permissions"])
+        self.assertEqual(s["hooks"]["Stop"], mine["hooks"]["Stop"])
+        self.assertEqual(s["hooks"]["PreToolUse"], [self.hook])
+        (self.pack / "hooks" / "guard.json").unlink()
+        lens_agent.main(["write", "--project", str(self.project)])
+        self.assertEqual(json.loads((self.project / ".claude" / "settings.local.json").read_text(encoding="utf-8")), mine)
+
+        # committed settings.local.json (a team that shares it): never changed
+        write(self.pack / "hooks" / "guard.json", json.dumps({"hooks": {"PreToolUse": [self.hook]}}))
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        subprocess.run(["git", "-C", str(self.project), "add", "-f", ".claude/settings.local.json"], check=True)   # a global ignore may list it
+        before = (self.project / ".claude" / "settings.local.json").read_bytes()
+        lens_agent.main(["write", "--project", str(self.project)])
+        self.assertEqual((self.project / ".claude" / "settings.local.json").read_bytes(), before)
+
+    def test_personal_skill_wins_over_a_library_skill_of_the_same_name(self):
+        import lens_agent
+        _, n2, _ = self.add_samples()
+        write(self.pack / "skills" / n2 / "SKILL.md", f"---\nname: {n2}\ndescription: mine.\n---\npersonal version\n")
+        lens_agent.main(["use", "--project", str(self.project), "--skills", n2])
+        self.assertIn("personal version", (self.project / ".claude" / "skills" / n2 / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("personal pack", (self.project / ".claude" / "skills" / n2 / ".dwookit-managed").read_text(encoding="utf-8"))
+
+    def test_window_shows_the_personal_pack(self):
+        gui = (ROOT / "gui" / "src" / "views_agentlib.h").read_text(encoding="utf-8")
+        for needle in ("DWOOKIT_PERSONAL", "개인 지침 폴더 열기", "팀 지침", "DrawPersonal(app);"):
+            self.assertIn(needle, gui)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("### 개인 지침", readme)
 
 
 class ToolContextTests(LibraryTests):

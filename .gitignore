@@ -14,3 +14,6 @@ bundles/
 
 # Instruction files and skills users upload (dwookit library; tools/lens_library.py)
 library/
+
+# The user's personal pack: instructions, skills and hooks every connected project gets (tools/dwookit_personal.py)
+personal/

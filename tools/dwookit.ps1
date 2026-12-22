@@ -16,7 +16,7 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('connect', 'tool', 'attach', 'update', 'status', 'analyze', 'verify', 'logs', 'smoke', 'perf', 'sizes', 'trace', 'play', 'tools', 'gui',
                  'sm-install', 'sm-remove', 'sm-record', 'help', '-h', '--help', 'canvas-install', 'canvas-remove', 'canvas-import', 'canvas-validate',
-                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'path', 'native', 'convert', 'assist', 'bridge',
+                 'doctor', 'uninstall', 'detach', 'compile', 'package', 'bp', 'ctx', 'agent', 'live', 'live-ingest', 'library', 'personal', 'path', 'native', 'convert', 'assist', 'bridge',
                  'editor-task', 'ci-job', 'ci-trigger', 'ci-hook', 'ci-hooks', 'ci-status', 'ci-install', 'ci-start', 'ci-stop', 'ci-remove', 'ci-bundle')]
     [string]$Command,
     [Parameter(Mandatory = $true)]
@@ -3259,6 +3259,17 @@ function Invoke-Library {
     exit $LASTEXITCODE
 }
 
+function Invoke-Personal {
+    # The personal pack needs no project: <dwookit>\personal (git-ignored; DWOOKIT_PERSONAL moves it). Its
+    # instructions, skills and Claude hooks go to every connected project on each agent write, in personal places only
+    # (CLAUDE.local.md block, git-excluded copies, .claude\settings.local.json); team files are never touched.
+    # list [--json], init, path.
+    $pyArgs = @((Join-Path $SystemDir 'tools\dwookit_personal.py')) + @($Rest)
+    if (-not $Rest.Count) { $pyArgs += 'list' }
+    & python @pyArgs
+    exit $LASTEXITCODE
+}
+
 function Invoke-Path {
     # path [status] | on | off: the dwookit folder in the user's PATH, so Dwo (Dwo.cmd) runs in any command window.
     # Changes HKCU\Environment Path only (kept as an expandable string, other entries untouched); new windows see it.
@@ -3945,8 +3956,8 @@ function Invoke-Uninstall {
 # Every command first migrates what dwo-Lens 1.x left in the project ('tools' does not touch a project).
 # 'bridge serve' is the MCP server: an agent reads its stdout, so nothing else may write there.
 if ($Command -eq 'bridge' -and $Rest.Count -and "$($Rest[0])" -eq 'serve') { Invoke-Bridge }
-if ($Command -notin @('tools', 'tool', 'library', 'path', 'help') -and $Command -notlike 'ci-*') { Invoke-Migration }
-if ($Command -notin @('tools', 'tool', 'library', 'path', 'help', 'uninstall', 'detach', 'connect', 'attach', 'update') -and $Command -notlike 'ci-*') { Sync-ConnectionFiles }
+if ($Command -notin @('tools', 'tool', 'library', 'personal', 'path', 'help') -and $Command -notlike 'ci-*') { Invoke-Migration }
+if ($Command -notin @('tools', 'tool', 'library', 'personal', 'path', 'help', 'uninstall', 'detach', 'connect', 'attach', 'update') -and $Command -notlike 'ci-*') { Sync-ConnectionFiles }
 
 switch ($Command) {
     'connect' { Invoke-Attach 'connect' }
@@ -3965,6 +3976,7 @@ switch ($Command) {
     'editor-task' { Invoke-EditorTask }
     'agent'   { Invoke-Agent }
     'library' { Invoke-Library }
+    'personal' { Invoke-Personal }
     'path'    { Invoke-Path }
     'live'    { Invoke-Live }
     'live-ingest' { Invoke-LiveIngest }
