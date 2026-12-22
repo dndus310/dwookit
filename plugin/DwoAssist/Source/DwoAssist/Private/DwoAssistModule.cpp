@@ -1,5 +1,5 @@
 // DwoAssist module: the dwookit menu section and Content Browser entries that format Blueprint graphs with
-// Blueprint Assist (the user's own copy, a separate plugin this one depends on).
+// Blueprint Assist (a separate plugin this one depends on).
 
 #include "Misc/CoreMisc.h"
 #include "Modules/ModuleManager.h"

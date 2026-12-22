@@ -680,7 +680,7 @@ class ForgeCliTests(unittest.TestCase):
         self.assertIn("jenkins", doc["pc"])
 
     def test_assist_needs_your_own_blueprint_assist(self):
-        # Blueprint Assist is a paid Fab plugin: dwookit never ships it and asks for the user's copy
+        # DwoAssist needs Blueprint Assist: install asks for its folder and refuses one built for another engine
         self.connect_fake()
         empty = self.tmp / "no-ba"
         empty.mkdir()
@@ -692,7 +692,7 @@ class ForgeCliTests(unittest.TestCase):
         write(old / "BlueprintAssist.uplugin", json.dumps({"VersionName": "4.0.0", "EngineVersion": "5.3.0"}))
         code, out = self.forge("tool", "install", "assist", "--from", str(old.parent))
         self.assertNotEqual(code, 0)
-        self.assertIn("built for UE 5.3.0", out, "a Fab build for another engine is refused before anything is built")
+        self.assertIn("built for UE 5.3.0", out, "a Blueprint Assist build for another engine is refused before anything is built")
         self.assertFalse((self.project / "Plugins" / "__BlueprintAssist").exists())
         self.assertFalse((self.project / "Plugins" / "__DwoAssist").exists())
 

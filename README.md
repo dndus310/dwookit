@@ -7,7 +7,7 @@
 | **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
 | **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas`, `Plugins/__DwoCanvasRuntime` (숨김) |
 | **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs`. 블루프린트 전용 프로젝트는 C++ 모듈(`Source/`, `.uproject`의 `Modules`)을 새로 만듦 |
-| **DwoAssist** | 블루프린트의 모든 그래프를 정리하거나, 정리 안 된 그래프를 찾음(바꾸지 않음). dwookit가 직접 만든 플러그인이며, 그래프 정리 기능만 **Blueprint Assist**(fpwong)의 공개 API를 불러 차용함. Blueprint Assist는 dwookit에 들어 있지 않음. 블루프린트 편집기의 dwookit 메뉴, 콘텐츠 브라우저 우클릭(여러 개), 에디터 콘솔 `DwoAssist.Format`·`DwoAssist.Check` | `Plugins/__DwoAssist` (숨김, 에디터 전용). 프로젝트·엔진에 Blueprint Assist가 없으면 사용자가 가진 것을 이 PC의 `Plugins/__BlueprintAssist`로 복사(숨김, 저장소에 올라가지 않음). **프로젝트를 바꿈**: 정리를 실행한 블루프린트(저장) |
+| **DwoAssist** | 블루프린트의 모든 그래프를 정리하거나, 정리 안 된 그래프를 찾음(바꾸지 않음). 블루프린트 편집기의 dwookit 메뉴, 콘텐츠 브라우저 우클릭(여러 개), 에디터 콘솔 `DwoAssist.Format`·`DwoAssist.Check` | `Plugins/__DwoAssist` (숨김, 에디터 전용), 프로젝트·엔진에 Blueprint Assist가 없으면 `Plugins/__BlueprintAssist` (숨김). **프로젝트를 바꿈**: 정리를 실행한 블루프린트(저장) |
 | **DwoBridge** | AI 에이전트(Claude Code, Copilot, Codex, Gemini CLI)가 MCP 도구로 이 프로젝트의 dwookit 결과(`dwookit_status`, DwoLens가 있으면 블루프린트 조회 `bp_*`)와 **열린 언리얼 에디터**(상태, 에셋, 레벨 액터, 속성 값, 출력 로그)를 읽게 하는 서버. 사용자가 편집을 허용하면 속성 값·액터·컴파일·PIE를 바꿈(바꿀 때마다 되돌릴 수 있음, 저장은 `save` 때만) | `Plugins/__DwoBridge` (숨김, 에디터 전용, 127.0.0.1에서만 들음). 에이전트 등록은 그 에이전트의 사용자 설정 |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
 
@@ -369,7 +369,7 @@ A/
 ├─ Plugins/__DwoConvert/          # (DwoConvert) 에디터 플러그인, 숨김
 ├─ Plugins/__DwoAssist/           # (DwoAssist) 에디터 플러그인, 숨김
 ├─ Plugins/__DwoBridge/           # (DwoBridge) 에디터 플러그인, 숨김 (127.0.0.1에서만 들음)
-└─ Plugins/__BlueprintAssist/     # (DwoAssist) 사용자가 가진 Blueprint Assist의 복사본 (프로젝트·엔진에 없을 때만), 숨김
+└─ Plugins/__BlueprintAssist/     # (DwoAssist) 프로젝트·엔진에 Blueprint Assist가 없을 때만, 숨김
 ```
 
 `state.json`의 `tools`에는 도구마다 설치한 dwookit 버전, 소스 해시, 빌드한 엔진 버전이 기록됩니다. dwookit 폴더를 새 버전으로 바꿨을 때 소스 해시가 다르거나, 이전 릴리스(`VERSION`)가 설치했거나, 프로젝트 엔진이 바뀐 도구가 "업데이트 있음"으로 표시됩니다. 업데이트(`모두 업데이트`, `tool update --all`, `update`)는 플러그인 파일·설명 파일·관리 표시·기록을 지금 버전으로 다시 씁니다. 플러그인 소스가 같으면 빌드 캐시를 써서 다시 빌드하지 않습니다. 기록이 없는 DwoStateMonitor·DwoCanvas(3.0 이전 설치)도 업데이트를 권합니다.
@@ -721,14 +721,12 @@ library는 각 에이전트가 저장소에서 읽는 **예약 폴더**를 그�
 
 전체 목록과 계획 중인 도구(정적 분석 등)는 `tools/catalog.json` 또는 `__dwookit.bat tools`로 확인합니다. 카탈로그 항목은 `tool` 값(lens, canvas, convert, assist, builder, forge)으로 묶이고, 도구 안의 세부 기능은 `feature`(예: lens의 `live state`)로 표시됩니다.
 
-## DwoAssist: 블루프린트 그래프 정리 (Blueprint Assist 기능 차용)
-
-DwoAssist는 dwookit가 직접 작성한 에디터 플러그인입니다. 그래프를 정리하는 기능만 Blueprint Assist(fpwong 제작)에서 **차용**합니다. Blueprint Assist의 공개 API를 불러 쓸 뿐, Blueprint Assist 자체(소스·바이너리)는 dwookit 저장소에 없고 dwookit가 배포하지도 않습니다. 그래서 Blueprint Assist를 쓸 수 있는 사용자의 PC에서만 동작합니다.
+## DwoAssist: 블루프린트 그래프 정리
 
 설치: `__dwookit.bat tool install assist --from <BlueprintAssist.uplugin이 있는 폴더>` (창: 도구 목록 › DwoAssist › 설치가 폴더를 묻습니다).
-- 프로젝트 `Plugins`나 엔진 `Plugins`에 Blueprint Assist가 이미 있으면 그것을 쓰고, 없으면 사용자가 지정한 폴더를 이 PC의 `Plugins/__BlueprintAssist`로 복사합니다(git에서 숨겨 저장소에 올라가지 않음). 폴더는 PC마다 `%LOCALAPPDATA%\dwookit\assist.json`에 기억해 다음 업데이트는 `--from` 없이 됩니다.
+- 프로젝트 `Plugins`나 엔진 `Plugins`에 Blueprint Assist가 이미 있으면 그것을 쓰고, 없으면 지정한 폴더를 `Plugins/__BlueprintAssist`로 복사합니다(git에서 숨김). 폴더는 PC마다 `%LOCALAPPDATA%\dwookit\assist.json`에 기억해 다음 업데이트는 `--from` 없이 됩니다.
 - 지정한 Blueprint Assist가 다른 엔진용(예: `EngineVersion` 5.3)이면 설치 전에 멈춥니다.
-- dwookit의 `DwoAssist` 플러그인(에디터 전용)을 그 Blueprint Assist에 맞춰 빌드해 `Plugins/__DwoAssist`에 넣습니다. DwoAssist가 부르는 것은 Blueprint Assist의 공개 API(`FBATabHandler`, `FBAGraphHandler::FormatAllEvents`)뿐입니다.
+- dwookit의 `DwoAssist` 플러그인(에디터 전용)을 그 Blueprint Assist에 맞춰 빌드해 `Plugins/__DwoAssist`에 넣습니다.
 - 창 (도구 › DwoAssist): 왼쪽에서 대상(`/Game`, 폴더, 블루프린트 경로)을 적고 **정리 검사**(`assist check <경로>`, 아무것도 저장하지 않음)나 **그래프 정리**(`assist format <경로>`, 확인 후 블루프린트 저장)를 실행합니다. 언리얼 에디터가 열려 `DwoAssist.Check|Format`을 실행하고 스스로 닫힙니다(이 프로젝트를 연 에디터가 있으면 거부). 가운데는 고른 기록의 그래프별 상태(정리 안 됨 · 정리함 · 건너뜀 · 오류)와 움직인 노드 수, 오른쪽은 그 블루프린트만 검사·정리하는 버튼과 결과 파일(`__dwookit/data/assist/<check|format>-<시각>.json`, `.md`)입니다. `assist status`는 마지막 검사와 정리를 보여 줍니다.
 - 제거(`tool remove assist`)는 `__DwoAssist`와 dwookit가 복사한 `__BlueprintAssist`만 지웁니다. 프로젝트나 엔진에 원래 있던 Blueprint Assist와 정리된 블루프린트는 그대로입니다.
 
@@ -902,7 +900,7 @@ dwookit.bat path on | off                     :: 어느 명령 창에서나 Dwo 
 | `config/default.json` | DwoLens 규칙과 기준값 |
 | `plugin/DwoLensInspector` | DwoLens 추출 Commandlet (읽기 전용, 패키지를 저장하지 않음) |
 | `plugin/DwoConvert`, `tools/convert_native.py` | DwoConvert: 블루프린트 → C++ 변환기(Python), rebase·동작 비교·네트워크 검사(플러그인). rebase는 백업 뒤 에셋을 저장 |
-| `plugin/DwoAssist`, `tools/dwookit_assist.ps1` | DwoAssist: Blueprint Assist의 정리 기능을 차용한 그래프 정리·검사(에디터 플러그인), 설치·제거(사용자의 Blueprint Assist 찾기·복사) |
+| `plugin/DwoAssist`, `tools/dwookit_assist.ps1` | DwoAssist: 그래프 정리·검사(에디터 플러그인), 설치·제거 |
 | `plugin/DwoBridge`, `tools/bridge_mcp.py`, `tools/bridge_cli.py`, `tools/dwookit_bridge.ps1` | DwoBridge: 에디터 플러그인(127.0.0.1 HTTP, 읽기·편집 도구, `Dwo` 콘솔 명령), MCP stdio 서버(표준 라이브러리만), 사람용 명령(`Dwo state` …), 설치·제거·에이전트 등록 |
 | `Dwo.cmd` | 명령 창에서 지금 폴더의 프로젝트에 dwookit 명령 (`dwookit.bat path on`이면 어디서나) |
 | `tests/qa-plugin/DwoQA`, `tests/qa-lab.ps1` | dwookit 자체 QA 전용: JSON 명세로 테스트 블루프린트를 만드는 플러그인(사용자 프로젝트에는 설치하지 않음) |

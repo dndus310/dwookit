@@ -21,7 +21,7 @@ public class DwoAssist : ModuleRules
 			"ToolMenus",
 			"ContentBrowser",
 			"AssetRegistry",
-			// the user's own Blueprint Assist (installed by 'tool install assist' next to this plugin)
+			// Blueprint Assist: the project's, the engine's, or Plugins/__BlueprintAssist from 'tool install assist'
 			"BlueprintAssist"
 		});
 	}

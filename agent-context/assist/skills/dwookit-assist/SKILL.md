@@ -1,6 +1,6 @@
 ---
 name: dwookit-assist
-description: Format Blueprint graphs, or find the ones that are not formatted, with DwoAssist (the user's Blueprint Assist, installed in this project). Use when the user asks to tidy, arrange or format Blueprint graphs or node layout, or after Blueprint edits the user wants laid out.
+description: Format Blueprint graphs, or find the ones that are not formatted, with DwoAssist. Use when the user asks to tidy, arrange or format Blueprint graphs or node layout, or after Blueprint edits the user wants laid out.
 ---
 # DwoAssist: Blueprint graph formatting
 

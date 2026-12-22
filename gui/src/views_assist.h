@@ -166,7 +166,7 @@ static bool NeedsInstall(App& app)
 	if (!Installed(app))
 	{
 		bool clicked = EmptyState(ICON_GRAPH, "DwoAssist가 설치되지 않았습니다",
-		                          "가지고 계신 Blueprint Assist(Fab 플러그인)로 블루프린트 그래프를 정리하고, 정리 안 된 그래프를 찾습니다. "
+		                          "블루프린트 그래프를 정리하고, 정리 안 된 그래프를 찾습니다. "
 		                          "설치할 때 Blueprint Assist 폴더를 고릅니다(프로젝트나 엔진에 이미 있으면 그것을 씀). 정리는 블루프린트를 저장합니다.",
 		                          app.attached ? "설치..." : nullptr);
 		if (clicked && !app.runner.running)

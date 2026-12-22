@@ -1,6 +1,6 @@
 {
   "schema": "forge.catalog/0.2",
-  "_comment": "Tool registry of dwookit. tool: lens (DwoLens analysis lines; feature 'live state' = the DwoStateMonitor runtime plugin), canvas (DwoCanvas), convert (DwoConvert: Blueprint -> C++ migration; changes the project), assist (DwoAssist: formats Blueprint graphs with the user's own Blueprint Assist; formatting saves Blueprints, the check changes nothing), builder (DwoBuilder: compile, package, local Jenkins), forge (shared operations). kind: build = implemented by dwookit, wrap = Epic/engine tool driven headless, ai = interpretation. status: ready | planned. commands: every command of dwookit.ps1 for 'help' (usage, one line, the tool it belongs to); surface: where a feature is used when it is not a window (명령줄 전용 = command line only).",
+  "_comment": "Tool registry of dwookit. tool: lens (DwoLens analysis lines; feature 'live state' = the DwoStateMonitor runtime plugin), canvas (DwoCanvas), convert (DwoConvert: Blueprint -> C++ migration; changes the project), assist (DwoAssist: formats Blueprint graphs with Blueprint Assist; formatting saves Blueprints, the check changes nothing), builder (DwoBuilder: compile, package, local Jenkins), forge (shared operations). kind: build = implemented by dwookit, wrap = Epic/engine tool driven headless, ai = interpretation. status: ready | planned. commands: every command of dwookit.ps1 for 'help' (usage, one line, the tool it belongs to); surface: where a feature is used when it is not a window (명령줄 전용 = command line only).",
   "tools": [
     {
       "id": "reflection-dump",
@@ -169,7 +169,7 @@
       "kind": "build",
       "status": "ready",
       "command": "analyze",
-      "invocation": "reachability from maps, Config/*.ini (MapsToCook, DirectoriesToAlwaysCook) and /Game paths in project C++; own content only by default (config scope); replaces UI-only or paid cleaners",
+      "invocation": "reachability from maps, Config/*.ini (MapsToCook, DirectoriesToAlwaysCook) and /Game paths in project C++; own content only by default (config scope)",
       "output": "quality.json"
     },
     {
@@ -625,7 +625,7 @@
       "kind": "wrap",
       "status": "ready",
       "command": "tool install assist --from <folder>",
-      "invocation": "Uses Blueprint Assist the project or engine already has; otherwise copies the user's own copy (a Fab plugin, never part of dwookit) into Plugins/__BlueprintAssist (git-hidden; the folder is remembered per PC in %LOCALAPPDATA%/dwookit/assist.json). Builds dwookit's DwoAssist plugin against it into Plugins/__DwoAssist",
+      "invocation": "Uses Blueprint Assist the project or engine already has; otherwise copies it from the folder given into Plugins/__BlueprintAssist (git-hidden; the folder is remembered per PC in %LOCALAPPDATA%/dwookit/assist.json). Builds dwookit's DwoAssist plugin against it into Plugins/__DwoAssist",
       "output": "Plugins/__DwoAssist, Plugins/__BlueprintAssist"
     },
     {

@@ -1,17 +1,17 @@
 # DwoAssist: Blueprint graph formatting with Blueprint Assist. Dot-sourced by dwookit.ps1 (uses its paths and helpers).
 #
-# Blueprint Assist is a paid plugin by fpwong. dwookit never ships it: the user's own copy is used where it already
-# is (the project's Plugins or the engine's), or copied from a folder the user names (--from <folder>, remembered per
-# PC in %LOCALAPPDATA%\dwookit\assist.json) into Plugins\__BlueprintAssist. DwoAssist (plugin\DwoAssist) is dwookit's
-# own editor plugin built against that copy: the "dwookit" menu section and Content Browser entries that format every
-# graph of Blueprints, or check which graphs are not formatted (nothing changes).
+# DwoAssist (plugin\DwoAssist) is built against Blueprint Assist: the one in the project's Plugins or the engine's, or
+# one copied from a folder the user names (--from <folder>, remembered per PC in %LOCALAPPDATA%\dwookit\assist.json)
+# into Plugins\__BlueprintAssist (git-hidden). It adds the "dwookit" menu section and
+# Content Browser entries that format every graph of Blueprints, or check which graphs are not formatted (nothing
+# changes).
 
 $AssistDest   = Join-Path $Project 'Plugins\__DwoAssist'
 $BaDest       = Join-Path $Project 'Plugins\__BlueprintAssist'
 $AssistPcFile = Join-Path $AppDataDir 'assist.json'
 
 function Read-BaPlugin([string]$Dir) {
-    # $Dir holds BlueprintAssist.uplugin (or its parent does, as a Fab download unpacks it). Returns $null if neither.
+    # $Dir holds BlueprintAssist.uplugin (or its parent does, as a downloaded archive unpacks it). Returns $null if neither.
     if (-not $Dir) { return $null }
     foreach ($d in @($Dir, (Join-Path $Dir 'BlueprintAssist'))) {
         $f = Join-Path $d 'BlueprintAssist.uplugin'
@@ -46,7 +46,7 @@ function Get-AssistSourceArg {
 }
 
 function Test-BaEngine($Ba, $Engine) {
-    # A Fab build is made for one engine (EngineVersion "5.7.0"): the same major.minor loads, another does not.
+    # A Blueprint Assist build is made for one engine (EngineVersion "5.7.0"): the same major.minor loads, another does not.
     if (-not $Ba.Engine) { return $true }
     return ($Ba.Engine.Split('.')[0..1] -join '.') -eq ($Engine.Version.Split('.')[0..1] -join '.')
 }
@@ -64,11 +64,11 @@ function Resolve-BlueprintAssist($Engine) {
         return $ba
     }
     if (-not $ba) {
-        Fail ("DwoAssist needs Blueprint Assist (a Fab plugin by fpwong; dwookit does not include it). " +
-              "Give the folder of your copy: __dwookit.bat tool install assist --from <folder with BlueprintAssist.uplugin>" +
+        Fail ("DwoAssist needs Blueprint Assist. " +
+              "Give its folder: __dwookit.bat tool install assist --from <folder with BlueprintAssist.uplugin>" +
               $(if ($from) { " ('$from' has no BlueprintAssist.uplugin)" } else { '' }))
     }
-    if (-not (Test-BaEngine $ba $Engine)) { Fail "That Blueprint Assist is built for UE $($ba.Engine); this project uses UE $($Engine.Version). Download the matching version from Fab." }
+    if (-not (Test-BaEngine $ba $Engine)) { Fail "That Blueprint Assist is built for UE $($ba.Engine); this project uses UE $($Engine.Version). Give the folder of the build for this engine version." }
     $ba | Add-Member -NotePropertyName Where -NotePropertyValue 'dwookit'
     $ba | Add-Member -NotePropertyName From -NotePropertyValue $ba.Dir
     return $ba
@@ -104,7 +104,7 @@ function Install-Assist($Engine) {
     [IO.File]::WriteAllText($upluginPath, ($uplugin | ConvertTo-Json -Depth 10), $Utf8)
     [IO.File]::WriteAllText((Join-Path $AssistDest $Marker), "Managed by dwookit (DwoAssist). Removed by '__dwookit.bat tool remove assist' or uninstall.`n", $Utf8)
     Set-ToolInstalled 'assist' @{ engine = $Engine.Version; blueprintAssist = "$($ba.Version)"; blueprintAssistAt = $ba.Where }
-    $where = switch ($ba.Where) { 'project' { "the project's own copy ($($ba.Dir))" } 'engine' { "the engine's copy ($($ba.Dir))" } default { 'your copy in Plugins\__BlueprintAssist' } }
+    $where = switch ($ba.Where) { 'project' { "the project's own copy ($($ba.Dir))" } 'engine' { "the engine's copy ($($ba.Dir))" } default { 'Plugins\__BlueprintAssist' } }
     Say "DwoAssist installed: Plugins\__DwoAssist (UE $($Engine.Version), editor-only), using Blueprint Assist $($ba.Version) from $where."
     Say "Blueprint editors: dwookit menu > graph formatting. Content Browser: right-click Blueprints > graph formatting (DwoAssist). Results: __dwookit\data\assist."
 }

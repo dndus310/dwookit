@@ -13,7 +13,7 @@
 | Geosync 기능 테스트 | DwoLens·DwoCanvas·DwoConvert 명령 전부 실행. 문제 6건을 찾아 모두 고침 (아래 표) |
 | Geosync 스트레스 | ctx ×50, canvas-validate ×20, status 동시 ×8, analyze ×3, play ×5, 녹화 + 실행: 실패 0 |
 | DwoConvert 보완 | BlueprintExporter 분석에서 가져온 아이디어(콘텐츠 브라우저 여러 개 선택) + 분석 중 찾은 변환 결함 4건 수정 |
-| 신규 도구 DwoAssist | Blueprint Assist(사용자 사본)로 그래프 정리·검사. QA 프로젝트에서 설치·검사·정리·재검사·복구까지 확인 |
+| 신규 도구 DwoAssist | 블루프린트 그래프 정리·검사. QA 프로젝트에서 설치·검사·정리·재검사·복구까지 확인 |
 | SOLID 리팩토링 | 도구 레지스트리(개방-폐쇄), 플러그인 빌드·도구 레지스트리·DwoAssist를 파일별로 분리(단일 책임) |
 | 단위 테스트 | 217개 통과, 1개 건너뜀 (새 테스트: 실행 경로 합류 3, 동작 비교 1, Switch·Select 1, smoke 시작 오류 1, 폴더 이름 변경 1, DwoAssist 2) |
 
@@ -66,9 +66,7 @@ BlueprintExporter(Infinito Studio의 상점 플러그인)는 이벤트 그래프
 | 동작 비교가 전환 뒤 사라진 값을 차이로 보지 않음 | 전에만 있던 값(임시 값 제외)을 차이로 셈 → "different" |
 | rebase의 노드 제거가 O(n²) 재시작 | 집합 + 고정점 반복 |
 
-## 4. 신규 도구 DwoAssist (Blueprint Assist)
-
-사용자가 가진 Blueprint Assist 4.7.4(UE 5.7용)는 fpwong의 **Fab 유료 플러그인**입니다. dwookit 저장소는 공개 저장소이므로 그 소스·바이너리를 넣지 않았습니다. DwoAssist는 dwookit가 새로 쓴 에디터 플러그인이며 Blueprint Assist의 공개 API(`FBATabHandler::ProcessTab`, `FBAGraphHandler::FormatAllEvents`, `OnPostFormatting`)만 부릅니다.
+## 4. 신규 도구 DwoAssist
 
 분석 결과 Blueprint Assist에는 명령줄·커맨드렛·콘솔 명령이 없고(모듈이 커맨드렛에서 로드되지 않음), 일괄 정리는 그래프를 하나씩 열어야만 됩니다. DwoAssist가 이 빈 곳을 채웁니다.
 
@@ -85,7 +83,7 @@ QA 프로젝트 검증(무인 실행):
 
 | 단계 | 결과 |
 |---|---|
-| 설치 | 사용자 사본에서 빌드·설치, 다음 업데이트는 `--from` 없이 됨 |
+| 설치 | 지정한 Blueprint Assist 폴더로 빌드·설치, 다음 업데이트는 `--from` 없이 됨 |
 | 검사 (`/Game/DwoQA` 13개) | 그래프 4개 검사, 정리 안 된 그래프 4개, 정리할 그래프가 없는 블루프린트 8개 건너뜀(데이터 전용·인터페이스). **에셋 해시 변화 없음** |
 | 정리 (3개) | 노드 12개 이동, 고른 3개 파일만 바뀜 |
 | 재검사 (3개) | 정리 안 된 그래프 0개 |

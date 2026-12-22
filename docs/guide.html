@@ -509,13 +509,11 @@ footer { color: var(--ink-3); font-size: 12.5px; font-family: var(--f-mono); tex
             <tr><td>CSV Profiler</td><td><span class="badge b-wrap">WRAP</span></td><td><code>perf</code> 가동</td><td>CSV 프로파일러로 캡처해 평균·p95·p99·히치를 직접 계산</td></tr>
             <tr><td>UBT StaticAnalyzer</td><td><span class="badge b-wrap">WRAP</span></td><td>계획 (야간)</td><td>C++ 품질 신호. 느려서 야간 전용</td></tr>
             <tr><td>Allar Linter</td><td><span class="badge b-build">BUILD</span></td><td>이름 · 폴더 규칙</td><td>UE5 지원이 확인되지 않음. UE5 스타일 가이드 규칙을 설정 파일로 재구현</td></tr>
-            <tr><td>Project Cleaner · Asset Cleaner</td><td><span class="badge b-build">BUILD</span></td><td>미사용 에셋</td><td>상용이거나 UI 전용. 이미 가진 참조 그래프로 도달 가능성만 계산</td></tr>
-            <tr><td>Blueprint Complexity Analyzer (Fab)</td><td><span class="badge b-build">BUILD</span></td><td>BP 복잡도</td><td>상용·에디터 버튼 방식. BP 덤프로 headless 계산 가능</td></tr>
             <tr><td>unreal_log_parser · LogCheck</td><td><span class="badge b-build">BUILD</span></td><td>로그 파서</td><td>실행 기록 스키마에 맞는 지문 그룹과 이전 대비 비교가 필요</td></tr>
             <tr><td>ResavePackages -FixupRedirects</td><td><span class="badge b-skip">SKIP 실행</span></td><td>리다이렉터 탐지만</td><td>패키지를 수정하므로 무결합 원칙 위반</td></tr>
             <tr><td>Visual Logger · Rewind Debugger · Cog · Gameplay Debugger</td><td><span class="badge b-skip">SKIP</span></td><td>StateMonitor로 대체</td><td>임의 USTRUCT 스냅샷·변경 이력·JSON 내보내기를 headless로 하지 못함</td></tr>
             <tr><td>BuildGraph · Horde · UnrealGameSync</td><td><span class="badge b-skip">SKIP</span></td><td>-</td><td>오케스트레이션이 겹치거나 서버·Perforce 전제. Horde 결과 포맷만 참고</td></tr>
-            <tr><td>CodeQL · PVS-Studio · scip-clang</td><td><span class="badge b-skip">SKIP</span></td><td>-</td><td>매크로 많은 UE 코드에서 정확도 낮음, 유료, UE 적용 사례 없음. 리플렉션 덤프가 더 높은 수준 정보를 제공</td></tr>
+            <tr><td>CodeQL · PVS-Studio · scip-clang</td><td><span class="badge b-skip">SKIP</span></td><td>-</td><td>매크로 많은 UE 코드에서 정확도 낮음, UE 적용 사례 없음. 리플렉션 덤프가 더 높은 수준 정보를 제공</td></tr>
           </tbody>
         </table>
       </div>
