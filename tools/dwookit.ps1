@@ -1451,7 +1451,19 @@ function Invoke-ToolList {
         $text = switch ($t.state) {
             'none'      { 'not installed' }
             'installed' { "up to date ($($t.installedVersion))" }
-            'update'    { "update available ($(if ($t.installedVersion) { $t.installedVersion } else { 'unknown' }) -> $($t.availableVersion)$(if ($t.reason -eq 'engine-changed') { ', engine changed' } elseif ($t.reason -eq 'live-state-missing') { ', live state plugin missing' } elseif ($t.reason -eq 'editor-menu-missing') { ', adds the editor menu' }))" }
+            'update'    {
+                $from = if ($t.installedVersion) { $t.installedVersion } else { 'unknown' }
+                # Same version number, other plugin files (a dwookit between two releases): say so, not "3.0.0 -> 3.0.0".
+                $why = switch ($t.reason) {
+                    'engine-changed'      { ', engine changed' }
+                    'live-state-missing'  { ', live state plugin missing' }
+                    'editor-menu-missing' { ', adds the editor menu' }
+                    'runtime-split'       { ', splits the runtime plugin' }
+                    'new-version'         { if ("$from".Split('+')[0] -eq "$($t.availableVersion)".Split('+')[0]) { ', plugin files changed' } else { '' } }
+                    default               { '' }
+                }
+                "update available ($from -> $($t.availableVersion)$why)"
+            }
             'own'       { 'part of the project itself (not managed)' }
             'legacy'    { 'dwo-Lens 1.x install (update migrates it)' }
         }
@@ -1573,10 +1585,16 @@ function Get-Config {
     return $cfg
 }
 
-function Invoke-Engine($Engine, [string]$Arguments, [string]$RunDir, [string]$Name, [int]$TimeoutMinutes) {
-    # Runs UnrealEditor-Cmd headless with its log routed into the run folder. Returns exit code, -1 on timeout.
+function Invoke-Engine($Engine, [string]$Arguments, [string]$RunDir, [string]$Name, [int]$TimeoutMinutes, [switch]$Render) {
+    # Runs UnrealEditor-Cmd with its log routed into the run folder: without a renderer (-nullrhi), or with -Render
+    # a real renderer in an editor window. Not -RenderOffscreen: it brings a null platform application, and engine
+    # plugins cast that to FWindowsApplication (Reflex's latency stats, which Lyra turns on at start-up, and RawInput),
+    # so the editor crashes before the first test. -nocefaccelpaint: a web browser created with accelerated paint
+    # before the tests start fails check(BUseSupportedRHIRenderer()) when it paints during them (that check is false
+    # while GIsAutomationTesting), which ended Lyra's Project.Maps.PIE. Returns exit code, -1 on timeout.
     $log = Join-Path $RunDir "$Name.log"
-    $all = "$Arguments -unattended -nullrhi -nosplash -nopause -NoSound -ABSLOG=`"$log`""
+    $rhi = if ($Render) { ' -nocefaccelpaint' } else { ' -nullrhi' }
+    $all = "$Arguments -unattended$rhi -nosplash -nopause -NoSound -ABSLOG=`"$log`""
     $p = Start-Process -FilePath $Engine.Cmd -ArgumentList $all -NoNewWindow -PassThru `
          -RedirectStandardOutput (Join-Path $RunDir "$Name.stdout.txt") -RedirectStandardError (Join-Path $RunDir "$Name.stderr.txt")
     $null = $p.Handle
@@ -1842,12 +1860,17 @@ function Invoke-Verify {
         }
         $filters = Get-AutomationFilters $filters $v $run.Dir
         $filterText = ($filters | Select-Object -Unique) -join '+'
-        Say "[$($run.Id)] V3 Automation RunTests $filterText"
+        # verify.nullrhi false: a real renderer in an editor window, for tests that need one (Niagara only spawns
+        # effects when the engine can render, so a test that uses the spawned component fails under -nullrhi).
+        $render = -not [bool](Get-ConfigValue $v 'nullrhi' $true)
+        $renderMode = if ($render) { 'window' } else { 'nullrhi' }
+        Say "[$($run.Id)] V3 Automation RunTests $filterText ($(if ($render) { 'rendered: the editor window opens' } else { 'no renderer: -nullrhi' }))"
         $report = Join-Path $run.Dir 'automation'
         New-Item -ItemType Directory -Force $report | Out-Null
         $sw = [Diagnostics.Stopwatch]::StartNew()
-        $code = Invoke-Engine $engine "$up -ExecCmds=`"Automation RunTests $filterText;Quit`" -testexit=`"Automation Test Queue Empty`" -ReportExportPath=`"$report`"" $run.Dir 'automation' $v.timeoutMinutes
-        $stations.Add([ordered]@{ id = 'V3'; name = 'automation'; filter = $filterText; exitCode = $code; ms = $sw.ElapsedMilliseconds; verdict = $null })
+        $code = Invoke-Engine $engine "$up -ExecCmds=`"Automation RunTests $filterText;Quit`" -testexit=`"Automation Test Queue Empty`" -ReportExportPath=`"$report`"" $run.Dir 'automation' $v.timeoutMinutes -Render:$render
+        $stations.Add([ordered]@{ id = 'V3'; name = 'automation'; filter = $filterText; render = $renderMode; exitCode = $code; ms = $sw.ElapsedMilliseconds; verdict = $null })
+        [IO.File]::WriteAllText((Join-Path $run.Dir 'automation-render.txt'), $renderMode, $Utf8)
     }
 
     & python (Join-Path $SystemDir 'tools\lens_verify.py') verify --run $run.Dir

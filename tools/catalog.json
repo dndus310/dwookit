@@ -260,8 +260,8 @@
       "kind": "wrap",
       "status": "ready",
       "command": "verify",
-      "invocation": "UnrealEditor-Cmd <uproject> -ExecCmds=\"Automation RunTests <filters>;Quit\" -testexit=\"Automation Test Queue Empty\" -ReportExportPath=<dir>; filters: verify.automationFilters + StateMonitor. + the first part of every test name declared in the project's own C++ (Source and its own plugins; verify.autoProjectTests, on by default)",
-      "output": "automation/index.json, automation-filters.json -> verify.json (filters, discoveredTests)"
+      "invocation": "UnrealEditor-Cmd <uproject> -ExecCmds=\"Automation RunTests <filters>;Quit\" -testexit=\"Automation Test Queue Empty\" -ReportExportPath=<dir>, -nullrhi (default), or a real renderer in an editor window with -nocefaccelpaint when verify.nullrhi is false (tests that spawn Niagara effects or draw); a crash mid-run is read from automation.log (finished tests, the test it stopped in); filters: verify.automationFilters + StateMonitor. + the first part of every test name declared in the project's own C++ (Source and its own plugins; verify.autoProjectTests, on by default)",
+      "output": "automation/index.json, automation-filters.json, automation-render.txt -> verify.json (filters, discoveredTests, render)"
     },
     {
       "id": "log-parser",

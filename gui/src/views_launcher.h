@@ -354,6 +354,9 @@ static std::string VersionText(const ToolView& v)
 		if (v.reason == "editor-menu-missing") return "에디터 메뉴 추가 → 업데이트";
 		if (v.reason == "runtime-split") return "런타임 플러그인 분리 → 업데이트";
 		if (v.reason == "unknown-version") return "이전 버전 → " + v.availableVersion;
+		// same version number, other plugin files (a dwookit between two releases): "3.0.0 → 3.0.0" says nothing
+		if (v.installedVersion.substr(0, v.installedVersion.find('+')) == v.availableVersion.substr(0, v.availableVersion.find('+')))
+			return "버전 " + v.availableVersion + " · 바뀐 파일 → 업데이트";
 		return v.installedVersion + " → " + v.availableVersion;
 	}
 	if (v.state == "own") return "프로젝트 자체";

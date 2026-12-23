@@ -5,7 +5,8 @@
     python lens_verify.py filters --project <dir> --out <json> [--no-auto] --filters <filter...>
 
 verify expects in <run dir>: compile.log, datavalidation.log, automation.log, automation/index.json (any may be missing),
-automation-filters.json (written by 'filters': the filters V3 ran with and the project's own tests found).
+automation-filters.json (written by 'filters': the filters V3 ran with and the project's own tests found),
+automation-render.txt ('nullrhi' or 'window': how V3 ran, from verify.nullrhi).
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import lens_logs  # noqa: E402
 from lens_analyze import REPORT_CSS  # noqa: E402
 
 ORDER = {"fail": 0, "warn": 1, "info": 2, "pass": 3}
+RENDER_LABEL = {"nullrhi": "렌더링 없이 실행 (-nullrhi)", "window": "렌더링하며 실행 (에디터 창)"}
 
 
 def worst(verdicts: list[str]) -> str:
@@ -44,6 +46,45 @@ def parse_automation(folder: Path) -> dict | None:
     return {"summary": summary, "tests": tests}
 
 
+_STARTED = re.compile(r"LogAutomationController: \w+: Test Started\. Name=\{[^}]*\} Path=\{([^}]*)\}")
+_COMPLETED = re.compile(r"LogAutomationController: \w+: Test Completed\. Result=\{(\w+)\} Name=\{[^}]*\} Path=\{([^}]*)\}")
+_CRASH = re.compile(r"(Assertion failed: .*?|Unhandled Exception: .*?|Ensure condition failed: .*?|Fatal error: .*?)\s*(?:\[File:|$)")
+_LOG_ERROR = re.compile(r"\]\[\s*\d+\](?:PIE|LogScript|Log\w+): Error: (.*)")
+
+
+def parse_automation_log(log: Path) -> dict | None:
+    """The editor stopped before writing index.json (a crash mid-run): what automation.log still tells, the tests
+    that finished, the one it stopped in and the crash line. None when the log shows neither tests nor a crash."""
+    if not log.exists():
+        return None
+    tests, current, errors, crash = [], None, [], None
+    in_crash = False
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        if (m := _STARTED.search(line)):
+            current, errors = m.group(1), []
+            continue
+        if (m := _COMPLETED.search(line)):
+            state = {"Success": "Success", "Fail": "Fail"}.get(m.group(1), m.group(1))
+            tests.append({"name": m.group(2), "state": state, "errors": errors[:10] if state != "Success" else [], "warnings": []})
+            current, errors = None, []
+            continue
+        if "=== Critical error: ===" in line:
+            in_crash = True
+            continue
+        if in_crash and crash is None and (m := _CRASH.search(line.split("Error: ", 1)[-1])):
+            crash = m.group(1).strip()
+            continue
+        if current and (m := _LOG_ERROR.search(line)) and "Test Completed" not in line:
+            errors.append(m.group(1).strip())
+    if crash and current:
+        tests.append({"name": current, "state": "Fail", "errors": [f"에디터가 이 테스트 도중 멈춤: {crash}"] + errors[:9], "warnings": []})
+    if not tests and not crash:
+        return None
+    summary = {"succeeded": sum(t["state"] == "Success" for t in tests), "succeededWithWarnings": 0,
+               "failed": sum(t["state"] == "Fail" for t in tests), "notRun": 0}
+    return {"summary": summary, "tests": tests, "crash": crash, "crashedIn": current if crash else None, "fromLog": True}
+
+
 def verify(run: Path, baseline: dict | None) -> dict:
     steps = []
     for step_id, name, log_name in (("V1", "Blueprint 전체 컴파일", "compile.log"),
@@ -60,7 +101,15 @@ def verify(run: Path, baseline: dict | None) -> dict:
     if (run / "automation-filters.json").exists():
         filters = json.loads((run / "automation-filters.json").read_text(encoding="utf-8-sig"))
         filters.pop("tests", None)
-    if automation is None:
+    partial = parse_automation_log(run / "automation.log") if automation is None else None
+    if partial is not None:
+        # No report, but the log shows how far it got: keep the finished tests and say where the editor stopped.
+        s = partial["summary"]
+        where = f" · 멈춘 테스트 {partial['crashedIn']}" if partial.get("crashedIn") else (" · 첫 테스트 전에 멈춤" if not partial["tests"] else "")
+        note = (f"에디터가 끝까지 실행되지 않아 index.json 없음 · 로그에서 끝난 테스트 {len(partial['tests']) - bool(partial.get('crashedIn'))}개를 읽음{where}"
+                + (f" · {partial['crash']}" if partial.get("crash") else ""))
+        steps.append({"id": "V3", "name": "자동화 테스트", "verdict": "fail", "automation": partial, "note": note})
+    elif automation is None:
         verdict = "skip" if not (run / "automation.log").exists() else "fail"
         steps.append({"id": "V3", "name": "자동화 테스트", "verdict": verdict, "automation": None,
                       "note": "index.json 없음" if verdict == "fail" else "실행 안 함"})
@@ -70,6 +119,15 @@ def verify(run: Path, baseline: dict | None) -> dict:
         verdict = "fail" if s["failed"] else ("warn" if s["succeededWithWarnings"] else ("info" if total == 0 else "pass"))
         steps.append({"id": "V3", "name": "자동화 테스트", "verdict": verdict, "automation": automation,
                       "note": "필터와 일치하는 테스트 없음" if total == 0 else ""})
+    render_file = run / "automation-render.txt"
+    if render_file.exists():
+        v3 = steps[-1]
+        v3["render"] = render_file.read_text(encoding="utf-8-sig").strip() or "nullrhi"
+        # Under -nullrhi the engine creates no Niagara component and draws nothing, so a test that uses one fails
+        # with "Accessed None": point at the setting rather than leave it looking like a project bug.
+        if v3["render"] == "nullrhi" and v3["verdict"] == "fail" and v3.get("automation"):
+            v3["note"] = (v3.get("note") + " · " if v3.get("note") else "") + \
+                "렌더링 없이 실행했습니다. 이펙트나 화면이 필요한 테스트라면 verify.nullrhi를 false로 두고 다시 실행하세요"
     if filters is not None:
         v3 = steps[-1]
         v3["filters"] = filters["filters"]
@@ -280,6 +338,8 @@ def render_verify(result: dict, run_id: str) -> str:
                 f"<td>{'<br>'.join(esc(e) for e in t['errors'])}</td></tr>" for t in a["tests"])
             if step.get("filters"):
                 head += f"<p class='meta'>필터 <code>{esc('+'.join(step['filters']))}</code> · 프로젝트 테스트 {step.get('discoveredTests', 0)}개 찾음</p>"
+            if step.get("render"):
+                head += f"<p class='meta'>{RENDER_LABEL.get(step['render'], esc(step['render']))}</p>"
             parts.append(head + f"<p class='meta'>성공 {s['succeeded']} · 경고 포함 성공 {s['succeededWithWarnings']} · 실패 {s['failed']} · 미실행 {s['notRun']} {esc(step.get('note', ''))}</p>"
                          f"<div class='scroll'><table><thead><tr><th>테스트</th><th>결과</th><th>오류</th></tr></thead><tbody>{rows or '<tr><td colspan=3>없음</td></tr>'}</tbody></table></div></section>")
         else:

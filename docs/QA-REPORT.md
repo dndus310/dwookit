@@ -225,5 +225,54 @@ V3 실패(Lyra 쪽): Lyra 기능 테스트 17개(`Project.Functional Tests.Shoot
 
 ### 검증하지 않은 것 (Lyra)
 
-- 렌더링하는 환경에서 Lyra 기능 테스트를 돌렸을 때의 결과(검증에 그런 설정이 아직 없음)
-- 원본 Lyra의 dwo-Forge 연결을 실제로 dwookit으로 옮기는 동작(복사본에서는 뺐고, 단위 테스트로만 확인)
+- 렌더링하는 환경에서 Lyra 기능 테스트를 돌렸을 때의 결과(검증에 그런 설정이 아직 없음). 12절에서 확인: 30/30 통과
+- 원본 Lyra의 dwo-Forge 연결을 실제로 dwookit으로 옮기는 동작(복사본에서는 뺐고, 단위 테스트로만 확인). 12절에서 전체 복사본으로 확인
+
+## 12. Lyra 후속: 렌더링 검증, 예전 연결 이전 (2026-12-23)
+
+대상: LyraStarterGame 전체 복사본(10,391개 파일, 예전 dwo-Forge 3.0.0 연결까지 원본 그대로, `C:\dwookit-lyra`). 원본은 읽기만 했습니다.
+
+### 예전 연결 이전 (실제 Lyra 상태)
+
+- 현재 dwookit으로 `status`를 한 번 실행했습니다.
+  - `__dwo-forge`는 `__dwookit`로 옮겨졌습니다. 기록 파일 79개 중 77개는 내용이 그대로이고, 새로 쓴 것은 `context/AGENT.md`와 `home.txt`뿐입니다.
+  - `__dwo-forge.bat`는 `__dwookit.bat`가 됐습니다.
+  - `CLAUDE.local.md`의 dwo-forge 블록은 dwookit 블록으로 바뀌었고, 사용자 지침 `project.instructions.md`를 계속 가리킵니다.
+  - `.github/instructions/dwo-forge.instructions.md`는 지워지고 `dwookit.instructions.md`가 생겼습니다.
+  - 개인 자리(`.claude`, `.codex`, `AGENTS.md`)에 기본 지침 팩이 들어갔습니다.
+- 전후 파일 해시를 비교했습니다. 바뀐 기존 파일은 `CLAUDE.local.md` 하나이고, Content·Config·Source·다른 플러그인은 그대로입니다.
+- `update`는 dwo-Forge가 설치한 DwoLensInspector를 현재 것으로 바꾸고 DwoStateMonitor를 새로 설치했으며, doctor 결과는 모두 정상입니다.
+- 커밋이 없는 홈 폴더 저장소(`C:\Users\jkyii`) 안에 있어서 버전 관리 없음으로 다루고, exclude는 쓰지 않습니다.
+
+### 렌더링 검증 (`verify.nullrhi`)
+
+새 설정 `verify.nullrhi`의 기본값은 `true`입니다. `false`면 V3 자동화 테스트를 에디터 창에서 렌더링하며 실행합니다. 렌더링 방식을 찾는 과정은 이렇습니다.
+
+| 실행 | 결과 |
+|---|---|
+| 렌더링 없음 (`-nullrhi`, 11절) | Lyra 테스트 18개 중 17개 실패: Niagara가 이펙트를 만들지 않아 블루프린트가 None을 읽음 |
+| 창 없이 렌더링 (`-RenderOffscreen`) | 에디터 시작 중 충돌(`EXCEPTION_ACCESS_VIOLATION`). Lyra가 설정을 불러올 때 Reflex 지연 통계를 켜는데, Reflex가 빈 플랫폼 앱(`FNullApplication`)을 `FWindowsApplication`으로 바꿔 씀. 엔진의 RawInput도 같은 가정을 함 |
+| 에디터 창 | `ShooterTests` 17개가 끝난 뒤 `Project.Maps.PIE`에서 충돌(`check(BUseSupportedRHIRenderer())`). 테스트 전에 가속 그리기로 만든 웹 브라우저가 테스트 중에 그려지는데, 이 확인은 자동화 중에 false임. `NetworkPlayers_Jump`도 한 번 실패(Lyra `GA_SpawnEffect`가 컨트롤러가 붙기 전 `CachedController`를 읽음) |
+| 에디터 창 + `-nocefaccelpaint` | **30/30 통과**: Lyra 18개(`ShooterTests` 17개, `Project.Maps.PIE`)와 DwoStateMonitor 12개, 190초. `NetworkPlayers_Jump`도 통과 |
+
+QA 프로젝트(DWO_Proj_01)에서도 확인했습니다.
+
+- 기본(`-nullrhi`): V1·V2·V3 통과, 13개. 명령줄은 이전과 같습니다.
+- 렌더링(창): V3 13/13 통과.
+- QA 프로젝트의 git 상태는 바뀌지 않았습니다.
+
+| 발견·수정한 결함 | 내용 |
+|---|---|
+| 렌더링이 필요한 테스트를 돌릴 방법 없음 | `verify.nullrhi` 설정을 추가했습니다. 결과(`verify.json`의 `render`), 리포트, 검증 화면 V3 카드("렌더링"과 툴팁)에 실행 방식이 나옵니다. 렌더링 없이 실패하면 리포트가 이 설정을 알려 줍니다 |
+| 에디터가 도중에 멈추면 결과가 모두 사라짐 | 엔진이 `index.json`을 쓰지 못하면 "index.json 없음"만 남았습니다. 이제 `automation.log`에서 끝난 테스트, 멈춘 테스트, 충돌 줄(Assertion·Unhandled Exception)을 읽습니다. 위의 두 충돌 실행이 각각 "첫 테스트 전에 멈춤 · EXCEPTION_ACCESS_VIOLATION"과 "끝난 테스트 17개 · 멈춘 테스트 Project.Maps.PIE · Assertion failed: BUseSupportedRHIRenderer()"로 나옵니다 |
+| 같은 숫자의 업데이트 표시 | `tools`와 런처가 "3.0.0 -> 3.0.0"으로 보여 업데이트 이유를 알 수 없었습니다. 버전 숫자는 같고 플러그인 파일이 바뀐 경우라는 것을 이제 명령줄은 "plugin files changed", 화면은 "바뀐 파일 → 업데이트"로 보여 줍니다 |
+| 자체 검증 | `-VerifyRender`를 주면 통합 주기의 검증을 렌더링하며 실행하고, 검사 내용에 실행 방식(`nullrhi`·`window`)을 적습니다 |
+
+단위 테스트 294개가 통과했습니다(1개 건너뜀). 검증 테스트 5개를 더했습니다: 실행 방식 기록, 렌더링 없이 실패했을 때의 안내, 이전 실행 호환, 도중 충돌, 시작 중 충돌.
+
+### 검증하지 않은 것
+
+- 자체 검증 전체를 `-VerifyRender`로 돌리지 않았습니다. 설정을 쓰는 부분만 따로 실행해 확인했습니다. 전체 실행은 `.qa\selftest`의 QA 프로젝트를 지웁니다.
+- V3 카드의 툴팁은 빌드만 확인했습니다. 카드의 "렌더링" 표시는 GUI 자체 스크린숏으로 확인했습니다.
+- `NetworkPlayers_Jump`의 간헐 실패는 Lyra 블루프린트 쪽 원인이라 고치지 않았습니다.
+- 원본 Lyra 자체는 이전하지 않았습니다. 같은 상태의 전체 복사본으로 확인했습니다.

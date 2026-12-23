@@ -402,7 +402,7 @@ A/
 | | ST-2 분석 | 통합 그래프, 순환 검사, 하드 참조 체인, 미사용 에셋·리다이렉터, BP 복잡도 |
 | | ST-3 규칙 | 이름·폴더 규칙 (UE5 스타일 가이드 기본값) |
 | | ST-4 연계 | DwoStateMonitor 어댑터: 프로젝트에 있으면 제출 지점·Source ID 수집 |
-| `verify` | ST-3 검증 | `CompileAllBlueprints`, `DataValidation`, `Automation RunTests` (DwoStateMonitor가 있으면 `StateMonitor.*` 추가) |
+| `verify` | ST-3 검증 | `CompileAllBlueprints`, `DataValidation`, `Automation RunTests` (DwoStateMonitor가 있으면 `StateMonitor.*` 추가). 자동화 테스트는 `-nullrhi`(기본), `verify.nullrhi`가 `false`면 에디터 창에서 렌더링 |
 | `logs` | ST-4 로그 | 구조화 로그 파서 (심각도·카테고리·지문 그룹, 이전 실행 대비 새 오류), 크래시 수집 |
 | `smoke` | 맵 부팅 | `UnrealEditor-Cmd <맵> -game -nullrhi`를 `smoke.seconds`초 실행 후 종료, 로그 파서로 결과 판정. fail: Fatal·크래시·ensure·비정상 종료·Error > `smoke.maxErrors`. 첫 맵을 불러오기 전의 Error(엔진·플러그인 시작, 예: CesiumForUnreal의 enum 초기화 오류)는 `startupErrors`로 따로 세어 warn만 합니다(`smoke.failOnStartupErrors: true`면 fail) |
 | `perf` | 성능 캡처 | `-ExecCmds="csvprofile frames=N"` + `-ExitAfterCsvProfiling` (CSV 프로파일러, `Saved/Profiling/CSV`), FrameTime·GameThread·RenderThread·RHIThread p50/p95/p99, 히치. fail: p95 > `perf.budgetMs` |
@@ -510,6 +510,9 @@ __dwookit.bat live off | status | rebuild
 - `verify`는 설정의 필터(`verify.automationFilters`, 기본 `Project.`) 말고도 프로젝트 C++ 테스트(`IMPLEMENT_SIMPLE/COMPLEX/CUSTOM_SIMPLE_AUTOMATION_TEST`, `BEGIN_DEFINE_SPEC`, `DEFINE_SPEC`)를 `Source/`와 프로젝트 자체 플러그인에서 찾아, 테스트 이름의 첫 부분(`GeoSync50.Mgrs.Utm` → `GeoSync50.`)을 필터에 더하고 무엇을 어디서 찾았는지 출력합니다. dwookit 도구, Marketplace·Fab 플러그인, git이 무시하는 플러그인은 제외합니다.
 - 끄려면 `__dwookit/config.json`에 `"verify": { "autoProjectTests": false }`를 씁니다. 꺼져 있으면 어느 필터에도 맞지 않아 실행되지 않는 테스트 이름을 경고로 보여 줍니다.
 - 실행한 필터와 찾은 테스트 수는 `verify.json`(`automationFilters`, `discoveredTests`)과 실행 폴더의 `automation-filters.json`에 남습니다.
+- 자동화 테스트는 기본으로 렌더링 없이(`-nullrhi`) 실행합니다. 렌더링이 없으면 엔진이 Niagara 이펙트를 만들지 않습니다. 그래서 이펙트를 만들거나 화면을 그리는 테스트(예: Lyra의 `ShooterTests`)는 "Accessed None"으로 실패합니다. 이런 테스트는 `__dwookit/config.json`에 `"verify": { "nullrhi": false }`를 써서 렌더링하며 실행합니다. 이때는 자동화 테스트 단계 동안 에디터 창이 뜨고(GPU와 로그인된 데스크톱 필요), 테스트가 끝나면 닫힙니다. 창 없이 렌더링하는 `-RenderOffscreen`은 쓰지 않습니다. 엔진의 Reflex·RawInput 플러그인이 이 모드의 빈 플랫폼 앱을 Windows 앱으로 여겨 시작하자마자 충돌하기 때문입니다(Lyra는 시작할 때 Reflex 지연 통계를 켭니다). 웹 브라우저의 가속 그리기도 끕니다(`-nocefaccelpaint`). 테스트 전에 만든 웹 브라우저가 테스트 도중 그려지면 엔진 확인(`BUseSupportedRHIRenderer`)이 실패해 에디터가 멈추기 때문입니다. Blueprint 전체 컴파일과 데이터 검증은 언제나 렌더링 없이 실행합니다.
+- 어느 쪽으로 실행했는지는 리포트, 검증 화면의 V3 카드, `verify.json`의 `render`(`nullrhi` 또는 `window`)에서 볼 수 있습니다. 렌더링 없이 실행한 테스트가 실패하면 리포트가 이 설정을 알려 줍니다.
+- 에디터가 테스트 도중 멈추면 엔진이 결과 파일(`automation/index.json`)을 남기지 않습니다. 이때는 `automation.log`에서 끝난 테스트, 멈춘 테스트, 충돌 줄을 읽어 결과와 화면에 넣습니다.
 
 ### 파일 분석 (사람이 읽는 설명)
 

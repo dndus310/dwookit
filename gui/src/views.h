@@ -2119,6 +2119,9 @@ static void DrawTestsMain(App& app)
 				const json& s = Obj(auto_, "summary");
 				value = Fmt("%lld/%lld", Num(s, "succeeded") + Num(s, "succeededWithWarnings"), Num(s, "succeeded") + Num(s, "succeededWithWarnings") + Num(s, "failed"));
 				sub = Fmt("실패 %lld · 미실행 %lld", Num(s, "failed"), Num(s, "notRun"));
+				std::string render = Str(st, "render");
+				if (render == "window") sub += " · 렌더링";
+				else if (render == "nullrhi") sub += " · 렌더링 없음";
 			}
 			else if (!sum.empty())
 			{
@@ -2127,8 +2130,14 @@ static void DrawTestsMain(App& app)
 				sub = Fmt("오류 · 경고 %lld", Num(c, "Warning"));
 			}
 			else { value = "-"; sub = Str(st, "note", "실행 안 함"); }
+			const char* tip = nullptr;
+			if (Str(st, "render") == "nullrhi")
+				tip = "자동화 테스트를 렌더링 없이(-nullrhi) 실행했습니다. 이펙트를 만들거나 화면을 그리는 테스트는 이 상태에서 실패할 수 있습니다.\n"
+				      "__dwookit/config.json에 \"verify\": { \"nullrhi\": false }를 쓰면 에디터 창을 띄워 렌더링하며 실행합니다.";
+			else if (Str(st, "render") == "window")
+				tip = "자동화 테스트를 에디터 창을 띄워 렌더링하며 실행했습니다. __dwookit/config.json의 verify.nullrhi로 바꿉니다.";
 			KpiCard(("step" + std::to_string(i)).c_str(), (Str(st, "id") + "  " + Str(st, "name")).c_str(), value, sub, SemanticColor(Str(st, "verdict")),
-			        {}, SemanticColor(Str(st, "verdict")), w);
+			        {}, SemanticColor(Str(st, "verdict")), w, tip);
 		}
 	}
 	if (ImGui::BeginTabBar("testtabs"))

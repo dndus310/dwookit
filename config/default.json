@@ -67,7 +67,8 @@
     "automation": true,
     "automationFilters": ["Project."],
     "autoProjectTests": true,
-    "_comment": "autoProjectTests (default true): also run the project's own C++ tests (found in Source/ and its own plugins) by adding their name prefix to the filters",
+    "nullrhi": true,
+    "_comment": "autoProjectTests (default true): also run the project's own C++ tests (found in Source/ and its own plugins) by adding their name prefix to the filters. nullrhi (default true): run the automation tests without a renderer; false runs them with a real renderer in an editor window (needs a GPU and a desktop; the window opens during the step), for tests that spawn Niagara effects, draw or take screenshots. Not -RenderOffscreen: engine plugins (Reflex, RawInput) crash on its null platform application; -nocefaccelpaint keeps web browsers from failing an engine check mid-test. V1 and V2 always run without a renderer.",
     "timeoutMinutes": 30
   },
 

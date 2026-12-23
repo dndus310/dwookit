@@ -13,6 +13,9 @@ param(
     # Folder holding BlueprintAssist.uplugin, your own copy (dwookit does not ship it). DwoAssist builds against it;
     # without it that build is skipped.
     [string]$BlueprintAssist = '',
+    # Runs the cycle's verify with a renderer (verify.nullrhi false: the editor window opens during the automation
+    # tests), for a project whose own tests spawn Niagara effects or draw, such as Lyra's ShooterTests.
+    [switch]$VerifyRender,
     # Copies for the no-git and parent-repository cycles must sit outside every git repository.
     [string]$Scratch = (Join-Path $env:SystemDrive 'dwookit-selftest')
 )
@@ -189,6 +192,13 @@ if (-not $SkipIntegration -and $Project) {
     $run = Latest 'run'
     Check 'cycle' 'analyze' ($r.Code -ne 2 -and (Test-Path "$($run.FullName)\out\report.html")) ($r.Out -split "`n" | Select-String 'verdict:' | Select-Object -Last 1) $r.Seconds
 
+    if ($VerifyRender) {
+        $cfgPath = Join-Path $copy '__dwookit\config.json'
+        $cfg = if (Test-Path $cfgPath) { Get-Content -Raw -Encoding UTF8 $cfgPath | ConvertFrom-Json } else { [pscustomobject]@{} }
+        if (-not $cfg.PSObject.Properties['verify']) { $cfg | Add-Member -NotePropertyName verify -NotePropertyValue ([pscustomobject]@{}) }
+        $cfg.verify | Add-Member -NotePropertyName nullrhi -NotePropertyValue $false -Force
+        [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+    }
     $r = Run 'verify'
     $v = Latest 'verify'
     $vj = Get-Content -Raw -Encoding UTF8 "$($v.FullName)\out\verify.json" | ConvertFrom-Json
@@ -197,7 +207,8 @@ if (-not $SkipIntegration -and $Project) {
     $notPassed = @($vj.steps | Where-Object { $_.verdict -eq 'fail' } | ForEach-Object {
         $failedTests = @($_.automation.tests | Where-Object { $_.state -ne 'Success' } | ForEach-Object { $_.name })
         if ($failedTests.Count) { "$($_.id): $($failedTests.Count) test(s) failed, first $($failedTests[0])" } elseif ($_.note) { "$($_.id): $($_.note)" } else { $_.id } })
-    Check 'cycle' 'verify' ($vj.verdict -ne 'fail') "verdict $($vj.verdict) $($notPassed -join '; ')" $r.Seconds
+    $render = ($vj.steps | Where-Object { $_.id -eq 'V3' }).render
+    Check 'cycle' 'verify' ($vj.verdict -ne 'fail') "verdict $($vj.verdict)$(if ($render) { " ($render)" }) $($notPassed -join '; ')" $r.Seconds
 
     $r = Run 'logs'
     Check 'cycle' 'logs' (($r.Code -eq 0 -or $r.Code -eq 2) -and (Latest 'logs') -ne $null) '' $r.Seconds   # 2 = fail verdict, like analyze

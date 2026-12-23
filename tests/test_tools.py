@@ -751,6 +751,64 @@ class VerifyTests(TempDir):
         result = verify.verify(self.tmp / "run", None)
         self.assertEqual({s["id"]: s["verdict"] for s in result["steps"]}["V3"], "fail")
 
+    def test_render_mode_is_recorded_and_shown(self):
+        # verify.nullrhi false: dwookit.ps1 writes 'window'; the step and both reports carry it
+        write(self.tmp / "run/automation-render.txt", "window")
+        self.automation([{"fullTestPath": "Project.A", "state": "Success", "entries": []}])
+        result = verify.verify(self.tmp / "run", None)
+        v3 = {s["id"]: s for s in result["steps"]}["V3"]
+        self.assertEqual(v3["render"], "window")
+        self.assertNotIn("verify.nullrhi", v3["note"])
+        self.assertIn("에디터 창", verify.render_verify(result, "verify-1"))
+
+    def test_failure_without_renderer_points_at_the_setting(self):
+        # Lyra's ShooterTests: Niagara spawns nothing under -nullrhi, so the Blueprint reads None and the test fails
+        write(self.tmp / "run/automation-render.txt", "nullrhi")
+        self.automation([{"fullTestPath": "Project.Functional Tests.ShooterTests.Melee", "state": "Fail",
+                          "entries": [{"event": {"type": "Error", "message": "Accessed None trying to read property CallFunc_SpawnSystemAttached_ReturnValue"}}]}])
+        v3 = {s["id"]: s for s in verify.verify(self.tmp / "run", None)["steps"]}["V3"]
+        self.assertEqual(v3["render"], "nullrhi")
+        self.assertIn("verify.nullrhi", v3["note"])
+
+    def test_crash_mid_run_keeps_finished_tests(self):
+        # Lyra, rendered: Project.Maps.PIE ended the editor (CEF check) after 2 tests, so no index.json was written
+        write(self.tmp / "run/automation.log", "\n".join([
+            "[2026.12.23-14.23.09:688][600]LogAutomationController: Display: Test Started. Name={Crouch} Path={Project.Functional Tests.Crouch}",
+            "[2026.12.23-14.23.30:769][802]LogAutomationController: Display: Test Completed. Result={Success} Name={Crouch} Path={Project.Functional Tests.Crouch}",
+            "[2026.12.23-14.23.30:769][802]LogAutomationController: Display: Test Started. Name={Jump} Path={Project.Functional Tests.Jump}",
+            "[2026.12.23-14.24.32:968][716]PIE: Error: 블루프린트 런타임 오류: \"None에 액세스\"",
+            "[2026.12.23-14.24.33:700][729]LogAutomationController: Error: Test Completed. Result={Fail} Name={Jump} Path={Project.Functional Tests.Jump}",
+            "[2026.12.23-14.25.01:658][937]LogAutomationController: Display: Test Started. Name={PIE} Path={Project.Maps.PIE}",
+            "[2026.12.23-14.25.13:070][403]LogWindows: Error: === Critical error: ===",
+            "[2026.12.23-14.25.13:070][403]LogWindows: Error: ",
+            "[2026.12.23-14.25.13:070][403]LogWindows: Error: Assertion failed: BUseSupportedRHIRenderer() [File:D:\\build\\CEFWebBrowserWindowRHIHelper.cpp] [Line: 241] ",
+        ]) + "\n")
+        v3 = {s["id"]: s for s in verify.verify(self.tmp / "run", None)["steps"]}["V3"]
+        self.assertEqual(v3["verdict"], "fail")
+        self.assertEqual(v3["automation"]["summary"]["succeeded"], 1)
+        self.assertEqual(v3["automation"]["summary"]["failed"], 2)
+        states = {t["name"]: t for t in v3["automation"]["tests"]}
+        self.assertEqual(states["Project.Functional Tests.Jump"]["errors"], ['블루프린트 런타임 오류: "None에 액세스"'])
+        self.assertIn("BUseSupportedRHIRenderer()", states["Project.Maps.PIE"]["errors"][0])
+        self.assertIn("끝난 테스트 2개", v3["note"])
+        self.assertIn("멈춘 테스트 Project.Maps.PIE", v3["note"])
+
+    def test_crash_before_any_test(self):
+        # -RenderOffscreen on Lyra: Reflex crashed the editor while it started
+        write(self.tmp / "run/automation.log", "LogWindows: Error: === Critical error: ===\n"
+              "LogWindows: Error: Fatal error!\n"
+              "LogWindows: Error: Unhandled Exception: EXCEPTION_ACCESS_VIOLATION writing address 0x0000000000000009\n")
+        v3 = {s["id"]: s for s in verify.verify(self.tmp / "run", None)["steps"]}["V3"]
+        self.assertEqual(v3["verdict"], "fail")
+        self.assertIn("첫 테스트 전에 멈춤", v3["note"])
+        self.assertIn("EXCEPTION_ACCESS_VIOLATION", v3["note"])
+
+    def test_older_runs_have_no_render_mode(self):
+        self.automation([{"fullTestPath": "Project.A", "state": "Fail", "entries": []}])
+        v3 = {s["id"]: s for s in verify.verify(self.tmp / "run", None)["steps"]}["V3"]
+        self.assertNotIn("render", v3)
+        self.assertEqual(v3["note"], "")
+
 
 # =============================================================================== runtime lines
 
