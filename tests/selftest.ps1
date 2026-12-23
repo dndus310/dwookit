@@ -10,6 +10,9 @@ param(
     # The integration cycle installs prebuilt binaries, so this is the only step that compiles the plugin sources.
     [switch]$SkipPluginBuild,
     [string]$Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    # Folder holding BlueprintAssist.uplugin, your own copy (dwookit does not ship it). DwoAssist builds against it;
+    # without it that build is skipped.
+    [string]$BlueprintAssist = '',
     # Copies for the no-git and parent-repository cycles must sit outside every git repository.
     [string]$Scratch = (Join-Path $env:SystemDrive 'dwookit-selftest')
 )
@@ -21,9 +24,9 @@ $qa = Join-Path $repo '.qa\selftest'
 if (Test-Path $qa) { Remove-Item -Recurse -Force $qa }
 New-Item -ItemType Directory -Force $qa | Out-Null
 $checks = New-Object System.Collections.Generic.List[object]
-function Check([string]$Group, [string]$Name, [bool]$Ok, [string]$Detail = '', [double]$Seconds = 0) {
-    $checks.Add([ordered]@{ group = $Group; name = $Name; ok = $Ok; detail = $Detail; seconds = [math]::Round($Seconds, 1) })
-    $mark = if ($Ok) { 'ok  ' } else { 'FAIL' }
+function Check([string]$Group, [string]$Name, [bool]$Ok, [string]$Detail = '', [double]$Seconds = 0, [switch]$Skipped) {
+    $checks.Add([ordered]@{ group = $Group; name = $Name; ok = $Ok; skipped = [bool]$Skipped; detail = $Detail; seconds = [math]::Round($Seconds, 1) })
+    $mark = if ($Skipped) { 'skip' } elseif ($Ok) { 'ok  ' } else { 'FAIL' }
     Write-Host ("[selftest] [{0}] {1,-12} {2} {3}" -f $mark, $Group, $Name, $Detail)
 }
 $sw = [Diagnostics.Stopwatch]::new()
@@ -64,16 +67,62 @@ if (-not $SkipPluginBuild) {
     if (-not (Test-Path $uat)) {
         Check 'plugins' 'source build' $false "RunUAT not found: $uat (pass -Engine or -SkipPluginBuild)"
     } else {
-        foreach ($uplugin in Get-ChildItem (Join-Path $repo 'plugin') -Recurse -Depth 1 -Filter *.uplugin) {
+        $ubt = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
+        $all = @(Get-ChildItem (Join-Path $repo 'plugin') -Recurse -Depth 1 -Filter *.uplugin)
+        $ours = @{}
+        foreach ($u in $all) { $ours[$u.BaseName] = $u.DirectoryName }
+        # Module types BuildPlugin also builds for the game (UnrealGame Development and Shipping).
+        $gameTypes = @('Runtime', 'RuntimeNoCommandlet', 'RuntimeAndProgram', 'CookedOnly', 'ClientOnly', 'ClientOnlyNoCommandlet', 'ServerOnly')
+        foreach ($uplugin in $all) {
             if (-not (Test-Path (Join-Path $uplugin.DirectoryName 'Source'))) { continue }
             $sw.Restart()
             $out = Join-Path $qa "plugin-build\$($uplugin.BaseName)"
             $log = Join-Path $qa "plugin-build-$($uplugin.BaseName).log"
-            & cmd /c "`"$uat`" BuildPlugin -Plugin=`"$($uplugin.FullName)`" -Package=`"$out`" -TargetPlatforms=Win64 -unattended > `"$log`" 2>&1"
-            $code = $LASTEXITCODE
+            $desc = Get-Content -Raw -Encoding UTF8 $uplugin.FullName | ConvertFrom-Json
+            # BuildPlugin puts the plugin alone in a host project. A plugin that needs a plugin the engine does not have
+            # (DwoCanvas needs DwoCanvasRuntime, DwoAssist needs Blueprint Assist) is built in a host project that holds
+            # both, for the same targets BuildPlugin builds.
+            $deps = [ordered]@{}
+            $missing = @()
+            foreach ($d in @($desc.Plugins)) {
+                if (-not $d) { continue }
+                if ($ours.ContainsKey($d.Name)) { $deps[$d.Name] = $ours[$d.Name] }
+                elseif ($d.Name -eq 'BlueprintAssist') {
+                    if ($BlueprintAssist -and (Test-Path (Join-Path $BlueprintAssist 'BlueprintAssist.uplugin'))) { $deps[$d.Name] = $BlueprintAssist }
+                    else { $missing += $d.Name }
+                }
+            }
+            if ($missing.Count) {
+                Check 'plugins' "build $($uplugin.BaseName)" $true "skipped: needs $($missing -join ', ') (pass -BlueprintAssist <folder with BlueprintAssist.uplugin>)" -Skipped
+                continue
+            }
+            if ($deps.Count -eq 0) {
+                & cmd /c "`"$uat`" BuildPlugin -Plugin=`"$($uplugin.FullName)`" -Package=`"$out`" -TargetPlatforms=Win64 -unattended > `"$log`" 2>&1"
+                $code = $LASTEXITCODE
+            } else {
+                $hostDir = Join-Path $out 'HostProject'
+                if (Test-Path $hostDir) { Remove-Item -Recurse -Force $hostDir }
+                $sources = [ordered]@{ $uplugin.BaseName = $uplugin.DirectoryName }
+                foreach ($k in $deps.Keys) { $sources[$k] = $deps[$k] }
+                foreach ($k in $sources.Keys) {
+                    & robocopy $sources[$k] (Join-Path $hostDir "Plugins\$k") /E /XD Binaries Intermediate /NFL /NDL /NJH /NJS /NP | Out-Null
+                }
+                $hostProject = Join-Path $hostDir 'HostProject.uproject'
+                Set-Content -Encoding ASCII $hostProject "{ `"FileVersion`": 3, `"Plugins`": [ { `"Name`": `"$($uplugin.BaseName)`", `"Enabled`": true } ] }"
+                $hostPlugin = Join-Path $hostDir "Plugins\$($uplugin.BaseName)\$($uplugin.Name)"
+                $targets = @('UnrealEditor Win64 Development')
+                if (@($desc.Modules | Where-Object { $_.Type -in $gameTypes }).Count) { $targets += @('UnrealGame Win64 Development', 'UnrealGame Win64 Shipping') }
+                Set-Content -Encoding ASCII $log "host project with $($deps.Keys -join ', ')"
+                $code = 0
+                foreach ($t in $targets) {
+                    & cmd /c "`"$ubt`" $t -Project=`"$hostProject`" -plugin=`"$hostPlugin`" -noubtmakefiles -nohotreload >> `"$log`" 2>&1"
+                    if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+                }
+            }
             $errors = @(Select-String -Path $log -Pattern ': error [A-Z]+\d+' -ErrorAction SilentlyContinue)
             $first = if ($errors.Count) { $errors[0].Line.Trim() } else { '' }
-            $detail = if ($code -eq 0) { "$($errors.Count) compile errors" } else { "exit $code, $($errors.Count) compile errors $first (log $log)" }
+            $with = if ($deps.Count) { " (with $($deps.Keys -join ', '))" } else { '' }
+            $detail = if ($code -eq 0) { "$($errors.Count) compile errors$with" } else { "exit $code, $($errors.Count) compile errors $first$with (log $log)" }
             Check 'plugins' "build $($uplugin.BaseName)" ($code -eq 0 -and $errors.Count -eq 0) $detail $sw.Elapsed.TotalSeconds
         }
     }
@@ -83,9 +132,21 @@ if (-not $SkipPluginBuild) {
 if (-not $SkipIntegration -and $Project) {
     $copy = Join-Path $qa 'project'
     New-Item -ItemType Directory -Force $copy | Out-Null
-    Get-ChildItem $Project | Where-Object { $_.Name -notin @('Intermediate', 'Saved', 'DerivedDataCache', '.git', '.vs', '__dwookit', '__dwookit.bat', '__dwo-lens', '__dwo-lens.bat') -and $_.Name -notlike '*.html' -and $_.Extension -ne '.sln' } |
+    Get-ChildItem $Project | Where-Object { $_.Name -notin @('Intermediate', 'Saved', 'DerivedDataCache', '.git', '.vs', '__dwookit', '__dwookit.bat', '__dwo-forge', '__dwo-forge.bat', '__dwo-lens', '__dwo-lens.bat') -and $_.Name -notlike '*.html' -and $_.Extension -ne '.sln' } |
         ForEach-Object { Copy-Item -Recurse $_.FullName $copy }
     Get-ChildItem -Recurse -Directory -Path (Join-Path $copy 'Plugins') -Filter '__*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+    # The AI guidance an earlier connection wrote (under any of dwookit's names) goes too, so the cycle starts from a
+    # project dwookit was never connected to. Migrating such a connection is covered by tests\test_dwookit_cli.py.
+    $oldGuide = Join-Path $copy '.github\instructions\dwo-forge.instructions.md'
+    if (Test-Path $oldGuide) { Remove-Item -Force $oldGuide }
+    foreach ($name in @('CLAUDE.local.md', 'AGENTS.md', 'GEMINI.md')) {
+        $file = Join-Path $copy $name
+        if (-not (Test-Path $file)) { continue }
+        $text = [IO.File]::ReadAllText($file)
+        $kept = $text -replace '(?s)<!-- >>> (dwookit|dwo-forge|dwo-lens) managed.*?<!-- <<< (dwookit|dwo-forge|dwo-lens) managed <<< -->\r?\n?', ''
+        if ($kept -eq $text) { continue }
+        if ($kept.Trim()) { [IO.File]::WriteAllText($file, $kept) } else { Remove-Item -Force $file }
+    }
     # A DwoCanvas copy in the source project is its own; the cycle installs the bundled one.
     if (Test-Path (Join-Path $copy 'Plugins\DwoCanvas')) { Remove-Item -Recurse -Force (Join-Path $copy 'Plugins\DwoCanvas') }
     # Widgets a DwoCanvas of the project's own made before (they name DwoCanvasRuntime or the older DesignBridgeRuntime,
@@ -131,7 +192,12 @@ if (-not $SkipIntegration -and $Project) {
     $r = Run 'verify'
     $v = Latest 'verify'
     $vj = Get-Content -Raw -Encoding UTF8 "$($v.FullName)\out\verify.json" | ConvertFrom-Json
-    Check 'cycle' 'verify' ($vj.verdict -ne 'fail') "verdict $($vj.verdict)" $r.Seconds
+    # uninstall --delete-data deletes the run later: keep what verify found, for a project whose own tests fail.
+    Copy-Item "$($v.FullName)\out\verify.json" (Join-Path $qa 'verify.json')
+    $notPassed = @($vj.steps | Where-Object { $_.verdict -eq 'fail' } | ForEach-Object {
+        $failedTests = @($_.automation.tests | Where-Object { $_.state -ne 'Success' } | ForEach-Object { $_.name })
+        if ($failedTests.Count) { "$($_.id): $($failedTests.Count) test(s) failed, first $($failedTests[0])" } elseif ($_.note) { "$($_.id): $($_.note)" } else { $_.id } })
+    Check 'cycle' 'verify' ($vj.verdict -ne 'fail') "verdict $($vj.verdict) $($notPassed -join '; ')" $r.Seconds
 
     $r = Run 'logs'
     Check 'cycle' 'logs' (($r.Code -eq 0 -or $r.Code -eq 2) -and (Latest 'logs') -ne $null) '' $r.Seconds   # 2 = fail verdict, like analyze
@@ -172,12 +238,13 @@ if (-not $SkipIntegration -and $Project) {
     & git -C $copy clean -fdq -- Content DwoCanvas 2>$null
     $r = Run 'canvas-remove'
     Check 'canvas' 'canvas-remove once no widget uses it' ($r.Code -eq 0 -and -not (Test-Path $canvasDir) -and -not (Test-Path $canvasRtDir)) ''
-    # A 2.0.0 install (visible Plugins\DwoCanvas with .dwookit-installed) moves to Plugins\__DwoCanvas.
+    # A 2.0.0 install (visible Plugins\DwoCanvas with .dwo-forge-installed, the marker dwo-Forge 2.0.0 wrote) moves to
+    # Plugins\__DwoCanvas.
     $r = Run 'canvas-install'
     $oldCanvas = Join-Path $copy 'Plugins\DwoCanvas'
     Move-Item $canvasDir $oldCanvas
     Remove-Item -Force (Join-Path $oldCanvas '.dwookit-managed')
-    Set-Content -Encoding UTF8 (Join-Path $oldCanvas '.dwookit-installed') 'DwoCanvas 0.2.0 installed by dwookit'
+    Set-Content -Encoding UTF8 (Join-Path $oldCanvas '.dwo-forge-installed') 'DwoCanvas 0.2.0 installed by dwo-Forge'
     $r = Run 'status'
     Check 'canvas' 'status moves a 2.0.0 install' ($r.Code -eq 0 -and -not (Test-Path $oldCanvas) -and (Test-Path "$canvasDir\.dwookit-managed")) '' $r.Seconds
 
@@ -298,8 +365,10 @@ if (-not $SkipIntegration -and $Project) {
 }
 
 $failed = @($checks | Where-Object { -not $_.ok })
-$summary = [ordered]@{ ok = ($failed.Count -eq 0); total = $checks.Count; failed = $failed.Count; system = (& git -C $repo rev-parse --short HEAD)
+$skipped = @($checks | Where-Object { $_.skipped })
+$summary = [ordered]@{ ok = ($failed.Count -eq 0); total = $checks.Count; failed = $failed.Count; skipped = $skipped.Count; system = (& git -C $repo rev-parse --short HEAD)
              ranAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz'); checks = $checks }
 Write-Output ($summary | ConvertTo-Json -Depth 5) | Set-Content -Encoding UTF8 (Join-Path $qa 'selftest-result.json')
-Write-Host "[selftest] $($checks.Count - $failed.Count)/$($checks.Count) passed"
+$skipNote = if ($skipped.Count) { " ($($skipped.Count) skipped)" } else { '' }
+Write-Host "[selftest] $($checks.Count - $failed.Count - $skipped.Count)/$($checks.Count - $skipped.Count) passed$skipNote"
 if ($failed.Count -gt 0) { exit 1 }

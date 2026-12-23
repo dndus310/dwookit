@@ -200,3 +200,30 @@ dwo-Lens를 dwookit로 바꾸고 세 도구(Lens · DwoStateMonitor · DwoCanvas
 | 오래된 프로젝트 실행 파일이 안 보임 | 2.0.1 때의 `__dwookit.bat`이 그대로인데 런처는 업데이트 0. 이제 `tools --json`의 `launcherOutdated`, 런처 배너(연결 새로 고침), `tools`·`status` 표시, `tool update --all`이 함께 새로 씀 |
 | 제거가 `.uproject` BOM을 지움 | 엔진이 쓰는 BOM을 프로젝트 파일 정리 때 잃어 git에 변경으로 보였음. `.uproject`, `Build.cs`, 에디터 설정 모두 원래 인코딩 유지 |
 | 자체 검증의 가정 | 기존 생성 위젯(새 이름·옛 이름 DesignBridgeRuntime)을 복사본에서 먼저 치우고, 파일의 줄바꿈을 따르고, 자체 git 저장소인 플러그인은 비교에서 빼고, 폴더 대신 가져오기가 만든 에셋으로 확인 |
+
+## 11. LyraStarterGame 전체 회귀 (2026-12-23)
+
+대상: Epic의 LyraStarterGame(UE 5.7.4, C++, 게임 기능 플러그인 다수, 콘텐츠 1.8 GB)의 격리 복사본. 원본에는 dwo-Forge 시절 연결(`__dwo-forge`, 지침 블록)이 남아 있어 복사본에서는 뺐습니다(그 연결을 옮기는 동작은 `tests/test_dwookit_cli.py`가 확인). 시스템 커밋 324ee34.
+
+재현: `powershell -File tests\selftest.ps1 -Project <Lyra 폴더> -BlueprintAssist <BlueprintAssist.uplugin이 있는 폴더>`
+
+| 구분 | 결과 |
+|---|---|
+| 자체 검증 | 59/60. 단위 289개(1개 건너뜀), 정적 19, GUI 빌드·합본 보고서, 플러그인 7개 소스 빌드, 연결→분석→검증→로그→라이브 상태→DwoCanvas→업데이트→한 번에 제거, git 없는 프로젝트, 부모 저장소 |
+| 분석 | 심볼 5,222, 관계 20,338, 발견 56, 판정 경고 |
+| 검증 | V1·V2 경고, V3 실패(아래) |
+
+| 발견·수정한 결함 | 내용 |
+|---|---|
+| 자체 검증의 옛 2.0.0 표시 | 이름을 바꿀 때(b76ec59) 자체 검증이 만드는 2.0.0 설치 표시도 `.dwookit-installed`로 바뀜. 2.0.0이 실제로 쓴 것은 `.dwo-forge-installed`라 `status`가 옮기지 않고 프로젝트 자체 플러그인으로 봄. `status` 검사와 그 뒤 제거 검사 5개(한 번에 제거, git 없는 프로젝트, 부모 저장소 포함)가 연달아 실패. 자체 검증을 실제 표시로 되돌림(제품 코드는 맞음) |
+| 의존 플러그인 빌드 | 엔진 BuildPlugin은 플러그인 하나만 빈 프로젝트에 넣어 DwoCanvas(DwoCanvasRuntime 필요)와 DwoAssist(Blueprint Assist 필요)가 컴파일 전에 실패. 이제 필요한 플러그인을 함께 넣은 빈 프로젝트에서 같은 대상으로 빌드. Blueprint Assist가 없으면 건너뜀으로 표시 |
+| 옛 연결이 남은 원본 | 복사 때 `__dwo-forge`와 옛 이름의 지침 블록을 빼지 않아, 처음부터 연결된 적 없는 프로젝트라는 전제가 깨짐 |
+| 검증 근거가 사라짐 | 마지막 제거가 실행 기록을 지워 V3 실패 내용을 볼 수 없었음. 이제 `.qa\selftest\verify.json`에 남기고 실패한 테스트를 검사 내용에 적음 |
+| 작업 폴더의 `dwookit.bat` 줄바꿈 | 작업 복사본만 LF였음(저장소는 정상, 받으면 CRLF). 다시 받아 CRLF로 |
+
+V3 실패(Lyra 쪽): Lyra 기능 테스트 17개(`Project.Functional Tests.ShooterTests.*`, `Project.Maps.PIE`)가 모두 같은 원인입니다. 검증은 자동화 테스트를 렌더링 없이(`-nullrhi`) 돌리고, Niagara는 렌더링할 수 있을 때만 이펙트를 만듭니다(`FApp::CanEverRender()`). 그래서 `SpawnSystemAttached`가 None을 돌려주고, Lyra 블루프린트(`SpawnEffectForEachMeshComponent`, `B_WeaponFire`의 `NS_ShellEject`)가 확인 없이 그 값을 써서 블루프린트 런타임 오류가 납니다. dwookit 플러그인이 낸 오류는 없고, DwoStateMonitor 테스트는 모두 통과했습니다.
+
+### 검증하지 않은 것 (Lyra)
+
+- 렌더링하는 환경에서 Lyra 기능 테스트를 돌렸을 때의 결과(검증에 그런 설정이 아직 없음)
+- 원본 Lyra의 dwo-Forge 연결을 실제로 dwookit으로 옮기는 동작(복사본에서는 뺐고, 단위 테스트로만 확인)
