@@ -1917,6 +1917,127 @@ class NativeMigrationTests(TempDir):
 
     # ---- where the class goes: folder, file name, Public/Private
 
+    def test_the_parent_class_module_is_a_dependency(self):
+        import convert_native as lens_native
+        doc = json.loads((self.FIX / "BP_SideScrollingPickup.json").read_text(encoding="utf-8"))
+        # generated into another module of the project: it needs the module of its parent class (the game module)
+        other = lens_native.Plan(json.loads(json.dumps(doc)), module="DwoQaGameplay").build()
+        s = lens_native.write(other, self.tmp / "other")
+        self.assertIn("DWO_Proj_01", s["modules"])
+        self.assertIn("class DWOQAGAMEPLAY_API ASideScrollingPickupBase", (self.tmp / "other" / "SideScrollingPickupBase.h").read_text(encoding="utf-8"))
+        # in the parent's own module: no dependency on itself
+        same = lens_native.Plan(json.loads(json.dumps(doc)), module="DWO_Proj_01").build()
+        self.assertNotIn("DWO_Proj_01", lens_native.write(same, self.tmp / "same")["modules"])
+        # a behavior tree node's parent lives in AIModule
+        self.assertIn("AIModule", lens_native.write(self.plan("BTD_LabBelow"), self.tmp / "btd")["modules"])
+
+    def test_switch_has_authority_and_a_parent_call_with_no_native_body(self):
+        # Lyra's B_ShootingTarget: BeginPlay -> Parent: BeginPlay -> Switch Has Authority (ActorMacros, not StandardMacros)
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_LabFlow.json").read_text(encoding="utf-8"))
+        graph = next(g for g in doc["graphs"] if g["name"] == "EventGraph")
+        event = next(n for n in graph["nodes"] if n["id"].startswith("971C7F9A"))
+        loop = next(n for n in graph["nodes"] if n["id"].startswith("987F9619"))
+        exec_t = {"text": "exec", "category": "exec"}
+        parent = {"id": "AA00000000000000000000000000PA01", "class": "K2Node_CallParentFunction", "title": "Parent: BeginPlay",
+                  "member": "ReceiveBeginPlay", "memberOwner": "/Script/Engine.Actor", "role": "call", "kind": "call", "pos": [200, 0],
+                  "pins": [{"name": "execute", "dir": "in", "type": exec_t, "links": [{"node": event["id"], "pin": "then"}]},
+                           {"name": "then", "dir": "out", "type": exec_t, "links": [{"node": "AA00000000000000000000000000SW01", "pin": "Execute"}]}]}
+        switch = {"id": "AA00000000000000000000000000SW01", "class": "K2Node_MacroInstance", "title": "Switch Has Authority",
+                  "member": "Switch Has Authority", "memberOwner": "/Engine/EditorBlueprintResources/ActorMacros.ActorMacros",
+                  "role": "macro", "kind": "macro", "pos": [400, 0],
+                  "pins": [{"name": "Execute", "dir": "in", "type": exec_t, "links": [{"node": parent["id"], "pin": "then"}]},
+                           {"name": "Authority", "dir": "out", "type": exec_t, "links": [{"node": loop["id"], "pin": "Execute"}]},
+                           {"name": "Remote", "dir": "out", "type": exec_t}]}
+        next(p for p in event["pins"] if p["name"] == "then")["links"] = [{"node": parent["id"], "pin": "execute"}]
+        next(p for p in loop["pins"] if p["name"] == "Execute")["links"] = [{"node": switch["id"], "pin": "Authority"}]
+        graph["nodes"] += [parent, switch]
+        plan = cn.Plan(doc, module="DWO_Proj_01").build()
+        begin = next(e for e in plan.events if e.extra["node"] == event["id"])
+        self.assertTrue(begin.migrated, begin.reason)
+        cn.write(plan, self.tmp / "auth")
+        cpp = (self.tmp / "auth" / "LabFlowBase.cpp").read_text(encoding="utf-8")
+        body = cpp[cpp.index("::BeginPlay()"):]
+        self.assertIn("if (HasAuthority())", body)
+        self.assertNotIn("Super::ReceiveBeginPlay", cpp)           # ProcessEvent would run a child Blueprint's event again
+        self.assertIn("the parent call does nothing", body)
+        # a BlueprintNativeEvent parent still calls the native body
+        doc["native"]["functions"]["/Script/Engine.Actor:ReceiveBeginPlay"]["flags"].append("Native")
+        cn.write(cn.Plan(doc, module="DWO_Proj_01").build(), self.tmp / "auth2")
+        self.assertIn("Super::ReceiveBeginPlay_Implementation()", (self.tmp / "auth2" / "LabFlowBase.cpp").read_text(encoding="utf-8"))
+
+    def test_a_parent_with_only_an_object_initializer_constructor(self):
+        # Lyra: ALyraCharacterWithAbilities(const FObjectInitializer&) and no default constructor (C2512 otherwise)
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_SideScrollingPickup.json").read_text(encoding="utf-8"))
+        src = self.tmp / "Proj" / "Source"
+        write(src / "DWO_Proj_01" / "DWO_Proj_01.Build.cs", "")
+        header = src / "DWO_Proj_01" / "Variant_SideScrolling" / "Gameplay" / "SideScrollingPickup.h"
+        write(header, "UCLASS()\nclass DWO_PROJ_01_API ASideScrollingPickup : public AActor\n{\n\tGENERATED_BODY()\npublic:\n"
+                      "\tUE_API ASideScrollingPickup(const FObjectInitializer& ObjectInitializer);\n};\n")
+        link = cn.parent_link(doc, src)
+        self.assertTrue(link["initializer"])
+        plan = cn.Plan(json.loads(json.dumps(doc)), module="DWO_Proj_01").build()
+        plan.parent_initializer = link["initializer"]
+        cn.write(plan, self.tmp / "init")
+        cpp = (self.tmp / "init" / "SideScrollingPickupBase.cpp").read_text(encoding="utf-8")
+        self.assertIn("ASideScrollingPickupBase::ASideScrollingPickupBase(const FObjectInitializer& ObjectInitializer)\n\t: Super(ObjectInitializer)", cpp)
+        self.assertIn("ASideScrollingPickupBase(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());",
+                      (self.tmp / "init" / "SideScrollingPickupBase.h").read_text(encoding="utf-8"))
+        # a parent with a default constructor only keeps the default one
+        write(header, "UCLASS()\nclass DWO_PROJ_01_API ASideScrollingPickup : public AActor\n{\n\tGENERATED_BODY()\npublic:\n\tASideScrollingPickup();\n};\n")
+        self.assertFalse(cn.parent_link(doc, src)["initializer"])
+
+    def test_a_double_exposed_on_spawn_is_a_float_member(self):
+        # UHT refuses ExposeOnSpawn on a double member (UE 5.7: "ExposeOnSpawn - Property cannot be exposed")
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_SideScrollingPickup.json").read_text(encoding="utf-8"))
+        real = {"text": "float", "category": "real", "subCategory": "double"}
+        doc["variables"] = [{"name": "Speed", "type": real, "flags": ["InstanceEditable", "ExposeOnSpawn"], "default": "1.0"},
+                            {"name": "Doubled", "type": real, "flags": ["InstanceEditable"], "default": "0.0"}]
+        s = cn.write(cn.Plan(doc, module="DWO_Proj_01").build(), self.tmp / "spawn")
+        h = (self.tmp / "spawn" / "SideScrollingPickupBase.h").read_text(encoding="utf-8")
+        self.assertIn("meta = (ExposeOnSpawn = true))\n\tfloat Speed", h)
+        self.assertIn("double Doubled", h)                     # not exposed: stays a double
+        self.assertTrue(any("Speed is a float" in n for n in s["notes"]))
+        self.assertIn("## Notes", cn.report_md(s))
+
+    def test_a_parent_not_exported_from_its_module_keeps_the_class_in_that_module(self):
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_SideScrollingPickup.json").read_text(encoding="utf-8"))
+        src = self.tmp / "Proj" / "Source"
+        write(src / "DWO_Proj_01" / "DWO_Proj_01.Build.cs", "")
+        header = src / "DWO_Proj_01" / "Variant_SideScrolling" / "Gameplay" / "SideScrollingPickup.h"
+        write(header, "class ASideScrollingPickup;\nUCLASS(abstract)\nclass ASideScrollingPickup : public AActor\n{\n};\n")
+        link = cn.parent_link(doc, src)
+        self.assertEqual((link["module"], link["class"], link["exported"]), ("DWO_Proj_01", "ASideScrollingPickup", False))
+        problem = cn.link_problem(link, "DwoQaGameplay")
+        self.assertIn("without DWO_PROJ_01_API", problem)
+        self.assertIn("SideScrollingPickup.h", problem)
+        self.assertEqual(cn.link_problem(link, "DWO_Proj_01"), "")       # in its own module: fine
+        # generate refuses before it writes anything
+        out = src / "DwoQaGameplay" / "Private" / "DwoNative"
+        export = self.tmp / "pickup.json"
+        export.write_text(json.dumps(doc), encoding="utf-8")
+        with self.assertRaises(SystemExit) as e:
+            cn.main(["generate", str(export), "--module", "DwoQaGameplay", "--out", str(out)])
+        self.assertIn("DWO_PROJ_01_API", str(e.exception.code))
+        self.assertFalse(out.exists())
+        # exported with the macro: another module may derive from it
+        write(header, "UCLASS(abstract)\nclass DWO_PROJ_01_API ASideScrollingPickup : public AActor\n{\n};\n")
+        self.assertTrue(cn.parent_link(doc, src)["exported"])
+        self.assertEqual(cn.link_problem(cn.parent_link(doc, src), "DwoQaGameplay"), "")
+        # an engine parent is not in the project's Source: always exported
+        self.assertTrue(cn.parent_link(json.loads((self.FIX / "BP_LabFlow.json").read_text(encoding="utf-8")), src)["exported"])
+        # a converted Blueprint: its parent before the conversion, from native.json
+        native = self.tmp / "BP_SideScrollingPickup.native.json"
+        native.write_text(json.dumps({"parent": "ASideScrollingPickup", "parentPath": "/Script/DWO_Proj_01.SideScrollingPickup"}), encoding="utf-8")
+        write(header, "class ASideScrollingPickup : public AActor {};\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cn.main(["link", "--module", "DwoQaGameplay", "--source", str(src), "--native", str(native)])
+        self.assertEqual(json.loads(buf.getvalue())["api"], "DWO_PROJ_01_API")
+
     def test_a_class_split_into_public_and_private(self):
         import convert_native as cn
         root = self.tmp / "Proj"
@@ -3870,6 +3991,31 @@ class BridgeTests(TempDir):
         for closed in ("compile", "canvas-import", "uninstall", "sm-install"):   # need this editor closed: refused in its console
             self.assertIn(f'TEXT("{closed}")', console)
         self.assertIn("needs this editor closed", console)
+
+    def test_convert_run_from_the_editor_and_its_checks(self):
+        ps = (TOOLS / "dwookit.ps1").read_text(encoding="utf-8-sig")
+        # several Blueprints from the Content Browser: one that is not converted does not stop the others
+        self.assertIn("$independent = $runs.Count -gt 1", ps)
+        self.assertIn("if (-not $independent) { break }", ps)
+        self.assertIn("editor-task.runs.md", ps)
+        self.assertIn("$($done)개", ps)                        # $done개 would be one (Korean) variable name
+        self.assertNotRegex(ps, r"\$[A-Za-z_]+[가-힣]")
+        # a parent not exported from its module is refused before anything changes; Build.cs goes back on failure
+        self.assertIn("& $stopForLink          # before anything closes or changes", ps)
+        self.assertIn("is as it was before this run", ps)
+        self.assertIn("parent = $(Get-ConvertLinkProblem $Target '')", ps)
+        menu = (ROOT / "plugin" / "DwoConvert" / "Source" / "DwoConvert" / "Private" / "DwoConvertEditorMenu.cpp").read_text(encoding="utf-8-sig")
+        for needle in ('TryGetStringField(TEXT("summary"), Summary)', "하나가 전환되지 않아도 나머지는 계속하고", 'GetMetaData(TEXT("ModuleRelativePath"))',
+                       "Edit->PublicPrivate.FindRef(Edit->Module) : bUnderSplit", "if (bUnderSplit)"):
+            self.assertIn(needle, menu)
+        gui = (ROOT / "gui" / "src" / "views_convert.h").read_text(encoding="utf-8")
+        self.assertIn("parts.empty() ? (bool)l.publicPrivate[mod] : underSplit", gui)
+        self.assertIn("if (underSplit) parts.erase(parts.begin())", gui)   # never erase from an empty list (it crashed)
+        self.assertIn('l.parentExported = parent.value("exported", true)', gui)
+        # the network check runs the same way each time: real-time pacing, no random update delay, a fixed seed
+        behaviour = (ROOT / "plugin" / "DwoConvert" / "Source" / "DwoConvert" / "Private" / "DwoConvertBehaviour.cpp").read_text(encoding="utf-8-sig")
+        for needle in ("net.DisableRandomNetUpdateDelay", "FMath::RandInit(RandomSeed)", "OnWorldTickStart", "PaceFrame()"):
+            self.assertIn(needle, behaviour)
 
     def test_commands_started_without_stdin_stay_quiet(self):
         # FirstFPS (UE 5.6, editor started by play): cmd had no standard input, and after set /p <home.txt it read the

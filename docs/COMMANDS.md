@@ -78,7 +78,7 @@ Dwo analyze
 | 명령 | 하는 일 | 에디터 | 결과 |
 |---|---|---|---|
 | `convert run <bp> [--module M] [--dir D] [--split\|--no-split] [--class-name C] [--file-name F] [--rounds N] [--close-editor]` | 한 번에 전환: 생성 → 빌드 → 전환 → 동작 비교를 하고, 다르면 다르게 나온 부분을 블루프린트에 남겨 다시 시도(기본 4회). 이미 전환한 것은 백업에서 다시 시작 | 닫고 (`--close-editor`는 닫았다가 다시 엶) | `__dwookit\native\<이름>.run.md`, `.run.json` |
-| `convert options <bp> [위치·이름 옵션] [--json]` | 클래스 이름, 파일 이름, 모듈, 폴더, Public/Private 설정을 보여 주고 옵션을 주면 저장 | 상관없음 | `__dwookit\native\<이름>.options.json` |
+| `convert options <bp> [위치·이름 옵션] [--json]` | 클래스 이름, 파일 이름, 모듈, 폴더, Public/Private 설정을 보여 주고 옵션을 주면 저장. 부모 클래스가 고른 모듈 밖으로 내보내져 있지 않으면(`_API` 없음) 그 이유도 보여 줌(`--json`의 `parent`) | 상관없음 | `__dwookit\native\<이름>.options.json` |
 | `convert status [bp]` | 전환 상태 | 상관없음 | 화면 |
 | `convert plan <bp>` | 변수·컴포넌트·이벤트·함수마다 C++로 옮길 것과 남길 것, 그 이유 | 상관없음 | 화면 |
 | `convert generate <bp> [위치·이름 옵션]` | C++ 베이스 클래스 생성 (그다음 `compile`) | 닫고 | 설정한 위치(기본 `Source\<모듈>\DwoNative\<이름>\`)의 `.h/.cpp`, `<이름>.native.json` |

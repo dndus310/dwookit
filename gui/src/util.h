@@ -261,7 +261,7 @@ static bool PickSaveFile(HWND owner, const std::wstring& defaultName, const wcha
 }
 
 static bool PickOpen(HWND owner, bool folder, const wchar_t* title, fs::path& out, const wchar_t* typeName = nullptr,
-                     const wchar_t* pattern = nullptr)
+                     const wchar_t* pattern = nullptr, const fs::path& start = {})
 {
 	IFileOpenDialog* dialog = nullptr;
 	if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dialog)))) return false;
@@ -274,6 +274,17 @@ static bool PickOpen(HWND owner, bool folder, const wchar_t* title, fs::path& ou
 		dialog->SetFileTypes(1, types);
 	}
 	dialog->SetTitle(title);
+	// opens in this folder (the dialog otherwise starts where the last one ended)
+	std::error_code ec;
+	if (!start.empty() && fs::is_directory(start, ec))
+	{
+		IShellItem* folderItem = nullptr;
+		if (SUCCEEDED(SHCreateItemFromParsingName(start.wstring().c_str(), nullptr, IID_PPV_ARGS(&folderItem))))
+		{
+			dialog->SetFolder(folderItem);
+			folderItem->Release();
+		}
+	}
 	bool ok = false;
 	if (SUCCEEDED(dialog->Show(owner)))
 	{

@@ -324,3 +324,53 @@ UHT는 ASCII 식별자만 받으므로 한글 이름을 C++ 이름으로 그대�
 - 설정 창의 찾아보기(폴더 선택 대화 상자)와 모듈 콤보는 열어 보지 않았습니다. QA 프로젝트는 런타임 모듈이 하나입니다.
 - 실행 시점 허용폭(원본 두 실행 차이의 두 배)은 BP_LabNet 하나로만 확인했습니다. 차이가 실제 코드 문제인데 그 폭 안에 들면 놓칠 수 있습니다(보고서에 허용한 값과 폭을 적음).
 - 에디터의 콘텐츠 브라우저 여러 개 선택 전환과 Lyra 같은 큰 프로젝트에서는 이번에 돌리지 않았습니다.
+
+## 14. DwoConvert 남은 확인과 보완 (2026-12-24)
+
+13절에서 확인하지 못한 것을 모두 돌렸습니다. QA 프로젝트에 두 번째 런타임 모듈 `DwoQaGameplay`(Public/Private로 나눔)를 더해 모듈 선택을 확인했고, Lyra 복사본(`C:\dwookit-lyra\LyraStarterGame`)에서 실제로 전환했습니다.
+
+### 결과
+
+| 확인 | 결과 |
+|---|---|
+| 단위 테스트 | 312개 통과(1개 건너뜀). 새 테스트 7개(부모 모듈 내보내기, 에디터·창·전환 점검, Expose on Spawn double, Switch Has Authority와 부모 호출, FObjectInitializer 생성자) |
+| 실행 시점 허용폭 (BP_LabNet 변형 실험) | 고치지 않은 원본 두 번: 같음(값 1690개, 허용한 차이 0개). `Total + 1`로 바꾼 것: 차이 10개로 잡음. 핑을 한 번 더 보내게 바꾼 것: 차이 20개로 잡음. 아래 결정성 보완 뒤에는 원본 두 실행의 차이가 0이 되어 허용폭이 실제 차이를 가리지 않음 |
+| 다른 모듈로 전환 (명령줄) | BP_LabData → `DwoQaGameplay/Public/Lab/LabDataBase.h`: 같음(51/51). BP_SideScrollingPickup → DwoQaGameplay: 부모 `ASideScrollingPickup`에 `DWO_PROJ_01_API`가 없어 아무것도 바꾸기 전에 이유와 함께 멈춤. → DWO_Proj_01: 같음(7/7) |
+| 에디터 설정 창 | 모듈 콤보가 Public/Private와 만들 파일 경로를 바꿈. 찾아보기가 모듈 폴더에서 열리고, 바탕 화면을 고르면 "프로젝트 Source 폴더 안…"으로 거부, 모듈 폴더 자체를 고르면 폴더 `.`와 모듈의 방식(Public/Private)으로 바뀜(고친 빌드로 다시 확인, 에디터 정상). 전환 → 에디터가 닫히고 실행 뒤 다시 열림, BP_LabData 같음(51/51) |
+| 결과 알림 | "dwookit: C++로 전환 완료"와 요약, **닫기**를 누르면 닫힘. 여러 개일 때 "C++로 전환 (여러 블루프린트) 실패 (…)"와 "블루프린트 3개 중 2개를 C++로 전환했습니다. 전환하지 못함: …", 보고서 열기·닫기 |
+| 콘텐츠 브라우저 여러 개 선택 (3개) | 메뉴 "C++로 전환 (DwoConvert, 3개)...". 일부러 실패하게 한 BP_CombatCheckpointVolume은 부모 내보내기 이유로 멈추고, BP_CombatDummy 같음(4/4), BP_CombatActivationVolume 같음(1/1). `__dwookit/native/editor-task.runs.md`에 블루프린트마다 결과. 없는 에셋 2개로 만든 작업도 둘 다 실행하고 단계별 오류를 남김 |
+| dwookit 창의 C++로 전환 | 모듈 콤보 → Public/Private 자동 체크, 폴더 선택 창이 `Source/DwoQaGameplay`에서 열림, 모듈 폴더 자체 → 폴더 `.`. **C++로 전환**: 첫 실행은 UHT 오류(아래 #8)로 실패하고 블루프린트·Build.cs는 그대로, 고친 뒤 BP_LabSpawnee 같음(5/5), `Source/DwoQaGameplay/Public/LabSpawneeBase.h`. 두 번 모두 에디터가 닫혔다가 다시 열림. 끝나면 버튼이 "C++로 다시 전환"이 되고 결과 한 줄이 보임 |
+| Lyra B_ShootingTarget (`ALyraCharacterWithAbilities` 자식) | 1차: 옮길 것 없음(아래 #13). 2차: C2512(아래 #16), 생성 코드를 지우고 다시 빌드해 Lyra는 전처럼 빌드됨. 3차: 1회, 노드 3/6 이동, 빌드 통과, 클래스 기본값 135개·컴포넌트 템플릿 2개 차이 0, 동작 같음(값 9790개). 남은 것은 빈 Construction Script의 부모 호출과 연결되지 않은 이벤트 둘 |
+
+### 네트워크 비교 결정성 보완
+- 프레임을 실제 시간으로 dt마다 진행해, 서버·클라이언트가 같은 간격으로 메시지를 주고받게 함.
+- 월드 틱 시작마다 3ms 기다려 그 프레임에 도착할 패킷이 처리되게 함.
+- `net.DisableRandomNetUpdateDelay` 1(끝나면 원래 값), `FMath::RandInit`·`SRandInit`을 고정 시드로(스폰 전).
+
+### 찾아 고친 결함
+
+| # | 결함 | 수정 |
+|---|---|---|
+| 1 | 다른 모듈로 전환하면 부모 클래스가 그 모듈 밖으로 내보내져 있지 않아(`_API` 없음) 링크 오류 LNK2019 4개 | `convert run`·`generate`가 바꾸기 전에 멈추고 이유와 해결 방법을 알림. 창과 에디터는 전환 버튼을 끄고 이유를 보여 줌(`convert options --json`의 `parent`). 부모의 모듈은 Build.cs 의존성에 추가 |
+| 2 | 빌드 실패로 생성 코드를 지워도 Build.cs에 더한 모듈이 남음 | 실행 전 Build.cs를 그대로 되돌림 |
+| 3 | 모듈을 바꿔도 예전 모듈의 Public/Private 설정이 따라감 | 다른 모듈을 고르면 그 모듈의 방식을 따름 |
+| 4 | 모듈 폴더 자체를 고르면 나누기가 꺼지고 폴더가 비어 있음 | 폴더 `.`와 모듈의 방식(창, 에디터, 명령줄) |
+| 5 | 창의 폴더 선택이 문서 폴더에서 열림 | 지금 모듈(과 폴더)에서 열림 |
+| 6 | #4를 고친 중간 빌드에서, 나누는 모듈의 폴더 자체를 고르면 창이 비정상 종료(빈 목록에서 지움, c0000005). 에디터 코드도 같은 형태 | Public/Private 아래일 때만 지움(둘 다). 창과 에디터에서 다시 확인 |
+| 7 | 창이 전환을 누르는 순간 설정을 다시 읽어, 실행 중에는 기본값이 보임 | 실행이 끝난 뒤 다시 읽음 |
+| 8 | Expose on Spawn인 float(double) 변수에 UHT 오류 "ExposeOnSpawn - Property cannot be exposed" | 그 변수는 C++에서 `float`, 보고서 Notes에 적음 |
+| 9 | UHT 오류가 요약에 없고 "the difference does not name…"만 나옴 | 컴파일러·링커·UHT의 첫 오류 줄을 요약에 적음 |
+| 10 | 여러 개 선택 전환이 첫 실패에서 멈춤 | 나머지를 계속하고 알림과 `editor-task.runs.md`에 블루프린트마다 결과 |
+| 11 | 여러 개 요약의 개수가 비어 있음(`$done개`를 PowerShell이 한 변수로 읽음) | `$($done)개` |
+| 12 | run.json을 쓰기 전에 실패한 단계의 요약이 비어 있음 | 그 단계의 마지막 오류 줄로 "전환하지 못했습니다: …" |
+| 13 | 엔진의 Switch Has Authority(ActorMacros, StandardMacros 아님)를 옮기지 못해 Lyra 블루프린트가 "옮길 것 없음" | `if (HasAuthority()) … else …`(액터만) |
+| 14 | 블루프린트의 Parent: BeginPlay를 `Super::ReceiveBeginPlay()`로 옮김. VM에서는 아무것도 하지 않지만 C++ 호출은 ProcessEvent로 가장 아래 오버라이드를 불러 자식 블루프린트의 BeginPlay가 두 번 실행될 수 있음 | 네이티브 본문이 없는 BlueprintImplementableEvent의 부모 호출은 주석만 남김(BlueprintNativeEvent는 `_Implementation`) |
+| 15 | 옮길 것이 없어 끝나도 생성한 클래스가 소스에 남아 다음 빌드에 들어감 | 지우고 Build.cs를 되돌림 |
+| 16 | 부모에 기본 생성자가 없으면(Lyra `ALyraCharacterWithAbilities(const FObjectInitializer&)`) C2512 | 부모 헤더(프로젝트 Source와 Plugins)를 읽어 FObjectInitializer 생성자가 있으면 넘겨 받음 |
+
+### 확인하지 못한 것
+- 화면 자동 조작에서는 창이 바뀐 뒤 첫 클릭이나 툴팁이 떠 있을 때의 클릭이 자주 무시되었습니다(같은 자리를 다시 누르면 동작). 직접 써서 같은 증상이 나는지는 확인하지 않았습니다.
+- 허용폭 실험은 BP_LabNet과 그 변형만으로 했습니다.
+- Lyra 5.7처럼 클래스가 아니라 멤버마다 `UE_API`를 붙인 부모는 "내보내지 않음"으로 봅니다(같은 모듈이면 문제없음). 다른 모듈로 옮겨도 링크되는지는 확인하지 않았고, 그 경우 같은 모듈을 고르라고 안내합니다.
+- 엔진·엔진 플러그인 부모의 생성자는 헤더를 찾지 않고 기본 생성자를 씁니다(엔진 클래스는 거의 모두 기본 인자가 있음). 없는 경우 빌드가 실패하고 생성 코드를 지운 뒤 이유를 알립니다.
+- Lyra에서는 블루프린트 하나만 전환했고, 창과 에디터 메뉴는 쓰지 않았습니다. Lyra 복사본에는 전환이 남아 있습니다(`convert restore`로 되돌릴 수 있음).

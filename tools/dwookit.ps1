@@ -2794,9 +2794,11 @@ function Invoke-Bp {
 #                                    String, Name, Vector, Object) makes its keys; --bt-node <bp> adds another node.
 #                                    --net: an actor on a listen server and one client (PIE in the editor, null RHI),
 #                                    spawned on the server and owned by the client; --call client:F@N / server:F@N
-#                                    picks the copy that calls; both copies are recorded and compared. The original
-#                                    runs twice (--once: one run): a value that differs between those two runs depends
-#                                    on timing and is allowed twice that gap.
+#                                    picks the copy that calls; both copies are recorded and compared. Frames are
+#                                    paced at dt in real time, each world waits a moment before it reads the network,
+#                                    the random net update delay is off and the random seed fixed: the same code gives
+#                                    the same values. The original runs twice anyway (--once: one run): a value that
+#                                    still differs between those two runs is allowed twice that gap.
 #   convert status                    what was generated and rebased
 $NativeDir = Join-Path $ForgeDir 'native'
 
@@ -3131,6 +3133,11 @@ function Invoke-EditorTask {
     $steps = @()
     $ok = $true
     $failed = ''
+    $failedNames = @()
+    # several Blueprints converted from the Content Browser are independent: one that is not converted leaves the
+    # project as it was (convert run removes its code), so the others still run and each result is reported
+    $runs = @(@($t.steps) | Where-Object { @($_).Count -ge 3 -and "$(@($_)[0])" -eq 'convert' -and "$(@($_)[1])" -eq 'run' })
+    $independent = $runs.Count -gt 1 -and $runs.Count -eq @($t.steps).Count
     Say "editor-task: $($t.title)"
     Say 'editor-task: started from the Unreal Editor menu. Leave this window open: it runs the steps once the editor has closed, then opens the editor again.'
     if ($t.editorPid) {
@@ -3153,20 +3160,61 @@ function Invoke-EditorTask {
             # whole task without a result or reopening the editor. Shown here and kept in the log line by line
             # (UTF-8; Tee-Object -Append would write UTF-16).
             $quoted = ($args_ | ForEach-Object { if ($_ -match '[\s&|<>^]') { '"' + $_ + '"' } else { $_ } }) -join ' '
+            $stepStart = (Get-Date).ToUniversalTime()
+            $stepError = ''
             try {
-                & cmd /c "`"$bat`" $quoted 2>&1" | ForEach-Object { $l = "$_"; Write-Host $l; Add-Content -Path $log -Value $l -Encoding utf8 }
+                & cmd /c "`"$bat`" $quoted 2>&1" | ForEach-Object {
+                    $l = "$_"; Write-Host $l; Add-Content -Path $log -Value $l -Encoding utf8
+                    if ($l -match 'ERROR:\s*(.+)$') { $stepError = $Matches[1].Trim() }
+                }
                 $code = $LASTEXITCODE
             } catch {
                 $code = -1
                 Add-Content -Path $log -Value "editor-task: $($_.Exception.Message)" -Encoding utf8
             }
-            $steps += [ordered]@{ command = $line; exitCode = $code; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
-            if ($code -ne 0) { $ok = $false; $failed = $line; break }
+            $record = [ordered]@{ command = $line; exitCode = $code; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
+            if ($args_.Count -ge 3 -and $args_[0] -eq 'convert' -and $args_[1] -eq 'run') {
+                # how that Blueprint's run ended (run.json), for the editor's notification and the combined report
+                $name = if ($args_[2] -match '([^/]+?)(\.[^/.]+)?$') { $Matches[1] } else { $args_[2] }
+                $runFile = Join-Path $NativeDir "$name.run.json"
+                # this run's, not one left by an earlier run (a step that failed before convert run wrote it)
+                $fresh = (Test-Path $runFile) -and (Get-Item $runFile).LastWriteTimeUtc -ge $stepStart.AddSeconds(-2)
+                $run = if ($fresh) { try { Get-Content -Raw -Encoding UTF8 $runFile | ConvertFrom-Json } catch { $null } } else { $null }
+                $record.blueprint = $name
+                $record.converted = [bool]($run -and $run.converted -and $code -eq 0)
+                $record.summary = if ($run) { "$($run.summary)" } elseif ($stepError) { "전환하지 못했습니다: $stepError" } else { '' }
+                $record.report = if ($run -and (Test-Path (Join-Path $NativeDir "$name.run.md"))) { Join-Path $NativeDir "$name.run.md" } else { '' }
+            }
+            $steps += $record
+            if ($code -ne 0) {
+                $ok = $false
+                $failedNames += $(if ($record.blueprint) { $record.blueprint } else { $line })
+                $failed = $failedNames -join ', '
+                if (-not $independent) { break }
+            }
         }
     }
+    $summary = ''
+    $report = "$($t.report)"
+    $runSteps = @($steps | Where-Object { $_.blueprint })
+    if ($runSteps.Count -eq 1) { $summary = "$($runSteps[0].summary)" }
+    elseif ($runSteps.Count -gt 1) {
+        $done = @($runSteps | Where-Object { $_.converted }).Count
+        $summary = "블루프린트 $($runSteps.Count)개 중 $($done)개를 C++로 전환했습니다." + $(if ($failedNames.Count) { " 전환하지 못함: $($failedNames -join ', ')." } else { '' })
+        # one report for all of them: each Blueprint's line, and its own report
+        $md = @("# $($t.title)", '', $summary, '', '| 블루프린트 | 결과 | 보고서 |', '|---|---|---|')
+        foreach ($s in $runSteps) {
+            $cell = ("$($s.summary)" -replace '\|', '/') -replace '\r?\n', ' '
+            $leaf = if ($s.report) { '`' + (Split-Path -Leaf $s.report) + '`' } else { '-' }
+            $md += "| $($s.blueprint) | $cell | $leaf |"
+        }
+        $report = Join-Path $NativeDir 'editor-task.runs.md'
+        New-Item -ItemType Directory -Force $NativeDir | Out-Null
+        [IO.File]::WriteAllText($report, ($md -join "`n") + "`n", $Utf8)
+    }
     Write-Json $resultFile ([ordered]@{
-        schema = 'dwookit.editor-task-result/1'; title = "$($t.title)"; ok = $ok; failedStep = $failed
-        steps = $steps; log = $log; report = "$($t.report)"; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        schema = 'dwookit.editor-task-result/1'; title = "$($t.title)"; ok = $ok; failedStep = $failed; summary = $summary
+        steps = $steps; log = $log; report = $report; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
     })
     Remove-Item -Force $file -ErrorAction SilentlyContinue
     Say "editor-task: $(if ($ok) { 'done' } else { "failed: $failed" }) (log $log)"
@@ -3209,7 +3257,10 @@ function Resolve-ConvertLayout($UProject, $Target, [switch]$Planning) {
     $dir = & $pick '--dir' 'dir'
     $class = & $pick '--class-name' 'className'
     $fileName = & $pick '--file-name' 'fileName'
-    $split = if ($Rest -contains '--split') { $true } elseif ($Rest -contains '--no-split') { $false } elseif ($saved -and $null -ne $saved.split) { [bool]$saved.split } else { $null }
+    # a module picked now that differs from the saved one: its own layout, not the old module's split
+    $otherModule = (Get-NativeArg '--module') -and $saved -and "$($saved.module)" -and "$($saved.module)" -ne (Get-NativeArg '--module')
+    $flagSplit = if ($Rest -contains '--split') { $true } elseif ($Rest -contains '--no-split') { $false } else { $null }
+    $split = if ($null -ne $flagSplit) { $flagSplit } elseif ($saved -and $null -ne $saved.split -and -not $otherModule) { [bool]$saved.split } else { $null }
     if ($dir -and [IO.Path]::IsPathRooted($dir)) {
         # a folder picked on disk: it names the module, and Public or Private in it the split layout
         $full = [IO.Path]::GetFullPath($dir).TrimEnd('\')
@@ -3218,8 +3269,12 @@ function Resolve-ConvertLayout($UProject, $Target, [switch]$Planning) {
         $parts = @($full.Substring($src.Length).Split('\') | Where-Object { $_ })
         $module = $parts[0]
         $parts = @($parts | Select-Object -Skip 1)
+        # the folder says the layout, not the saved settings: Public or Private in it splits; the module folder itself
+        # takes the module's own layout (below); --split / --no-split still win
         if ($parts.Count -and $parts[0] -in @('Public', 'Private')) { $split = $true; $parts = @($parts | Select-Object -Skip 1) }
-        elseif ($null -eq $split) { $split = $false }
+        elseif ($null -ne $flagSplit) { $split = $flagSplit }
+        elseif ($parts.Count) { $split = $false }
+        else { $split = $null }
         $dir = if ($parts.Count) { $parts -join '/' } else { '.' }
     }
     $dir = ($dir -replace '\\', '/').Trim('/')
@@ -3351,6 +3406,7 @@ function Invoke-ConvertOptions($Target, $UProject) {
                          split = $layout.Split; className = $layout.ClassName; fileName = $layout.FileName
                          prefix = $(if ($names) { "$($names.prefix)" } else { '' }); defaultClassName = $(if ($names) { "$($names.className)" } else { '' })
                          defaultDir = "DwoNative/$($Target.Name)"; rebased = $rebased
+                         parent = $(Get-ConvertLinkProblem $Target '')
                          modules = @($layout.Modules | ForEach-Object { [ordered]@{ name = $_.name; publicPrivate = $_.publicPrivate } }) }
         [Console]::OutputEncoding = $Utf8
         Write-Output ($o | ConvertTo-Json -Depth 5 -Compress)
@@ -3363,6 +3419,8 @@ function Invoke-ConvertOptions($Target, $UProject) {
     Write-Host "  module  $($layout.Module)"
     Write-Host "  header  $(Join-Path $layout.HeaderDir "$fn.h")"
     Write-Host "  source  $(Join-Path $layout.SourceDir "$fn.cpp")"
+    $l = Get-ConvertLinkProblem $Target $layout.Module
+    if ($l) { Write-Host "  problem $($l.problem)" -ForegroundColor Yellow }
 }
 
 function Test-NativeRebased($Target) {
@@ -3399,6 +3457,35 @@ function Invoke-ConvertStep([string[]]$Words) {
 # fewest differences, and writes native\<Name>.run.json/.md. A Blueprint converted before is converted again from its
 # backup, unless it was changed after that conversion (those changes would be lost). --close-editor: closes the
 # Unreal Editor that has the project open (it asks to save) and opens it again at the end.
+function Get-ConvertLinkProblem($Target, [string]$Module) {
+    # a project class without <MODULE>_API cannot be derived from in another module (convert_native.py link): the
+    # parent before the conversion (native.json) for a converted Blueprint, else the export's. No module: the parent
+    # itself ({module, class, exported, api, header}).
+    $words = @((Join-Path $SystemDir 'tools\convert_native.py'), 'link', '--source', (Join-Path $Project 'Source'))
+    if ($Module) { $words += @('--module', $Module) }
+    if ((Test-NativeRebased $Target) -and (Test-Path $Target.Map)) { $words += @('--native', $Target.Map) }
+    elseif (Test-Path $Target.Export) { $words += @('--export', $Target.Export) }
+    else { return $null }
+    $out = (@(& python @words 2>$null) -join '').Trim()
+    if (-not $out) { return $null }
+    try { return $out | ConvertFrom-Json } catch { return $null }
+}
+
+function Stop-NativeRun($Target, [string]$Summary, [string]$Why) {
+    # convert run ends before its rounds: run.json and run.md say why (the windows show them, not the last run's)
+    $runFile = Join-Path $NativeDir "$($Target.Name).run.json"
+    $prev = if (Test-Path $runFile) { try { Get-Content -Raw -Encoding UTF8 $runFile | ConvertFrom-Json } catch { $null } } else { $null }
+    $converted = Test-NativeRebased $Target
+    Write-Json $runFile ([ordered]@{
+        schema = 'dwoconvert.run/1'; blueprint = $Target.Entry; name = $Target.Name; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        seconds = 0; converted = $converted; verdict = 'stopped'; differences = 0; nodes = 0; migrated = 0; kept = @(); rounds = @()
+        summary = $Summary; class = $(if ($prev) { "$($prev.class)" }); header = $(if ($prev) { "$($prev.header)" }); source = $(if ($prev) { "$($prev.source)" })
+        assetHash = $(if ($prev -and $converted) { "$($prev.assetHash)" } else { '' }) })
+    [IO.File]::WriteAllText((Join-Path $NativeDir "$($Target.Name).run.md"), "# $($Target.Name): C++ 전환`n`n$Summary`n", $Utf8)
+    Say "convert run: $Summary"
+    Fail $Why
+}
+
 function Invoke-NativeRun($Target, $UProject) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $maxRounds = [int](Get-NativeArg '--rounds' '4')
@@ -3406,6 +3493,18 @@ function Invoke-NativeRun($Target, $UProject) {
     # the class's location and names: checked (and saved for each round's generate) before anything closes or changes
     $layout = Resolve-ConvertLayout $UProject $Target -Planning
     if (@('--module', '--dir', '--class-name', '--file-name', '--split', '--no-split') | Where-Object { $Rest -contains $_ }) { Save-ConvertOptions $Target $layout }
+    $stopForLink = {
+        $l = Get-ConvertLinkProblem $Target $layout.Module
+        if ($l) {
+            $now = if (Test-NativeRebased $Target) { '블루프린트와 C++는 그대로입니다.' } else { '블루프린트는 그대로입니다.' }
+            Stop-NativeRun $Target ("C++로 전환하지 못했습니다: 부모 클래스 $($l.class)가 $($l.module) 모듈 밖으로 내보내져 있지 않아($($l.api) 없음) " +
+                "$($layout.Module) 모듈의 클래스가 상속할 수 없습니다. 모듈을 $($l.module)(으)로 고르거나 $($l.header)의 $($l.class) 선언에 $($l.api)를 붙이세요. $now") $l.problem
+        }
+    }
+    & $stopForLink          # before anything closes or changes
+    # the module's Build.cs as it was: it goes back when the generated code is removed (generate adds modules to it)
+    $buildCs = Join-Path $Project "Source\$($layout.Module)\$($layout.Module).Build.cs"
+    $buildBefore = if (Test-Path $buildCs) { [IO.File]::ReadAllBytes($buildCs) } else { $null }
     $reopen = $null
     $open = Get-OpenEditor $UProject.Path
     if ($open) {
@@ -3417,7 +3516,7 @@ function Invoke-NativeRun($Target, $UProject) {
             Say 'convert run: closing the Unreal Editor (it asks whether to save what is not saved)...'
             $reopen = @{ exe = $p.Path; project = $UProject.Path }
             $null = $p.CloseMainWindow()
-            if (-not $p.WaitForExit(10 * 60 * 1000)) { Fail 'The Unreal Editor did not close within 10 minutes. Close it and try again.' }
+            if (-not $p.WaitForExit(10 * 60 * 1000)) { Stop-NativeRun $Target 'C++로 전환하지 못했습니다: 10분 안에 언리얼 에디터가 닫히지 않았습니다. 에디터를 닫고 다시 시도하세요.' 'The Unreal Editor did not close within 10 minutes. Close it and try again.' }
             Start-Sleep -Seconds 2
         }
     }
@@ -3430,11 +3529,12 @@ function Invoke-NativeRun($Target, $UProject) {
             $prev = if (Test-Path $runFile) { Get-Content -Raw -Encoding UTF8 $runFile | ConvertFrom-Json } else { $null }
             $hash = (Get-FileHash -Algorithm SHA256 $Target.Asset).Hash
             $changed = if ($prev -and $prev.assetHash) { $prev.assetHash -ne $hash } else { (Get-Item $Target.Asset).LastWriteTimeUtc -gt $rb.LastWriteTimeUtc.AddSeconds(30) }
-            if ($changed) { Fail "$($Target.Name) was changed after it was converted. Converting again starts from the backup made before that conversion, so those changes would be lost. Restore it (되돌리기) and convert again, or keep it as it is." }
-            if (-not (Restore-NativeBackup $Target)) { Fail "$($Target.Name) is converted but its backup is missing; it cannot be converted again." }
+            if ($changed) { Stop-NativeRun $Target '다시 전환하지 않았습니다: 전환한 뒤 블루프린트를 고쳤습니다. 다시 전환하면 전환 전 백업에서 시작하므로 그 변경이 사라집니다. 되돌린 뒤 다시 전환하거나 지금대로 두세요. 블루프린트와 C++는 그대로입니다.' "$($Target.Name) was changed after it was converted. Converting again starts from the backup made before that conversion, so those changes would be lost. Restore it (되돌리기) and convert again, or keep it as it is." }
+            if (-not (Restore-NativeBackup $Target)) { Stop-NativeRun $Target '다시 전환하지 않았습니다: 전환 전 백업이 없습니다. 블루프린트와 C++는 그대로입니다.' "$($Target.Name) is converted but its backup is missing; it cannot be converted again." }
             Say "convert run: $($Target.Name) was converted before; starting again from its backup."
         }
         Update-NativeExport $Target
+        if (-not $wasConverted) { & $stopForLink }   # the fresh export (a Blueprint not converted before)
         # a Blueprint with RPCs is compared on a listen server and a client too
         $names = Get-ConvertNames $Target
         $verify = @('convert', 'verify', $Target.Entry, '--last')
@@ -3460,6 +3560,12 @@ function Invoke-NativeRun($Target, $UProject) {
                 $round.verdict = 'compile-error'; $rounds += $round
                 $c = & python (Join-Path $SystemDir 'tools\convert_native.py') culprits $Target.Export $Target.Map --compile-log $log --source (Join-Path $Project $map.source) | ConvertFrom-Json
                 $round.why = "$($c.why)"
+                if ($c.why -notlike 'the C++ did not compile*') {
+                    # not inside one moved function (a link error, a missing header): the compiler's first error says why
+                    # MSVC "x.cpp(12): error C2065", the linker "x.obj : error LNK2019", UHT "x.h(23): Error: ..."
+                    $err = if ($log -and (Test-Path $log)) { Select-String -Path $log -Pattern '(\): (fatal )?error\b|: (fatal )?error [A-Z]+\d+)' -Encoding UTF8 | Select-Object -First 1 } else { $null }
+                    if ($err) { $round.why = ($err.Line.Trim() -replace '\s+', ' ').Substring(0, [Math]::Min(240, ($err.Line.Trim() -replace '\s+', ' ').Length)) }
+                }
                 $add = @($c.keep | Where-Object { $_ -and $keep -notcontains $_ })
                 if (-not $add.Count -or $c.why -notlike 'the C++ did not compile*') { break }
                 $keep += $add
@@ -3520,11 +3626,20 @@ function Invoke-NativeRun($Target, $UProject) {
         }
         $converted = Test-NativeRebased $Target
         if (-not $converted) {
-            # nothing stands: the Blueprint is as it was; generated code that does not build must not break the project
-            if ($last.verdict -eq 'compile-error') {
+            # nothing stands: the Blueprint is as it was; generated code that does not build must not break the project,
+            # and a class nothing moved into is not left for the next build to compile
+            if ($last.verdict -in @('compile-error', 'nothing')) {
                 foreach ($f in @(Get-GeneratedFiles $Target.Map)) { if (Test-GeneratedByUs $f) { Remove-Item -Force $f } }
-                Say 'convert run: the generated C++ did not build; it was removed so the project builds as before.'
-                $null = Invoke-ConvertStep @('compile')
+                if ($null -ne $buildBefore -and (Test-Path $buildCs) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($buildCs)) -ne [Convert]::ToBase64String($buildBefore)) {
+                    [IO.File]::WriteAllBytes($buildCs, $buildBefore)
+                    Say "convert run: $($layout.Module).Build.cs is as it was before this run."
+                }
+                if ($last.verdict -eq 'compile-error') {
+                    Say 'convert run: the generated C++ did not build; it was removed so the project builds as before.'
+                    $null = Invoke-ConvertStep @('compile')
+                } else {
+                    Say 'convert run: nothing moved to C++; the generated class was removed.'
+                }
             }
         }
         $map = if (Test-Path $Target.Map) { Get-Content -Raw -Encoding UTF8 $Target.Map | ConvertFrom-Json } else { $null }
@@ -3532,7 +3647,7 @@ function Invoke-NativeRun($Target, $UProject) {
         $bpNow = if ($wasConverted) { '블루프린트는 전에 전환하기 전의 백업으로 돌아갔습니다.' } else { '블루프린트는 그대로입니다.' }
         $summary = if (-not $converted) {
             switch ($last.verdict) {
-                'compile-error' { "C++로 전환하지 못했습니다: 생성한 C++가 빌드되지 않았습니다. $bpNow" }
+                'compile-error' { "C++로 전환하지 못했습니다: 생성한 C++가 빌드되지 않았습니다 ($($last.why)). $bpNow" }
                 'rebase-failed' { "C++로 전환하지 못했습니다: 블루프린트를 전환하지 못해 저장하지 않았습니다 ($($last.why)). $bpNow" }
                 'nothing' { "C++로 옮길 수 있는 부분이 없습니다. $bpNow" }
                 default { "C++로 전환하지 못했습니다 ($($last.why)). $bpNow" }

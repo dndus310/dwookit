@@ -551,7 +551,7 @@ __dwookit.bat live off | status | rebuild
 | 항목 | 하는 일 |
 |---|---|
 | (상태 줄) | 결과 파일로 본 이 블루프린트의 상태: 분석 전, 옮길 노드 수, C++ 생성됨, 전환됨·동작 비교 결과 |
-| (콘텐츠 브라우저) C++로 전환 (DwoConvert, N개)... | 블루프린트 여러 개를 골라 우클릭: 전환할 수 있는 것마다 저장한 설정(없으면 기본값)으로 `convert run` (전환할 수 없는 것은 이유와 함께 건너뜀) |
+| (콘텐츠 브라우저) C++로 전환 (DwoConvert, N개)... | 블루프린트 여러 개를 골라 우클릭: 전환할 수 있는 것마다 저장한 설정(없으면 기본값)으로 `convert run` (전환할 수 없는 것은 이유와 함께 건너뜀). 하나가 전환되지 않아도 나머지는 계속하고, 알림에 몇 개를 전환했는지와 전환하지 못한 것을, `__dwookit/native/editor-task.runs.md`에 블루프린트마다 결과를 남김 |
 | C++로 전환... (전환한 뒤에는 C++로 다시 전환...) | 클래스 이름, 파일 이름, 모듈, 폴더(찾아보기), Public/Private로 나누기를 정하는 창을 연 뒤(설정은 `__dwookit/native/<이름>.options.json`에 저장), 에디터를 닫고 `convert run`을 실행하고 다시 엽니다. 알림에 결과 한 줄이 나옵니다. 전환한 뒤 블루프린트를 고쳤으면 다시 전환하지 않습니다(전환 전 백업에서 시작하므로 그 변경이 사라짐) |
 | 동작 비교... | 에디터를 닫고 `convert verify --last`(지난번과 같은 조건) 후 다시 엽니다 |
 | 전환 되돌리기... | 에디터를 닫고 `convert restore` 후 다시 엽니다 (생성한 C++는 남음) |
@@ -570,7 +570,7 @@ C++를 새로 만들면 빌드와 에디터 재시작이 필요하므로, 에디
 1. 이미 전환한 블루프린트면 전환 전 백업에서 다시 시작합니다. 전환한 뒤 블루프린트가 바뀌었으면(마지막 `convert run`이 기록한 해시, 없으면 시각으로 판단) 그 변경이 사라지므로 멈추고 이유를 알립니다.
 2. 블루프린트를 한 번 내보낸 뒤 회차마다 `convert generate` → `compile` → `convert rebase` → `convert verify --last`를 실행합니다. RPC(복제되는 커스텀 이벤트)가 있으면 `--net`도 붙입니다.
 3. 동작이 다르면 블루프린트를 되돌리고, 다르게 나온 값을 설정하거나 쓰는 함수·이벤트를 블루프린트에 남긴 채(`convert_native.py culprits`, `generate --keep`) 다시 시도합니다. 빌드 오류면 오류가 난 함수를 남깁니다. 다른 값이 어느 부분인지 모르면 큰 쪽 절반을 남겨 봅니다. `--rounds N`(기본 4)회까지 합니다. 블루프린트에 남겨도 차이가 줄지 않으면 그 차이는 옮긴 코드 때문이 아니므로 더 시도하지 않습니다.
-4. 동작이 같은 회차에서 끝내고, 끝까지 다르면 차이가 가장 적은 회차(같으면 더 많이 옮긴 회차)로 다시 만들고 다시 비교해 끝냅니다. 전환하지 못하면 블루프린트를 전환 전 상태로 두고, 빌드되지 않는 C++는 지워 프로젝트가 전처럼 빌드되게 합니다.
+4. 동작이 같은 회차에서 끝내고, 끝까지 다르면 차이가 가장 적은 회차(같으면 더 많이 옮긴 회차)로 다시 만들고 다시 비교해 끝냅니다. 전환하지 못하면 블루프린트를 전환 전 상태로 두고, 빌드되지 않는 C++와 옮긴 것이 없는 C++는 지우고 `<모듈>.Build.cs`를 이번 실행 전으로 돌려 프로젝트가 전처럼 빌드되게 합니다. 빌드 오류의 이유(컴파일러, 링커, UHT의 첫 오류 줄)는 요약에 적습니다.
 5. 결과는 `__dwookit/native/<이름>.run.json`·`.run.md`(한국어 요약, 회차마다 블루프린트에 남긴 것·결과·차이 수·옮긴 노드)입니다.
 
 `--close-editor`를 주면 프로젝트를 연 에디터를 닫고(저장할지 물음) 끝나면 다시 엽니다(창이 이렇게 실행). 없이 에디터가 열려 있으면 이유를 알리고 멈춥니다.
@@ -581,9 +581,9 @@ IDE의 새 클래스 창처럼 정합니다. `convert run`과 `convert generate`
 
 | 옵션 | 뜻 |
 |---|---|
-| `--module <모듈>` | 클래스를 넣을 런타임 모듈(Build.cs가 있는 것). 기본은 블루프린트의 C++ 부모가 있는 모듈 |
-| `--dir <폴더>` | 모듈 안의 폴더(기본 `DwoNative/<이름>`, 모듈 바로 아래는 `.`). 모듈 안의 전체 경로를 주면 모듈과 Public/Private도 거기서 읽음 |
-| `--split` / `--no-split` | 헤더는 `Public/<폴더>`, 소스는 `Private/<폴더>`에 둠. 기본은 모듈이 그렇게 되어 있을 때(Public·Private가 있고 모듈 바로 아래 코드가 없음) |
+| `--module <모듈>` | 클래스를 넣을 런타임 모듈(Build.cs가 있는 것). 기본은 블루프린트의 C++ 부모가 있는 모듈. 부모 클래스가 다른 모듈(플러그인, 다른 게임 모듈)에 있으면 그 모듈을 고른 모듈의 Build.cs에 추가 |
+| `--dir <폴더>` | 모듈 안의 폴더(기본 `DwoNative/<이름>`, 모듈 바로 아래는 `.`). 모듈 안의 전체 경로를 주면 모듈과 Public/Private도 거기서 읽음(모듈 폴더 자체면 모듈의 방식을 따름) |
+| `--split` / `--no-split` | 헤더는 `Public/<폴더>`, 소스는 `Private/<폴더>`에 둠. 기본은 모듈이 그렇게 되어 있을 때(Public·Private가 있고 모듈 바로 아래 코드가 없음). 저장한 것과 다른 모듈을 고르고 이것을 주지 않으면 새 모듈의 방식을 따름 |
 | `--class-name <이름>` | C++ 클래스 이름. 접두어(A, U)가 빠지면 붙임 |
 | `--file-name <이름>` | 헤더와 소스 파일 이름(기본: 클래스 이름에서 접두어를 뺀 것) |
 
@@ -632,7 +632,7 @@ __dwookit.bat convert restore  /Game/Props/BP_JumpPad        :: 마지막 백업
 - 비교: 숫자는 부동소수 오차(1e-3)까지 같으면 같음으로 봅니다. 스폰마다 바뀌는 GUID와 임시 월드 이름은 제외하고, C++에만 있는 멤버는 따로 나열합니다. 결과는 `__dwookit/native/<이름>.behaviour.md`.
 - 같은 원본을 두 번 돌린 결과가 같음(결정적)을 확인했습니다. 생성된 C++에 일부러 넣은 오류(발사 속도 절반)는 바로 "다름"으로 잡힙니다.
 - `--call 함수@프레임[@인자...]`: 부모 C++가 게임 중에 부르는 이벤트(BlueprintImplementableEvent, 인터페이스 이벤트 등)를 실행합니다. 인자는 매개변수 순서대로 텍스트로(쉼표가 든 값은 따옴표로), 나머지는 기본값. 예: `--call SetLifePercentage@5@0.35`. `자식.이름`은 대상이 가진 위젯·컴포넌트의 함수나 이벤트 디스패처를 그 자식이 부르듯 실행합니다(버튼 누름, 자식 위젯의 디스패처). 예: `--call "Btn_Jump.OnPressed@10" --call "Thumbstick_Move.Stick Input@5@(X=1.0,Y=0.5)"`. `--probe-offset X:Y:Z`: 프로브가 떨어질 위치.
-- `--net`: 네트워크 검사. 에디터가 PIE로 리슨 서버 하나와 클라이언트 하나를 띄우고(창 없음, null RHI, 한 번에 몇 분), 서버에서 액터를 스폰해 복제하고 클라이언트 컨트롤러가 소유하게 합니다(그래야 클라이언트가 Server 함수를 부를 수 있음). `--call client:함수@프레임` / `server:함수@프레임`으로 어느 쪽 사본이 부를지 정하고, 양쪽 사본을 모두 기록해 비교합니다. 네트워크 실행은 프레임과 메시지가 도착하는 시점에 따라 값이 조금씩 달라지므로 원본을 두 번 실행합니다. 두 원본 실행 사이에서 이미 달랐던 값은 그 차이의 두 배까지 같은 것으로 보고(글자 값은 비교하지 않음) 보고서에 따로 적습니다. `--once`는 원본을 한 번만 실행합니다. Server는 서버에서, Client는 소유 클라이언트에서, Multicast는 양쪽에서 실행되는지까지 확인됩니다. 예: `__dwookit.bat convert verify /Game/BP_X --net --call "client:ServerAdd@5@10" --call "server:MulticastPing@25"`.
+- `--net`: 네트워크 검사. 에디터가 PIE로 리슨 서버 하나와 클라이언트 하나를 띄우고(창 없음, null RHI, 한 번에 몇 분), 서버에서 액터를 스폰해 복제하고 클라이언트 컨트롤러가 소유하게 합니다(그래야 클라이언트가 Server 함수를 부를 수 있음). `--call client:함수@프레임` / `server:함수@프레임`으로 어느 쪽 사본이 부를지 정하고, 양쪽 사본을 모두 기록해 비교합니다. 같은 코드면 같은 값이 나오도록 실행을 고정합니다: 프레임을 시나리오의 dt(기본 1/30초) 간격으로 실제 시간에 맞추고, 서버와 클라이언트가 틱을 시작할 때 잠깐 기다려 같은 프레임에 보낸 패킷이 늘 같은 프레임에 도착하게 하고, 서버가 액터의 다음 네트워크 업데이트에 붙이는 무작위 지연(`net.DisableRandomNetUpdateDelay`)을 끄고, 스폰 전에 난수 씨앗을 고정합니다(무작위 노드도 두 실행에서 같은 수를 뽑음). 그래도 남는 차이를 걸러 내려고 원본을 두 번 실행합니다. 두 원본 실행 사이에서 이미 달랐던 값은 그 차이의 두 배까지 같은 것으로 보고(글자 값은 비교하지 않음) 보고서에 따로 적습니다. `--once`는 원본을 한 번만 실행합니다. Server는 서버에서, Client는 소유 클라이언트에서, Multicast는 양쪽에서 실행되는지까지 확인됩니다. 예: `__dwookit.bat convert verify /Game/BP_X --net --call "client:ServerAdd@5@10" --call "server:MulticastPing@25"`.
   네트워크 검사 동안 PIE는 고정 시간 간격(시나리오의 `dt`)으로 진행하고, 블루프린트 중단점은 메모리에서만 잠시 끕니다(저장하지 않으며 끝나면 다시 켬). 중단점에 멈춘 PIE가 검사를 붙잡지 않게 하기 위해서입니다.
 - 시간 제한: 동작 비교와 네트워크 검사는 에디터 프로세스를 20분까지 기다리고 넘으면 끝냅니다(대화 상자나 중단점에서 멈춘 경우). `__dwookit/config.json`의 `"convert": {"timeoutMinutes": 20}`으로 바꿉니다.
 - `--record-every N`: N프레임마다 기록합니다(기본 10). 짧게 지나가는 상태(처음 몇 프레임의 분기)까지 비교하려면 `--record-every 1`.
@@ -642,10 +642,12 @@ __dwookit.bat convert restore  /Game/Props/BP_JumpPad        :: 마지막 백업
 현재 범위: 액터·컴포넌트·위젯·애니메이션 블루프린트의 변수, 컴포넌트(SCS), BindWidget 위젯, 이벤트 디스패처, 함수, 엔진 이벤트·커스텀 이벤트·컴포넌트 바운드 이벤트, Construction Script(`OnConstruction`), 분기·시퀀스·스위치·캐스트·For/ForEach/While·IsValid·FlipFlop.
 
 엔진 표준 매크로와 노드는 엔진이 컴파일하는 그대로 옮깁니다(StandardMacros 그래프와 블루프린트 컴파일러 소스를 확인해 맞춤):
-- **흐름**: ForLoopWithBreak(Break 뒤에는 인덱스를 올리지 않고 Completed), ForEachLoopWithBreak, ReverseForEachLoop, Gate(첫 진입에서 Start Closed로 열림 상태를 정함, Open/Close/Toggle), Do N(Counter, Reset), DoOnce(Reset, Start Closed), MultiGate(`UKismetNodeHelperLibrary`의 같은 비트 함수, Start Index·Random·Loop·Reset).
+- **흐름**: ForLoopWithBreak(Break 뒤에는 인덱스를 올리지 않고 Completed), ForEachLoopWithBreak, ReverseForEachLoop, Gate(첫 진입에서 Start Closed로 열림 상태를 정함, Open/Close/Toggle), Do N(Counter, Reset), DoOnce(Reset, Start Closed), MultiGate(`UKismetNodeHelperLibrary`의 같은 비트 함수, Start Index·Random·Loop·Reset), Switch Has Authority(ActorMacros: `if (HasAuthority())`, 액터만).
+- **부모 호출**(Parent: BeginPlay 같은 노드): 부모의 BlueprintNativeEvent는 `Super::<이름>_Implementation()`을 부릅니다. 네이티브 본문이 없는 BlueprintImplementableEvent는 블루프린트에서도 아무것도 하지 않으므로 호출하지 않고 주석만 남깁니다(`Super::ReceiveBeginPlay()`는 ProcessEvent를 거쳐 자식 블루프린트의 이벤트를 한 번 더 부르게 됨).
 - **배열·맵**: MakeArray, MakeMap, 배열 함수(Length, Get, Add, Contains, Insert, Set(Size to Fit), Swap, Append, Reverse, Resize, Identical …, 범위 밖이면 블루프린트처럼 아무것도 안 함), 맵 함수(Add, Find, Contains, Length, Remove, Clear, Keys, Values).
 - **열거형·구조체·클래스**: Enum ==/!=, Get Enumerator Name(As String)(엔진과 같은 `UKismetNodeHelperLibrary` 함수), Set Members in Struct(보이는 핀만), 클래스 캐스트(Cast To ...Class), Get Class Defaults(리플렉션으로 읽어 접근 지정자·비트필드와 무관).
 - **객체 생성**: SpawnActor from Class(`BeginDeferredActorSpawnFromClass` → `FinishSpawningActor`, 컴파일러의 확장과 같음), Construct Object from Class(`SpawnObject`), Create Widget(`UWidgetBlueprintLibrary::Create`). 블루프린트 클래스의 인스턴스는 가장 가까운 네이티브 부모 타입으로 둡니다.
+- **Expose on Spawn 변수**: UHT는 `double` 멤버에 `ExposeOnSpawn`을 받지 않으므로(UE 5.7), 블루프린트의 float(double)이면서 Expose on Spawn인 변수는 C++에서 `float`로 둡니다. 보고서의 Notes에 변수마다 적습니다(값은 float 정밀도).
 - **Expose on Spawn 핀**: 컴파일러(`GenerateAssignmentNodes`)와 같은 규칙으로, 연결됐거나 클래스 기본값과 다른 값을 준 핀만 생성 직후(SpawnActor는 `FinishSpawningActor` 전, 즉 BeginPlay 전에) 설정합니다. 이 판단은 export가 클래스 기본 객체와 비교해 적어 둡니다. BlueprintSetter가 있으면 setter로, 없으면 이름으로 설정합니다(`Set*PropertyByName`처럼 RepNotify 없음).
 - **비헤이비어 트리 노드 블루프린트**(태스크·데코레이터·서비스): 부모(`BTTask_BlueprintBase` 등)의 `ReceiveExecuteAI`, `PerformConditionCheckAI` 같은 이벤트는 BlueprintImplementableEvent라, 본문은 `<이벤트>Native`로 옮기고 블루프린트에는 이벤트와 호출 노드만 남깁니다. 엔진은 블루프린트가 그 이벤트를 구현했는지 보고 호출 여부를 정하므로, 이벤트를 남겨야 동작이 같습니다. 블랙보드 함수의 숨은 `NodeOwner`처럼 DefaultToSelf인 핀은 self로 넘깁니다.
 - **복제 커스텀 이벤트**(Run on Server / Run on owning Client / Multicast, Reliable): `UFUNCTION(Server|Client|NetMulticast, Reliable|Unreliable)`로 선언하고 본문은 `_Implementation`에 둡니다. 호출은 UHT가 만든 함수를 거치므로 보내기·로컬 실행 규칙이 블루프린트와 같습니다. 문자열·구조체·배열 매개변수는 UHT 규칙대로 const 참조. 블루프린트 함수는 복제 설정이 없으므로 대상이 아닙니다.

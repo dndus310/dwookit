@@ -312,7 +312,11 @@ struct Layout
 	std::vector<bool> publicPrivate;
 	int module = 0;
 	bool split = false, fileEdited = false;
+	bool rereadAfterRun = false;   // convert run saves the settings: read them again once it has finished
 	std::string prefix, defaultClass;
+	// the native parent when it is a project class not exported from its module: a class elsewhere cannot derive from it
+	std::string parentModule, parentClass, parentApi, parentHeader;
+	bool parentExported = true;
 	~Layout() { if (worker.joinable()) worker.join(); }
 };
 
@@ -371,6 +375,12 @@ static void ApplyLayout(Layout& l)
 	copy(l.file, sizeof(l.file), file.empty() ? WithoutPrefix(l.cls, l.prefix) : file);
 	copy(l.dir, sizeof(l.dir), Str(j, "dir", Str(j, "defaultDir")));
 	l.split = j.value("split", false);
+	const json parent = j.contains("parent") && j["parent"].is_object() ? j["parent"] : json::object();
+	l.parentModule = Str(parent, "module");
+	l.parentClass = Str(parent, "class");
+	l.parentApi = Str(parent, "api");
+	l.parentHeader = Str(parent, "header");
+	l.parentExported = parent.value("exported", true);
 	l.modules.clear();
 	l.publicPrivate.clear();
 	l.module = 0;
@@ -391,6 +401,7 @@ static std::string DrawLayout(App& app, const Row& r, bool& valid)
 {
 	Layout& l = Lay();
 	valid = false;
+	if (l.rereadAfterRun && !app.runner.running) { l.rereadAfterRun = false; l.forName.clear(); }
 	if (l.forName != r.name || l.forProject != PathUtf8(app.project)) ReadLayout(app, r);
 	if (l.state == 1) { TextDim("설정 읽는 중..."); return ""; }
 	if (l.state == 3) { TextColored(col::Warn, ("설정을 읽지 못했습니다: " + l.error).c_str()); return ""; }
@@ -423,7 +434,11 @@ static std::string DrawLayout(App& app, const Row& r, bool& valid)
 	if (ImGui::Button(ICON_FOLDER "##pick", ImVec2(-FLT_MIN, 0)) && !l.modules.empty())
 	{
 		fs::path picked;
-		if (PickOpen(g_hwnd, true, L"C++ 파일을 둘 폴더 (모듈 안)", picked))
+		std::error_code sec;
+		fs::path start = app.project / "Source" / fs::u8path(l.modules[l.module]);
+		fs::path inside = start / (l.split ? "Public" : "") / fs::u8path(std::string(l.dir) == "." ? "" : std::string(l.dir));
+		if (fs::is_directory(inside, sec)) start = inside;   // the folder it puts the header in now, when it exists
+		if (PickOpen(g_hwnd, true, L"C++ 파일을 둘 폴더 (모듈 안)", picked, nullptr, nullptr, start))
 		{
 			std::error_code ec;
 			fs::path rel = fs::relative(picked, app.project / "Source", ec);
@@ -438,8 +453,10 @@ static std::string DrawLayout(App& app, const Row& r, bool& valid)
 			{
 				l.module = mod;
 				parts.erase(parts.begin());
-				l.split = !parts.empty() && (parts[0] == "Public" || parts[0] == "Private");
-				if (l.split) parts.erase(parts.begin());
+				// Public or Private in it splits; the module folder itself takes the module's own layout
+				const bool underSplit = !parts.empty() && (parts[0] == "Public" || parts[0] == "Private");
+				l.split = parts.empty() ? (bool)l.publicPrivate[mod] : underSplit;
+				if (underSplit) parts.erase(parts.begin());
 				std::string d;
 				for (auto& p : parts) d += (d.empty() ? "" : "/") + p;
 				strncpy_s(l.dir, d.empty() ? "." : d.c_str(), _TRUNCATE);
@@ -465,6 +482,9 @@ static std::string DrawLayout(App& app, const Row& r, bool& valid)
 	if (l.cls[0] && !IsCppName(l.cls)) problem = "클래스 이름은 영문자, 숫자, _만 씁니다 (숫자로 시작하지 않음).";
 	else if (l.file[0] && !IsCppName(l.file)) problem = "파일 이름은 영문자, 숫자, _만 씁니다 (확장자 없이).";
 	else if (dir.find("..") != std::string::npos || dir.find(':') != std::string::npos) problem = "폴더는 모듈 안의 폴더로 정합니다 (.. 없이).";
+	else if (!l.parentExported && !mod.empty() && !l.parentModule.empty() && mod != l.parentModule)
+		problem = "부모 클래스 " + l.parentClass + "가 " + l.parentModule + " 모듈 밖으로 내보내져 있지 않아(" + l.parentApi + " 없음) " + mod +
+			" 모듈에서는 상속할 수 없습니다. 모듈을 " + l.parentModule + "(으)로 고르거나 " + l.parentHeader + "의 선언에 " + l.parentApi + "를 붙이세요.";
 	ImGui::PushTextWrapPos(0);
 	if (!problem.empty()) TextColored(col::Fail, problem.c_str());
 	else
@@ -517,7 +537,7 @@ static void DrawInspector(App& app)
 	if (PrimaryButton(rebased ? "C++로 다시 전환" : "C++로 전환", ImVec2(-FLT_MIN, 0)))
 	{
 		app.Run("convert run " + bp + flags + " --close-editor");
-		Lay().forName.clear();   // read the saved settings again afterwards
+		Lay().rereadAfterRun = true;   // the settings it saves, once it has finished (now they still show what was picked)
 	}
 	ImGui::EndDisabled();
 	Tooltip("C++ 생성, 빌드, 블루프린트 전환, 전환 전후 동작 비교를 한 번에 합니다. 동작이 다르면 다르게 나온 함수와 이벤트를 블루프린트에 남기고 "

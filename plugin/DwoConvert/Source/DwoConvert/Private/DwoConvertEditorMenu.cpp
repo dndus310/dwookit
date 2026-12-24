@@ -12,6 +12,7 @@
 #include "DesktopPlatformModule.h"
 #include "Framework/Application/SlateApplication.h"
 #include "IDesktopPlatform.h"
+#include "Internationalization/Regex.h"
 #include "Interfaces/IMainFrameModule.h"
 #include "Misc/App.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -358,6 +359,9 @@ namespace
 		TMap<FString, bool> PublicPrivate;     // module -> keeps its code in Public and Private folders
 		FString Module, Dir, ClassName, FileName, Prefix, Parent;
 		bool bSplit = false;
+		// the native parent when it is a project class without <MODULE>_API: a class in another module cannot derive from it
+		FString ParentModule, ParentApi, ParentHeader;
+		bool bParentExported = true;
 	};
 
 	FString OptionsFile(const FState& S) { return FPaths::Combine(NativeDir(), S.Name + TEXT(".options.json")); }
@@ -394,12 +398,41 @@ namespace
 			Native = Native->GetSuperClass();
 		}
 		L.Prefix = Native ? Native->GetPrefixCPP() : TEXT("U");
-		L.Parent = Native ? L.Prefix + Native->GetName() : FString();
 		FString NativeModule;
 		if (Native)
 		{
 			NativeModule = FPackageName::GetShortName(Native->GetOutermost()->GetName());   // /Script/Game -> Game
 		}
+		// converted before: converting again starts from the backup, whose parent is the generated class's parent
+		const UClass* Original = Native;
+		if (Native && !S.Class.IsEmpty() && Native->GetPrefixCPP() + Native->GetName() == S.Class)
+		{
+			Original = Native->GetSuperClass();
+			while (Original && !Original->HasAnyClassFlags(CLASS_Native))
+			{
+				Original = Original->GetSuperClass();
+			}
+		}
+		L.Parent = Native ? L.Prefix + Native->GetName() : FString();
+#if WITH_EDITORONLY_DATA
+		if (Original)
+		{
+			// a project class: exported only with <MODULE>_API on its declaration (the header UHT recorded)
+			L.ParentModule = FPackageName::GetShortName(Original->GetOutermost()->GetName());
+			L.Parent = Original->GetPrefixCPP() + Original->GetName();
+			const FString Rel = Original->GetMetaData(TEXT("ModuleRelativePath"));
+			const FString Header = FPaths::Combine(ProjectDir(), TEXT("Source"), L.ParentModule, Rel);
+			FString Text;
+			if (!Rel.IsEmpty() && FFileHelper::LoadFileToString(Text, *Header))
+			{
+				L.ParentHeader = FPaths::GetCleanFilename(Header);
+				L.ParentApi = L.ParentModule.ToUpper().Replace(TEXT("-"), TEXT("_")) + TEXT("_API");
+				const FRegexPattern Pattern(FString::Printf(TEXT("\\bclass\\s+(\\w+_API\\s+)?%s\\b\\s*(final\\s*)?[:{]"), *L.Parent));
+				FRegexMatcher Match(Pattern, Text);
+				L.bParentExported = !Match.FindNext() || !Match.GetCaptureGroup(1).IsEmpty();
+			}
+		}
+#endif
 		// the .uproject's runtime modules that have a Build.cs
 		if (TSharedPtr<FJsonObject> Project = ReadJson(FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath())))
 		{
@@ -515,6 +548,11 @@ namespace
 		{
 			return LOCTEXT("BadDir", "폴더는 모듈 안의 폴더로 정합니다 (.. 없이).");
 		}
+		if (!L.bParentExported && !L.ParentModule.IsEmpty() && L.Module != L.ParentModule)
+		{
+			return FText::Format(LOCTEXT("ParentNotExported", "부모 클래스 {0}가 {1} 모듈 밖으로 내보내져 있지 않아({2} 없음) {3} 모듈에서는 상속할 수 없습니다. 모듈을 {1}(으)로 고르거나 {4}의 선언에 {2}를 붙이세요."),
+				FText::FromString(L.Parent), FText::FromString(L.ParentModule), FText::FromString(L.ParentApi), FText::FromString(L.Module), FText::FromString(L.ParentHeader));
+		}
 		return FText::GetEmpty();
 	}
 
@@ -572,8 +610,10 @@ namespace
 			}
 			Edit->Module = Parts[0];
 			Parts.RemoveAt(0);
-			Edit->bSplit = !Parts.IsEmpty() && (Parts[0] == TEXT("Public") || Parts[0] == TEXT("Private"));
-			if (Edit->bSplit)
+			// Public or Private in it splits; the module folder itself takes the module's own layout
+			const bool bUnderSplit = !Parts.IsEmpty() && (Parts[0] == TEXT("Public") || Parts[0] == TEXT("Private"));
+			Edit->bSplit = Parts.IsEmpty() ? Edit->PublicPrivate.FindRef(Edit->Module) : bUnderSplit;
+			if (bUnderSplit)
 			{
 				Parts.RemoveAt(0);
 			}
@@ -780,8 +820,9 @@ namespace
 	}
 
 	/**
-	 * Several Blueprints picked in the Content Browser: one editor task that generates each, compiles once, then
-	 * rebases and compares each. Blueprints already converted, outside /Game or with nothing to move are skipped.
+	 * Several Blueprints picked in the Content Browser: one editor task that runs convert run for each in turn (one that
+	 * is not converted does not stop the others). Blueprints outside /Game, with nothing to move, or converted and
+	 * changed since are skipped.
 	 */
 	void MigrateSelected(const TArray<FAssetData>& Assets)
 	{
@@ -817,7 +858,7 @@ namespace
 				"블루프린트 {0}개를 C++로 전환합니다: {1}\n\n"
 				"블루프린트마다 C++ 생성, 빌드, 전환, 전환 전후 동작 비교를 하고, 동작이 다르면 다르게 나온 부분을 블루프린트에 남겨 다시 시도합니다. "
 				"위치와 이름은 블루프린트마다 저장한 설정(없으면 기본값)을 씁니다.\n"
-				"진행하는 동안 에디터를 닫았다가 끝나면 다시 엽니다. 하나가 전환되지 않으면 거기서 멈춥니다 (마지막 작업 기록에 남음).{2}"),
+				"진행하는 동안 에디터를 닫았다가 끝나면 다시 엽니다. 하나가 전환되지 않아도 나머지는 계속하고, 끝나면 블루프린트마다 결과를 알려 드립니다.{2}"),
 				Ready.Num(), FText::FromString(FString::Join(Names, TEXT(", "))), FText::FromString(Skip)),
 			Steps, Ready.Num() == 1 ? Ready[0].RunReport : FString());
 	}
@@ -957,8 +998,14 @@ namespace
 		FNotificationInfo Info(bOk
 			? FText::Format(LOCTEXT("TaskDone", "dwookit: {0} 완료"), FText::FromString(Title))
 			: FText::Format(LOCTEXT("TaskFailed", "dwookit: {0} 실패 ({1})"), FText::FromString(Title), FText::FromString(Failed)));
-		// convert run says in one line how it ended (converted, behaves the same or how many values differ, or why not)
-		if (Report.EndsWith(TEXT(".run.md")))
+		// convert run says in one line how it ended (converted, behaves the same or how many values differ, or why not);
+		// several Blueprints: how many were converted and which were not (each one's line is in the report)
+		FString Summary;
+		if (Result->TryGetStringField(TEXT("summary"), Summary) && !Summary.IsEmpty())
+		{
+			Info.SubText = FText::FromString(Summary);
+		}
+		else if (Report.EndsWith(TEXT(".run.md")))
 		{
 			if (TSharedPtr<FJsonObject> Run = ReadJson(Report.LeftChop(3) + TEXT(".json")))
 			{
@@ -971,7 +1018,7 @@ namespace
 		Info.ButtonDetails.Add(FNotificationButtonInfo(LOCTEXT("CloseResult", "닫기"), FText(),
 			FSimpleDelegate::CreateLambda([]() { if (TSharedPtr<SNotificationItem> Shown = ResultItem.Pin()) { Shown->ExpireAndFadeout(); } }),
 			bOk ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail));
-		const FString Open = FPaths::FileExists(Report) && (bOk || Report.EndsWith(TEXT(".run.md"))) ? Report : Log;
+		const FString Open = FPaths::FileExists(Report) && (bOk || Report.EndsWith(TEXT(".md"))) ? Report : Log;
 		if (!Open.IsEmpty())
 		{
 			Info.Hyperlink = FSimpleDelegate::CreateLambda([Open]() { OpenFile(Open); });

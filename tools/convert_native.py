@@ -29,6 +29,46 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SCHEMA = "dwookit.native/1"
+def parent_link(doc: dict, source: Path | None) -> dict:
+    """The native parent's module and whether a class in another module can derive from it (see parent_link_of)."""
+    ex = Export(doc)
+    parent = ex.type_info(ex.native_parent())
+    return parent_link_of(parent.get("module") or "", parent.get("cpp") or "", parent.get("include") or "", source)
+
+
+def parent_link_of(module: str, cpp: str, include: str, source: Path | None) -> dict:
+    """A class in another module can derive from a parent only if the parent is exported (<MODULE>_API on its
+    declaration). Engine and plugin classes are not in the project's Source and count as exported; a project class is
+    looked up in its module's headers. {"module", "class", "exported", "header", "initializer"}.
+    initializer: the parent declares a constructor taking an FObjectInitializer (Lyra's ALyraCharacterWithAbilities has
+    only that one, so the generated class has to pass it on); found for classes in the project's Source and Plugins."""
+    out = {"module": module, "class": cpp, "exported": True, "header": "", "initializer": False}
+    if not (source and module and cpp):
+        return out
+    own = (Path(source) / module / f"{module}.Build.cs").is_file()
+    roots = [Path(source) / module] if own else \
+        [d.parent for d in sorted((Path(source).parent / "Plugins").glob(f"**/Source/{module}/{module}.Build.cs"))]
+    for root in roots:
+        for header in sorted(root.rglob(Path(include).name if include else "*.h")):
+            text = header.read_text(encoding="utf-8-sig", errors="replace")
+            m = re.search(rf"\bclass\s+(?:(\w+_API)\s+)?{re.escape(cpp)}\b\s*(?:final\s*)?[:{{]", text)
+            if m:
+                out.update(exported=bool(m.group(1)) or not own, header=str(header),
+                           initializer=bool(re.search(rf"\b{re.escape(cpp)}\s*\(\s*const\s+FObjectInitializer\s*&", text)))
+                return out
+    return out
+
+
+def link_problem(link: dict, module: str) -> str:
+    """Why the class cannot go into this module (its parent is a project class not exported from its own module)."""
+    if link["exported"] or not link["module"] or link["module"] == module:
+        return ""
+    api = re.sub(r"[^A-Za-z0-9]", "_", link["module"]).upper() + "_API"
+    return (f"{link['class']} (the native parent) is in module {link['module']} without {api}, so a class in module {module} "
+            f"cannot derive from it (it would not link). Put the class in {link['module']}, or add {api} to the declaration "
+            f"of {link['class']} in {Path(link['header']).name}.")
+
+
 KEPT_REASON = "kept in Blueprint: it behaved differently in C++ (convert run)"
 CPP_KEYWORDS = {"alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "const",
                 "constexpr", "continue", "default", "delete", "do", "double", "else", "enum", "explicit", "export",
@@ -38,6 +78,7 @@ CPP_KEYWORDS = {"alignas", "alignof", "and", "asm", "auto", "bool", "break", "ca
                 "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual", "void",
                 "volatile", "while", "Super", "ThisClass"}
 STANDARD_MACROS = "/Engine/EditorBlueprintResources/StandardMacros"
+ACTOR_MACROS = "/Engine/EditorBlueprintResources/ActorMacros"   # Switch Has Authority
 
 # Blueprint event -> native override: (owner class, event) -> (C++ signature, call Super first?, super call)
 # Order follows the engine: the Blueprint event runs inside Super, so the body goes after Super where Super calls
@@ -1248,7 +1289,10 @@ class Fn:
                 return self.latent_call(node)
             if cls == "K2Node_CallParentFunction":
                 call = self.parent_call(node)
-                self.say(call + ";")
+                if call:
+                    self.say(call + ";")
+                else:
+                    self.say(f"// Parent: {node.get('member')} is a Blueprint event with no native body: the parent call does nothing")
                 return self.exec_target(node, "then")
             self.guarded = None
             call, outs, ret = self.call_expr(node, None, pure=False)
@@ -1441,8 +1485,15 @@ class Fn:
         self.say(f"if ({member}) {{ {member}->{call}; }}")
         return None
 
-    def parent_call(self, node):
+    def parent_call(self, node) -> str:
+        """Super:: call for the Blueprint's Parent node, or '' when there is nothing to call. A BlueprintImplementableEvent
+        of the native parent has no native body: the Blueprint VM runs its empty script (a no-op), while Super::X() in C++
+        is the ProcessEvent thunk, which dispatches to the most-derived override (a child Blueprint's event would run
+        twice)."""
         f = self.native_fn(node)
+        flags = f.get("flags", [])
+        if "BlueprintEvent" in flags and "Native" not in flags:
+            return ""
         args = [self.input(node, p["name"]) for p in f["params"] if not p.get("return") and not p.get("out")]
         name = f["name"] + ("_Implementation" if "BlueprintEvent" in f.get("flags", []) and "Native" in f.get("flags", []) else "")
         return f"Super::{name}({', '.join(args)})"
@@ -1493,8 +1544,19 @@ class Fn:
     def macro(self, node: dict):
         name = node.get("member") or ""
         owner = node.get("memberOwner") or ""
+        if owner.startswith(ACTOR_MACROS) and name == "Switch Has Authority":
+            # ActorMacros: Has Authority on self (GetLocalRole() == ROLE_Authority), then a Branch
+            if self.plan.kind != "actor":
+                raise Unsupported("Switch Has Authority outside an actor", node)
+            self.say("if (HasAuthority())")
+            self.block(self.exec_target(node, "Authority"))
+            remote = self.exec_target(node, "Remote")
+            if remote:
+                self.say("else")
+                self.block(remote)
+            return None
         if not owner.startswith(STANDARD_MACROS):
-            raise Unsupported(f"Blueprint macro '{name}' (only standard macros translate)", node)
+            raise Unsupported(f"Blueprint macro '{name}' (only the engine's StandardMacros and Switch Has Authority translate)", node)
         pins = node["_pins"]
         if name == "ForLoop":
             var = f"Index_{node['id'][:8]}"
@@ -1926,6 +1988,8 @@ class Plan:
         self.module = module
         self.api = api or f"{re.sub(r'[^A-Za-z0-9]', '_', module).upper()}_API"
         self.types = Types(ex, self.cpp)
+        if self.parent.get("module"):        # the parent's module (a plugin, or the game module seen from another one)
+            self.types.modules.add(self.parent["module"])
         self.literals = Literals(self.types, self)
         self.kind = self._kind()
         self.vars: dict[str, Item] = {}
@@ -1939,6 +2003,7 @@ class Plan:
         self.event_members: dict[str, tuple[str, bool]] = {}
         self.bodies: dict[str, Fn] = {}
         self.notes: list[str] = []
+        self.parent_initializer = False   # the native parent has an FObjectInitializer constructor (set by generate)
         self.local_names: dict[str, str] = {}
         self.timelines: dict[str, Item] = {}
         self.continuations: dict[str, Fn | None] = {}   # latent node id -> its continuation (None while translating)
@@ -2164,9 +2229,15 @@ class Plan:
                 continue
             try:
                 t = self.types.of(v["type"], header=True, as_property=True)
+                flags = set(v.get("flags", []))
+                if t == "double" and "ExposeOnSpawn" in flags:
+                    # UHT refuses ExposeOnSpawn on a double member (no CanExposeOnSpawn, UE 5.7); the engine's own
+                    # exposed members are float, and a Blueprint float pin takes it as it is
+                    t = "float"
+                    self.notes.append(f"{v['name']} is a float in C++ (the Blueprint's is a double): UHT does not expose a "
+                                      f"double on spawn. Values need float precision.")
                 item.extra["type"] = t
                 item.migrated = True
-                flags = set(v.get("flags", []))
                 if v.get("repNotify"):
                     item.extra["repNotify"] = v["repNotify"]
                 item.extra.update(flags=sorted(flags), category=v.get("category", ""), tooltip=v.get("tooltip", ""),
@@ -2842,6 +2913,7 @@ class Plan:
         return {
             "schema": SCHEMA, "blueprint": self.ex.doc.get("asset"), "package": self.ex.doc.get("package"), "name": self.ex.name,
             "kind": self.kind, "class": self.cpp, "classPath": f"/Script/{self.module}.{self.cpp[1:]}", "module": self.module,
+            "notes": list(self.notes),
             "parent": self.parent_cpp, "parentPath": self.parent_path, "exportedAtUtc": self.ex.doc.get("exportedAtUtc"),
             "variables": items(self.vars.values()), "components": items(self.components.values()),
             "widgets": items(self.widgets.values()), "dispatchers": items(self.dispatchers.values()),
@@ -3379,7 +3451,9 @@ def write(plan: Plan, out: Path, header_dir: Path | None = None, file_name: str 
         H.append("")
     H += [f"UCLASS(Blueprintable, BlueprintType)", f"class {plan.api} {cls} : public {parent}", "{", "\tGENERATED_BODY()", "", "public:"]
     if plan.kind in ("actor", "component"):
-        H.append(f"\t{cls}();")
+        # a parent with an FObjectInitializer constructor gets it passed on (it may have no default constructor)
+        H.append(f"\t{cls}(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());" if plan.parent_initializer
+                 else f"\t{cls}();")
     elif plan.kind == "widget":
         pass
     if plan.kind == "object" or plan.kind == "anim":
@@ -3546,7 +3620,11 @@ def write(plan: Plan, out: Path, header_dir: Path | None = None, file_name: str 
         C.append('#include "Net/UnrealNetwork.h"')
     C.append("")
     if plan.kind in ("actor", "component"):
-        C.append(f"{cls}::{cls}()")
+        if plan.parent_initializer:
+            C.append(f"{cls}::{cls}(const FObjectInitializer& ObjectInitializer)")
+            C.append("\t: Super(ObjectInitializer)")
+        else:
+            C.append(f"{cls}::{cls}()")
         C.append("{")
         if any(e.cpp == "Tick" or e.cpp == "TickComponent" for e in events):
             C.append("\tPrimaryActorTick.bCanEverTick = true;" if plan.kind == "actor" else "\tPrimaryComponentTick.bCanEverTick = true;")
@@ -3899,6 +3977,8 @@ def report_md(s: dict) -> str:
     table("Functions", s["functions"], [("Blueprint", lambda r: r["bp"]), ("C++", lambda r: r["cpp"]), ("Where", state), ("Nodes", lambda r: len(r["nodes"])), ("Why it stays", lambda r: r["reason"])])
     table("Events", s["events"], [("Blueprint", lambda r: r["bp"]), ("C++", lambda r: r["cpp"] or "-"), ("Where", state), ("Nodes", lambda r: len(r["nodes"])), ("Why it stays", lambda r: r["reason"])])
     table("Timelines", s.get("timelines", []), [("Blueprint", lambda r: r["bp"]), ("C++", lambda r: r["cpp"]), ("Where", state), ("Nodes", lambda r: len(r["nodes"])), ("Why it stays", lambda r: r["reason"])])
+    if s.get("notes"):
+        lines += ["## Notes", ""] + [f"- {n}" for n in s["notes"]] + [""]
     if s["literals"]:
         lines += ["## Asset references used by the code", "", "Kept as hidden properties the rebase fills from the Blueprint, so they stay hard references (cooked).", ""]
         lines += [f"- `{l['cpp']}` = `{l['path']}`" for l in s["literals"]]
@@ -4261,6 +4341,13 @@ def main(argv=None) -> int:
             p.add_argument("--file-name", help="file name of the header and .cpp, default the class name without its prefix")
     p = sub.add_parser("names", help="the default class and file names (JSON)")
     p.add_argument("export", type=Path)
+    p.add_argument("--source", type=Path, help="the project's Source folder: adds the parent's module and whether it is exported")
+    p = sub.add_parser("link", help="why the class cannot go into --module (JSON; prints nothing when it can); "
+                                     "without --module: the native parent's module and whether it is exported (JSON)")
+    p.add_argument("--module")
+    p.add_argument("--source", type=Path, required=True, help="the project's Source folder")
+    p.add_argument("--export", type=Path, help="the Blueprint's export (a Blueprint not converted yet)")
+    p.add_argument("--native", type=Path, help="<Name>.native.json (a converted Blueprint: its parent before the conversion)")
     p = sub.add_parser("culprits", help="what convert run leaves in the Blueprint next round (JSON)")
     p.add_argument("export", type=Path)
     p.add_argument("native", type=Path, help="<Name>.native.json")
@@ -4298,7 +4385,32 @@ def main(argv=None) -> int:
             print(f"  {d['step']}: {d['value']}: {d['before'][:80]} -> {d['after'][:80]}")
         return 0 if result["verdict"] == "same" else 1
     if args.cmd == "names":
-        print(json.dumps(default_names(json.loads(args.export.read_text(encoding="utf-8-sig")))))   # ASCII: read through a console code page
+        doc = json.loads(args.export.read_text(encoding="utf-8-sig"))
+        names = default_names(doc)
+        if args.source:
+            link = parent_link(doc, args.source)
+            names.update(parentModule=link["module"], parentExported=link["exported"])
+        print(json.dumps(names))   # ASCII: read through a console code page
+        return 0
+    if args.cmd == "link":
+        if args.native and args.native.is_file():
+            m = json.loads(args.native.read_text(encoding="utf-8-sig"))
+            path = m.get("parentPath") or ""
+            module = path[len("/Script/"):].split(".")[0] if path.startswith("/Script/") else ""
+            link = parent_link_of(module, m.get("parent") or "", "", args.source)
+        elif args.export and args.export.is_file():
+            link = parent_link(json.loads(args.export.read_text(encoding="utf-8-sig")), args.source)
+        else:
+            return 0
+        api = re.sub(r"[^A-Za-z0-9]", "_", link["module"]).upper() + "_API" if link["module"] else ""
+        info = {"module": link["module"], "class": link["class"], "exported": link["exported"], "api": api,
+                "header": Path(link["header"]).name if link["header"] else ""}
+        if not args.module:
+            print(json.dumps(info))
+            return 0
+        problem = link_problem(link, args.module)
+        if problem:
+            print(json.dumps(dict(info, problem=problem)))
         return 0
     if args.cmd == "culprits":
         read = lambda p: json.loads(p.read_text(encoding="utf-8-sig")) if p and p.is_file() else None
@@ -4314,8 +4426,16 @@ def main(argv=None) -> int:
         print(f"convert: {args.build_cs.name}: " + (f"added {', '.join(added)}" if added else "already has every module"))
         return 0
     doc = json.loads(args.export.read_text(encoding="utf-8-sig"))
+    if args.cmd == "generate":
+        source = next((d for d in [args.out, *args.out.parents] if d.name.lower() == "source"), None)
+        link = parent_link(doc, source)
+        problem = link_problem(link, args.module)
+        if problem:
+            raise SystemExit(f"convert: {problem}")
     plan = Plan(doc, args.class_name, args.module, args.api, {c for c in args.generated.split(",") if c},
                 {k for k in args.keep.split(",") if k}).build()
+    if args.cmd == "generate":
+        plan.parent_initializer = link["initializer"]
     if args.cmd == "plan":
         s = plan.summary()
         print(report_md(s))

@@ -21,6 +21,9 @@
 #include "AIController.h"
 #include "Editor.h"
 #include "Misc/App.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 #include "Kismet2/Breakpoint.h"
 #include "Kismet2/KismetDebugUtilities.h"
 #include "UObject/UObjectIterator.h"
@@ -79,6 +82,12 @@
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDwoBehaviour, Log, All);
+
+namespace DwoConvert
+{
+	// both runs (before and after the migration) seed the random numbers alike before the subject spawns
+	static constexpr int32 RandomSeed = 0x0D70;
+}
 
 namespace DwoConvert::Behaviour
 {
@@ -330,6 +339,9 @@ int32 DwoConvert::RunBehaviour(const FString& ScenarioFile, const FString& OutFi
 	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
 	UClass* Class = Blueprint ? Blueprint->GeneratedClass.Get() : nullptr;
 	if (!Class) { return Write(false, TEXT("Blueprint not found: ") + BlueprintPath); }
+	// Random nodes (Random Integer, Random Float ...) draw the same numbers in both runs
+	FMath::RandInit(RandomSeed);
+	FMath::SRandInit(RandomSeed);
 	enum class EKind { Actor, Widget, Anim, Tree } Kind = EKind::Actor;
 	if (Class->IsChildOf(UUserWidget::StaticClass())) { Kind = EKind::Widget; bProbe = false; }
 	else if (Class->IsChildOf(UAnimInstance::StaticClass())) { Kind = EKind::Anim; bProbe = false; }
@@ -689,6 +701,7 @@ namespace DwoConvert::Behaviour
 	{
 	public:
 		FNetCheckCommand(const FString& InScenario, const FString& InOut) : ScenarioFile(InScenario), OutFile(InOut) {}
+		virtual ~FNetCheckCommand() override { StopSettling(); }
 
 		virtual bool Update() override
 		{
@@ -715,6 +728,38 @@ namespace DwoConvert::Behaviour
 		// The scenario's dt as a fixed time step makes both runs step alike, as the commandlet run does.
 		bool bTimeFixed = false, bWasFixed = false;
 		double OldFixedDelta = 0.0;
+		// The fixed step does not wait: with no rendering a frame takes a millisecond or two, and a packet between the
+		// server and the client (an RPC, a multicast) lands one frame early or late from run to run. Frames paced at
+		// the scenario's dt in real time give every packet time to arrive, so the runs see the same frames.
+		double Pace = 0.0, LastFrame = 0.0;
+		// The server and the client tick one after the other in each frame: a packet the first sent at the end of its
+		// tick reaches the second in the same frame or the next, by microseconds. A short wait when each of the two
+		// worlds starts its tick (before it reads the network) lets it always arrive in the same frame.
+		FDelegateHandle TickStartHandle;
+		int32 OldRandomDelay = 0;
+		bool bRandomDelaySet = false;
+
+		void SettleBeforeTicks()
+		{
+			if (TickStartHandle.IsValid()) { return; }
+			TickStartHandle = FWorldDelegates::OnWorldTickStart.AddLambda([this](UWorld* World, ELevelTick, float)
+			{
+				if (World && (World == ServerWorld.Get() || World == ClientWorld.Get())) { FPlatformProcess::SleepNoStats(0.003f); }
+			});
+		}
+
+		void StopSettling()
+		{
+			if (TickStartHandle.IsValid()) { FWorldDelegates::OnWorldTickStart.Remove(TickStartHandle); TickStartHandle.Reset(); }
+		}
+
+		void PaceFrame()
+		{
+			if (Pace <= 0.0) { return; }
+			const double Now = FPlatformTime::Seconds();
+			if (LastFrame > 0.0 && Now - LastFrame < Pace) { FPlatformProcess::SleepNoStats(static_cast<float>(Pace - (Now - LastFrame))); }
+			LastFrame = FPlatformTime::Seconds();
+		}
 
 		void MuteBreakpoints()
 		{
@@ -780,6 +825,15 @@ namespace DwoConvert::Behaviour
 				FApp::SetUseFixedTimeStep(true);
 				FApp::SetFixedDeltaTime(Dt);
 				bTimeFixed = true;
+				Pace = Scenario->HasField(TEXT("pace")) ? Scenario->GetNumberField(TEXT("pace")) : Dt;
+			}
+			// the server delays each actor's next network update by a random part of a tick: off, so a multicast
+			// leaves on the same frame in every run
+			if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("net.DisableRandomNetUpdateDelay")))
+			{
+				OldRandomDelay = Var->GetInt();
+				Var->Set(1, ECVF_SetByCode);
+				bRandomDelaySet = true;
 			}
 			const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
 			if (Scenario->TryGetArrayField(TEXT("calls"), List))
@@ -836,18 +890,22 @@ namespace DwoConvert::Behaviour
 			FActorSpawnParameters SpawnParams;
 			SpawnParams.Owner = Remote;          // the client's connection owns it: its Server functions are allowed
 			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			FMath::RandInit(RandomSeed);          // random nodes draw the same numbers in both runs
+			FMath::SRandInit(RandomSeed);
 			AActor* Actor = ServerWorld->SpawnActor<AActor>(Class, FTransform(FVector(0, 0, 10000)), SpawnParams);
 			if (!Actor) { return Fail(TEXT("could not spawn ") + BlueprintPath + TEXT(" on the server")); }
 			Actor->SetReplicates(true);
 			Actor->bAlwaysRelevant = true;
 			ServerActor = Actor;
 			Waited = 0;
+			if (Pace > 0.0) { SettleBeforeTicks(); }
 			Phase = EPhase::Replicate;
 			return false;
 		}
 
 		bool Replicate()
 		{
+			PaceFrame();
 			if (++Waited > 600) { return Fail(TEXT("the subject did not replicate to the client")); }
 			for (TActorIterator<AActor> It(ClientWorld.Get(), Class); It; ++It) { ClientActor = *It; }
 			if (!ClientActor.IsValid()) { return false; }
@@ -869,6 +927,7 @@ namespace DwoConvert::Behaviour
 
 		bool Run()
 		{
+			PaceFrame();
 			++Frame;
 			for (const FCall& Call : Calls)
 			{
@@ -896,6 +955,12 @@ namespace DwoConvert::Behaviour
 			FString Text;
 			FJsonSerializer::Serialize(Trace.ToSharedRef(), TJsonWriterFactory<>::Create(&Text));
 			FFileHelper::SaveStringToFile(Text, *OutFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+			StopSettling();
+			if (bRandomDelaySet)
+			{
+				if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("net.DisableRandomNetUpdateDelay"))) { Var->Set(OldRandomDelay, ECVF_SetByCode); }
+				bRandomDelaySet = false;
+			}
 			if (GEditor->IsPlaySessionInProgress()) { GEditor->RequestEndPlayMap(); }
 			RestoreBreakpoints();
 			if (bTimeFixed) { FApp::SetUseFixedTimeStep(bWasFixed); FApp::SetFixedDeltaTime(OldFixedDelta); }
