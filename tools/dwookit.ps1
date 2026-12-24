@@ -1,4 +1,4 @@
-# dwookit control script. Runs from the dwookit install folder (a git clone or an extracted zip);
+﻿# dwookit control script. Runs from the dwookit install folder (a git clone or an extracted zip);
 # invoked by dwookit.bat, the GUI, or the project's __dwookit.bat launcher.
 # Windows PowerShell 5.1 compatible. Never modifies tracked project files, except DwoConvert, which the user runs
 # to migrate a Blueprint (it backs the asset up, writes Source\<Module>\DwoNative\ and adds modules to Build.cs; a
@@ -2794,7 +2794,9 @@ function Invoke-Bp {
 #                                    String, Name, Vector, Object) makes its keys; --bt-node <bp> adds another node.
 #                                    --net: an actor on a listen server and one client (PIE in the editor, null RHI),
 #                                    spawned on the server and owned by the client; --call client:F@N / server:F@N
-#                                    picks the copy that calls; both copies are recorded and compared.
+#                                    picks the copy that calls; both copies are recorded and compared. The original
+#                                    runs twice (--once: one run): a value that differs between those two runs depends
+#                                    on timing and is allowed twice that gap.
 #   convert status                    what was generated and rebased
 $NativeDir = Join-Path $ForgeDir 'native'
 
@@ -2953,7 +2955,7 @@ function Use-LastScenario($Target) {
     if (-not (& $has '--pawn') -and $s.pawn) { $add += @('--pawn', "$($s.pawn)") }
     if (-not (& $has '--blackboard') -and $s.blackboard) { $add += @('--blackboard', (@($s.blackboard) -join ',')) }
     if (-not (& $has '--bt-node')) { foreach ($b in @($s.btNodes)) { if ($b) { $add += @('--bt-node', "$b") } } }
-    $net = $false
+    $net = [bool]$s.net
     if (-not (& $has '--call')) {
         foreach ($c in @($s.calls)) {
             if (-not $c) { continue }
@@ -3046,7 +3048,7 @@ function Invoke-NativeVerify($Target, $UProject) {
     $j = Get-Content -Raw -Encoding UTF8 $Target.Map | ConvertFrom-Json
     $doc = [ordered]@{ blueprint = $j.blueprint; frames = $frames; dt = 0.0333333; recordEvery = 10
                        probe = $(if ($Rest -contains '--no-probe') { 'none' } else { 'character' }); probeFrame = 20; probeOffset = @(0, 0, 0)
-                       calls = @() }
+                       calls = @(); net = ($Rest -contains '--net') }
     $pawn = Get-NativeArg '--pawn'
     if ($pawn) { $doc.pawn = $pawn }
     $board = Get-NativeArg '--blackboard'
@@ -3088,15 +3090,25 @@ function Invoke-NativeVerify($Target, $UProject) {
     # the original: its backup in place of the migrated asset for one run, then the migrated asset back no matter what
     $keep = Join-Path $dir 'migrated.uasset'
     Copy-Item $Target.Asset $keep -Force
+    # a network run depends on when frames and messages land: the original runs twice, and what differs between its
+    # two runs is timing, not code (the comparison allows twice that gap)
+    $again = Join-Path $dir 'before-again.json'
+    Remove-Item -Force $again -ErrorAction SilentlyContinue
     try {
         Copy-Item $original $Target.Asset -Force
         $ok = & $run $before (Join-Path $logDir "native-verify-before-$($Target.Name).log")
+        if ($ok -and $net -and $Rest -notcontains '--once') {
+            Say 'convert verify: the original once more, to tell timing from code'
+            $null = & $run $again (Join-Path $logDir "native-verify-again-$($Target.Name).log")
+        }
     } finally {
         Copy-Item $keep $Target.Asset -Force
         Remove-Item -Force $keep -ErrorAction SilentlyContinue
     }
     if (-not $ok) { Fail "The original run wrote no trace (see $logDir)." }
-    & python (Join-Path $SystemDir 'tools\convert_native.py') compare $before $after --map $Target.Map --out (Join-Path $NativeDir "$($Target.Name).behaviour")
+    $cmp = @('compare', $before, $after, '--map', $Target.Map, '--out', (Join-Path $NativeDir "$($Target.Name).behaviour"))
+    if (Test-Path $again) { $cmp += @('--again', $again) }
+    & python (Join-Path $SystemDir 'tools\convert_native.py') @cmp
     $code = $LASTEXITCODE
     Say "  report: $(Join-Path $NativeDir "$($Target.Name).behaviour.md")"
     if ($code -ne 0) { exit 1 }
@@ -3165,6 +3177,397 @@ function Invoke-EditorTask {
     if (-not $ok) { Start-Sleep -Seconds 5; exit 1 }
 }
 
+# ---------------------------------------------------------------- convert: where the class goes, its names, convert run
+# The settings of one Blueprint's class (like an IDE's "new C++ class" dialog), kept in native\<Name>.options.json and
+# used again by the next generate or run: --module M, --dir <folder in the module, or a full path in it>, --split
+# (header in <Module>\Public\<dir>, .cpp in <Module>\Private\<dir>) or --no-split, --class-name, --file-name.
+
+function Get-ConvertModules($UProject) {
+    # The project's runtime modules with a Build.cs, and whether each keeps its code in Public and Private folders.
+    $list = @()
+    foreach ($m in @($UProject.Json.Modules)) {
+        if (-not $m -or "$($m.Type)" -notlike 'Runtime*') { continue }
+        $dir = Join-Path $Project "Source\$($m.Name)"
+        if (-not (Test-Path (Join-Path $dir "$($m.Name).Build.cs"))) { continue }
+        # keeps its code in Public and Private: both folders, and no code of its own beside the Build.cs
+        $rootCode = @(Get-ChildItem $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.h', '.cpp') })
+        $list += [pscustomobject]@{ name = "$($m.Name)"; dir = $dir
+                                    publicPrivate = ((Test-Path (Join-Path $dir 'Public')) -and (Test-Path (Join-Path $dir 'Private')) -and -not $rootCode.Count) }
+    }
+    return $list
+}
+
+function Test-CppName([string]$Name, [string]$What) {
+    if ($Name -and $Name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { Fail "$What '$Name' is not a C++ name (letters, digits, _; not starting with a digit)." }
+}
+
+function Resolve-ConvertLayout($UProject, $Target, [switch]$Planning) {
+    $file = Join-Path $NativeDir "$($Target.Name).options.json"
+    $saved = if (Test-Path $file) { Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json } else { $null }
+    $pick = { param($flag, $key) $v = Get-NativeArg $flag; if ($v) { $v } elseif ($saved -and $saved.$key) { "$($saved.$key)" } else { '' } }
+    $module = & $pick '--module' 'module'
+    $dir = & $pick '--dir' 'dir'
+    $class = & $pick '--class-name' 'className'
+    $fileName = & $pick '--file-name' 'fileName'
+    $split = if ($Rest -contains '--split') { $true } elseif ($Rest -contains '--no-split') { $false } elseif ($saved -and $null -ne $saved.split) { [bool]$saved.split } else { $null }
+    if ($dir -and [IO.Path]::IsPathRooted($dir)) {
+        # a folder picked on disk: it names the module, and Public or Private in it the split layout
+        $full = [IO.Path]::GetFullPath($dir).TrimEnd('\')
+        $src = [IO.Path]::GetFullPath((Join-Path $Project 'Source')).TrimEnd('\') + '\'
+        if (-not $full.StartsWith($src, [StringComparison]::OrdinalIgnoreCase)) { Fail "Pick a folder inside a C++ module of this project (Source\<Module>\...): $dir" }
+        $parts = @($full.Substring($src.Length).Split('\') | Where-Object { $_ })
+        $module = $parts[0]
+        $parts = @($parts | Select-Object -Skip 1)
+        if ($parts.Count -and $parts[0] -in @('Public', 'Private')) { $split = $true; $parts = @($parts | Select-Object -Skip 1) }
+        elseif ($null -eq $split) { $split = $false }
+        $dir = if ($parts.Count) { $parts -join '/' } else { '.' }
+    }
+    $dir = ($dir -replace '\\', '/').Trim('/')
+    if ($dir -match '(^|/)\.\.(/|$)' -or $dir -match ':') { Fail "--dir is a folder inside the module, without '..': $dir" }
+    $modules = @(Get-ConvertModules $UProject)
+    if (-not $module) { $module = if ($modules.Count -or -not $Planning) { Get-GameModule $UProject $Target -Planning:$Planning } else { $UProject.Name } }
+    $info = $modules | Where-Object { $_.name -eq $module } | Select-Object -First 1
+    if (-not $info -and $modules.Count) { Fail "No runtime C++ module '$module' in this project (Source\$module\$module.Build.cs). Modules: $(($modules | ForEach-Object { $_.name }) -join ', ')" }
+    if ($null -eq $split) { $split = [bool]($info -and $info.publicPrivate) }   # like the module's own code
+    if ($split -and $dir -match '^(Public|Private)(/|$)') { $dir = ($dir -replace '^(Public|Private)/?', '') }
+    if (-not $dir) { $dir = "DwoNative/$($Target.Name)" }
+    Test-CppName $class 'The class name'
+    Test-CppName $fileName 'The file name'
+    $root = Join-Path $Project "Source\$module"
+    $sub = if ($dir -eq '.') { '' } else { $dir.Replace('/', '\') }
+    $hdir = if ($split) { Join-Path (Join-Path $root 'Public') $sub } else { Join-Path $root $sub }
+    $sdir = if ($split) { Join-Path (Join-Path $root 'Private') $sub } else { Join-Path $root $sub }
+    return [pscustomobject]@{ Module = $module; Dir = $dir; Split = [bool]$split; ClassName = $class; FileName = $fileName
+                              HeaderDir = $hdir.TrimEnd('\'); SourceDir = $sdir.TrimEnd('\'); Modules = $modules }
+}
+
+function Save-ConvertOptions($Target, $Layout) {
+    Write-Json (Join-Path $NativeDir "$($Target.Name).options.json") ([ordered]@{
+        schema = 'dwoconvert.options/1'; module = $Layout.Module; dir = $Layout.Dir; split = $Layout.Split
+        className = $Layout.ClassName; fileName = $Layout.FileName })
+}
+
+function Get-ConvertNames($Target) {
+    # the class and file names generate picks by default (convert_native.py names)
+    if (-not (Test-Path $Target.Export)) { return $null }
+    $out = & python (Join-Path $SystemDir 'tools\convert_native.py') names $Target.Export 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    try { return ($out -join "`n") | ConvertFrom-Json } catch { return $null }
+}
+
+function Get-GeneratedFiles($Map) {
+    # header and .cpp of an earlier generate (native.json); older ones did not record them: Source\<Module>\DwoNative\<Name>
+    if (-not (Test-Path $Map)) { return @() }
+    $j = Get-Content -Raw -Encoding UTF8 $Map | ConvertFrom-Json
+    if ($j.header -and $j.source) { return @((Join-Path $Project $j.header), (Join-Path $Project $j.source)) }
+    $dir = Join-Path $Project "Source\$($j.module)\DwoNative\$($j.name)"
+    return @((Join-Path $dir "$("$($j.class)".Substring(1)).h"), (Join-Path $dir "$("$($j.class)".Substring(1)).cpp"))
+}
+
+function Test-GeneratedByUs([string]$File) {
+    if (-not (Test-Path $File)) { return $false }
+    return ((Get-Content -TotalCount 1 -Encoding UTF8 $File) -like '// Generated by dwookit native migration*')
+}
+
+function Invoke-NativeGenerate($Target, $UProject, [string[]]$Keep = @()) {
+    $layout = Resolve-ConvertLayout $UProject $Target
+    $names = Get-ConvertNames $Target
+    $cls = if ($layout.ClassName) { $layout.ClassName } elseif ($names) { "$($names.className)" } else { '' }
+    if ($cls -and $names -and -not ($cls[0] -ceq "$($names.prefix)" -and $cls.Length -gt 1 -and [char]::IsUpper($cls[1]))) {
+        $cls = "$($names.prefix)" + $cls.Substring(0, 1).ToUpper() + $cls.Substring(1)   # the prefix UHT wants: A actors, U objects
+    }
+    $fileName = if ($layout.FileName) { $layout.FileName } elseif ($cls) { $cls.Substring(1) } else { '' }
+    $header = Join-Path $layout.HeaderDir "$fileName.h"
+    $source = Join-Path $layout.SourceDir "$fileName.cpp"
+    # files there that dwookit did not write are someone's code: never overwritten
+    foreach ($f in @($header, $source)) {
+        if ((Test-Path $f) -and -not (Test-GeneratedByUs $f)) { Fail "$f already exists and is not a file dwookit generated. Pick another file name or folder." }
+    }
+    # a class of that name elsewhere in the project would not build (UHT: one class, one name)
+    if ($cls) {
+        $pattern = "^\s*(class|struct)\s+(\w+_API\s+)?$cls\b\s*(:|\{|$)"
+        $clash = Get-ChildItem (Join-Path $Project 'Source') -Recurse -Include '*.h' -File -ErrorAction SilentlyContinue |
+                 Where-Object { $_.FullName -ne $header -and -not (Test-GeneratedByUs $_.FullName) } |
+                 Select-String -Pattern $pattern -List | Select-Object -First 1
+        if ($clash) { Fail "The class name $cls is already used in $($clash.Path). Pick another class name." }
+    }
+    if ($layout.ClassName) { $layout.ClassName = $cls }   # saved as it is used: with its prefix
+    Save-ConvertOptions $Target $layout
+    $old = @(Get-GeneratedFiles $Target.Map)
+    $generated = @(Get-ChildItem $NativeDir -Filter '*.native.json' -ErrorAction SilentlyContinue | ForEach-Object {
+        try { "$((Get-Content -Raw -Encoding UTF8 $_.FullName | ConvertFrom-Json).class)" } catch { '' } } | Where-Object { $_ })
+    $py = Join-Path $SystemDir 'tools\convert_native.py'
+    $pyArgs = @($py, 'generate', $Target.Export, '--module', $layout.Module, '--out', $layout.SourceDir, '--header-dir', $layout.HeaderDir)
+    if ($cls) { $pyArgs += @('--class-name', $cls) }
+    if ($fileName) { $pyArgs += @('--file-name', $fileName) }
+    if ($generated.Count) { $pyArgs += @('--generated', ($generated -join ',')) }
+    if ($Keep.Count) { $pyArgs += @('--keep', ($Keep -join ',')) }
+    & python @pyArgs
+    if ($LASTEXITCODE -ne 0) { Fail 'convert generate failed (see above).' }
+    # moved or renamed since the last generate: the old files go (only files dwookit generated), once the new ones are there
+    foreach ($f in $old) {
+        if (-not $f -or $f -eq $header -or $f -eq $source -or -not (Test-GeneratedByUs $f)) { continue }
+        Remove-Item -Force $f -ErrorAction SilentlyContinue
+        Say "convert generate: removed the earlier $f"
+        $d = Split-Path -Parent $f
+        if ($d -eq $layout.SourceDir -or $d -eq $layout.HeaderDir) { continue }
+        foreach ($x in @('DwoNativeLiterals.h', "$($Target.Name).native.json", "$($Target.Name).native.md")) {
+            $p = Join-Path $d $x
+            if ((Test-Path $p) -and ($x -ne 'DwoNativeLiterals.h' -or (Get-Content -Raw $p) -match 'forwards|one folder up|shared copy')) { Remove-Item -Force $p -ErrorAction SilentlyContinue }
+        }
+        # the folders left empty, up to the module (a folder in use stays)
+        $moduleDir = Join-Path $Project "Source\$($layout.Module)"
+        while ($d -and $d.Length -gt $moduleDir.Length -and $d.StartsWith((Join-Path $Project 'Source'), [StringComparison]::OrdinalIgnoreCase)) {
+            if (Get-ChildItem $d -Force -ErrorAction SilentlyContinue) { break }
+            try { Remove-Item -Force $d -ErrorAction Stop } catch { break }
+            $d = Split-Path -Parent $d
+        }
+    }
+    Copy-Item (Join-Path $layout.SourceDir "$($Target.Name).native.json") $Target.Map -Force
+    $j = Get-Content -Raw -Encoding UTF8 $Target.Map | ConvertFrom-Json
+    $mods = @($j.modules | Where-Object { $_ })
+    if ($mods.Count) {
+        $buildCs = Join-Path $Project "Source\$($layout.Module)\$($layout.Module).Build.cs"
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $bk = Join-Path $NativeDir "backup\$stamp"
+        New-Item -ItemType Directory -Force $bk | Out-Null
+        Copy-Item $buildCs (Join-Path $bk "$($layout.Module).Build.cs") -Force
+        & python $py modules $buildCs ($mods -join ',')
+    }
+    Say "convert generate: $($j.class) -> $header$(if ($layout.Split) { " + $source" })"
+    Say "  report: $(Join-Path $Project $j.report)"
+    return $j
+}
+
+function Invoke-ConvertOptions($Target, $UProject) {
+    # convert options <bp> [--module ...] [--json]: the settings, saved when any is given; --json for the windows
+    $layout = Resolve-ConvertLayout $UProject $Target -Planning
+    $given = @('--module', '--dir', '--class-name', '--file-name', '--split', '--no-split') | Where-Object { $Rest -contains $_ }
+    if ($given) { Save-ConvertOptions $Target $layout }
+    $names = Get-ConvertNames $Target
+    $rebased = Test-NativeRebased $Target
+    if ($Rest -contains '--json') {
+        $o = [ordered]@{ schema = 'dwoconvert.options/1'; blueprint = $Target.Entry; module = $layout.Module; dir = $layout.Dir
+                         split = $layout.Split; className = $layout.ClassName; fileName = $layout.FileName
+                         prefix = $(if ($names) { "$($names.prefix)" } else { '' }); defaultClassName = $(if ($names) { "$($names.className)" } else { '' })
+                         defaultDir = "DwoNative/$($Target.Name)"; rebased = $rebased
+                         modules = @($layout.Modules | ForEach-Object { [ordered]@{ name = $_.name; publicPrivate = $_.publicPrivate } }) }
+        [Console]::OutputEncoding = $Utf8
+        Write-Output ($o | ConvertTo-Json -Depth 5 -Compress)
+        return
+    }
+    $cls = if ($layout.ClassName) { $layout.ClassName } elseif ($names) { "$($names.className)" } else { '(default)' }
+    $fn = if ($layout.FileName) { $layout.FileName } elseif ($cls -ne '(default)') { $cls.Substring(1) } else { '(class name)' }
+    Say "convert options: $($Target.Name)$(if ($given) { ' (saved)' })"
+    Write-Host "  class   $cls"
+    Write-Host "  module  $($layout.Module)"
+    Write-Host "  header  $(Join-Path $layout.HeaderDir "$fn.h")"
+    Write-Host "  source  $(Join-Path $layout.SourceDir "$fn.cpp")"
+}
+
+function Test-NativeRebased($Target) {
+    $rb = Join-Path $NativeDir "$($Target.Name).rebase.json"
+    if (-not (Test-Path $rb)) { return $false }
+    try { return [bool]((Get-Content -Raw -Encoding UTF8 $rb | ConvertFrom-Json).saved) } catch { return $false }
+}
+
+function Restore-NativeBackup($Target) {
+    # the Blueprint as it was before the last rebase (the backup rebase made); false when there is none
+    $last = Join-Path $NativeDir "$($Target.Name).last-backup.txt"
+    if (-not (Test-Path $last)) { return $false }
+    $file = Join-Path ((Get-Content -Raw $last).Trim()) (Split-Path -Leaf $Target.Asset)
+    if (-not (Test-Path $file)) { return $false }
+    Copy-Item $file $Target.Asset -Force
+    $rb = Join-Path $NativeDir "$($Target.Name).rebase.json"
+    if (Test-Path $rb) { Move-Item -Force $rb (Join-Path $NativeDir "$($Target.Name).restored.json") }
+    return $true
+}
+
+function Invoke-ConvertStep([string[]]$Words) {
+    # one dwookit command in its own process (a failing step ends only itself), shown as it runs
+    $bat = Join-Path $Project '__dwookit.bat'
+    $quoted = ($Words | ForEach-Object { if ($_ -match '[\s&|<>^]') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    Write-Host "[dwookit] > $($Words -join ' ')" -ForegroundColor DarkGray
+    & cmd /c "`"$bat`" $quoted 2>&1" | ForEach-Object { Write-Host "  $_" }
+    return $LASTEXITCODE
+}
+
+# convert run <bp> [--module ... --dir ... --split --class-name ... --file-name ...] [--rounds N] [--close-editor]
+# The one step the windows offer ("C++로 전환"): generate, compile, rebase and compare the behaviour; when the
+# behaviour differs, put the Blueprint back, leave the parts that differed in Blueprint (convert_native.py culprits)
+# and go again, up to --rounds (default 4). It ends on the round that behaved the same, or else on the one with the
+# fewest differences, and writes native\<Name>.run.json/.md. A Blueprint converted before is converted again from its
+# backup, unless it was changed after that conversion (those changes would be lost). --close-editor: closes the
+# Unreal Editor that has the project open (it asks to save) and opens it again at the end.
+function Invoke-NativeRun($Target, $UProject) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $maxRounds = [int](Get-NativeArg '--rounds' '4')
+    $runFile = Join-Path $NativeDir "$($Target.Name).run.json"
+    # the class's location and names: checked (and saved for each round's generate) before anything closes or changes
+    $layout = Resolve-ConvertLayout $UProject $Target -Planning
+    if (@('--module', '--dir', '--class-name', '--file-name', '--split', '--no-split') | Where-Object { $Rest -contains $_ }) { Save-ConvertOptions $Target $layout }
+    $reopen = $null
+    $open = Get-OpenEditor $UProject.Path
+    if ($open) {
+        if ($Rest -notcontains '--close-editor') {
+            Fail 'The Unreal Editor has this project open. C++ 전환 builds the project and saves the Blueprint: close the editor, or run it from the editor''s dwookit menu (it closes and reopens the editor).'
+        }
+        $p = Get-Process -Id ([int]$open.ProcessId) -ErrorAction SilentlyContinue
+        if ($p) {
+            Say 'convert run: closing the Unreal Editor (it asks whether to save what is not saved)...'
+            $reopen = @{ exe = $p.Path; project = $UProject.Path }
+            $null = $p.CloseMainWindow()
+            if (-not $p.WaitForExit(10 * 60 * 1000)) { Fail 'The Unreal Editor did not close within 10 minutes. Close it and try again.' }
+            Start-Sleep -Seconds 2
+        }
+    }
+    $wasConverted = $false
+    try {
+        # converted before: start again from the backup, but never over changes made after that conversion
+        if (Test-NativeRebased $Target) {
+            $wasConverted = $true
+            $rb = Get-Item (Join-Path $NativeDir "$($Target.Name).rebase.json")
+            $prev = if (Test-Path $runFile) { Get-Content -Raw -Encoding UTF8 $runFile | ConvertFrom-Json } else { $null }
+            $hash = (Get-FileHash -Algorithm SHA256 $Target.Asset).Hash
+            $changed = if ($prev -and $prev.assetHash) { $prev.assetHash -ne $hash } else { (Get-Item $Target.Asset).LastWriteTimeUtc -gt $rb.LastWriteTimeUtc.AddSeconds(30) }
+            if ($changed) { Fail "$($Target.Name) was changed after it was converted. Converting again starts from the backup made before that conversion, so those changes would be lost. Restore it (되돌리기) and convert again, or keep it as it is." }
+            if (-not (Restore-NativeBackup $Target)) { Fail "$($Target.Name) is converted but its backup is missing; it cannot be converted again." }
+            Say "convert run: $($Target.Name) was converted before; starting again from its backup."
+        }
+        Update-NativeExport $Target
+        # a Blueprint with RPCs is compared on a listen server and a client too
+        $names = Get-ConvertNames $Target
+        $verify = @('convert', 'verify', $Target.Entry, '--last')
+        if ($names -and $names.net) { $verify += '--net' }
+        $keep = @()
+        $rounds = @()
+        $best = $null
+        $noise = $false
+        $bfile = Join-Path $NativeDir "$($Target.Name).behaviour.json"
+        for ($i = 1; $i -le $maxRounds; $i++) {
+            Say "convert run: round $i of at most $maxRounds$(if ($keep.Count) { ", kept in Blueprint: $($keep -join ', ')" })"
+            $round = [ordered]@{ round = $i; keep = @($keep); stage = 'generate'; verdict = ''; differences = 0; nodes = 0; migrated = 0; why = '' }
+            $words = @('convert', 'generate', $Target.Entry, '--no-export')
+            if ($keep.Count) { $words += @('--keep', ($keep -join ',')) }
+            if ((Invoke-ConvertStep $words) -ne 0) { $round.verdict = 'error'; $round.why = 'generate failed'; $rounds += $round; break }
+            $map = Get-Content -Raw -Encoding UTF8 $Target.Map | ConvertFrom-Json
+            $round.nodes = [int]$map.coverage.nodes; $round.migrated = [int]$map.coverage.migrated
+            if ($round.migrated -eq 0) { $round.verdict = 'nothing'; $round.why = 'nothing left to move to C++'; $rounds += $round; break }
+            $round.stage = 'compile'
+            if ((Invoke-ConvertStep @('compile')) -ne 0) {
+                $log = Get-ChildItem (Join-Path $DataDir 'runs') -Directory -Filter 'compile-*' | Sort-Object Name -Descending | Select-Object -First 1
+                $log = if ($log) { Join-Path $log.FullName 'raw\compile.log' } else { '' }
+                $round.verdict = 'compile-error'; $rounds += $round
+                $c = & python (Join-Path $SystemDir 'tools\convert_native.py') culprits $Target.Export $Target.Map --compile-log $log --source (Join-Path $Project $map.source) | ConvertFrom-Json
+                $round.why = "$($c.why)"
+                $add = @($c.keep | Where-Object { $_ -and $keep -notcontains $_ })
+                if (-not $add.Count -or $c.why -notlike 'the C++ did not compile*') { break }
+                $keep += $add
+                continue
+            }
+            $round.stage = 'rebase'
+            if ((Invoke-ConvertStep @('convert', 'rebase', $Target.Entry)) -ne 0) {
+                # why: the first problem the rebase wrote (a Blueprint compile error, a value that differed ...)
+                $rr = Join-Path $NativeDir "$($Target.Name).rebase.json"
+                $first = if (Test-Path $rr) { @((Get-Content -Raw -Encoding UTF8 $rr | ConvertFrom-Json).problems | Where-Object { $_ })[0] } else { $null }
+                $round.verdict = 'rebase-failed'; $round.why = if ($first) { "$first" } else { 'the rebase did not save the Blueprint' }
+                $rounds += $round; break
+            }
+            $round.stage = 'verify'
+            Remove-Item -Force $bfile -ErrorAction SilentlyContinue   # this round's result only
+            $null = Invoke-ConvertStep $verify
+            $b = if (Test-Path $bfile) { Get-Content -Raw -Encoding UTF8 $bfile | ConvertFrom-Json } else { $null }
+            $round.verdict = if ($b) { "$($b.verdict)" } else { 'error' }
+            $round.differences = if ($b -and $b.differences) { @($b.differences).Count } else { 0 }
+            $round.stage = 'done'
+            $rounds += $round
+            if ($round.verdict -eq 'same') { $best = $round; break }
+            # leaving parts in Blueprint did not lower the differences: they do not come from the moved code (counts
+            # that depend on when a frame or a network message lands): stop, and keep the round that moved the most
+            if ($best -and $best.verdict -eq 'different' -and $round.verdict -eq 'different' -and $round.differences -ge $best.differences) {
+                $round.why = 'leaving these parts in Blueprint did not lower the differences'
+                $noise = $true
+                break
+            }
+            if (-not $best -or ($round.verdict -eq 'different' -and ($best.verdict -ne 'different' -or $round.differences -lt $best.differences))) { $best = $round }
+            if ($round.verdict -ne 'different' -or $i -eq $maxRounds) { break }
+            $c = & python (Join-Path $SystemDir 'tools\convert_native.py') culprits $Target.Export $Target.Map --behaviour $bfile | ConvertFrom-Json
+            $round.why = "$($c.why)"
+            $add = @($c.keep | Where-Object { $_ -and $keep -notcontains $_ })
+            if (-not $add.Count) { break }
+            $keep += $add
+            $null = Restore-NativeBackup $Target   # the next round starts from the Blueprint as it was
+        }
+        $last = $rounds[-1]
+        # the best round is not the one on disk (a later round differed more, did not build, or had nothing left to
+        # move): build it again
+        if ($best -and $best -ne $last) {
+            Say "convert run: going back to round $($best.round) ($($best.differences) difference(s))"
+            if ($last.stage -eq 'done') { $null = Restore-NativeBackup $Target }
+            $words = @('convert', 'generate', $Target.Entry, '--no-export')
+            if ($best.keep.Count) { $words += @('--keep', ($best.keep -join ',')) }
+            $ok = (Invoke-ConvertStep $words) -eq 0 -and (Invoke-ConvertStep @('compile')) -eq 0 -and
+                  (Invoke-ConvertStep @('convert', 'rebase', $Target.Entry)) -eq 0
+            # the result is what this last comparison says (the report on disk), not what that round said before
+            $last = [ordered]@{}
+            foreach ($k in $best.Keys) { $last[$k] = $best[$k] }
+            if ($ok) {
+                Remove-Item -Force $bfile -ErrorAction SilentlyContinue
+                $null = Invoke-ConvertStep $verify
+                $b = if (Test-Path $bfile) { Get-Content -Raw -Encoding UTF8 $bfile | ConvertFrom-Json } else { $null }
+                if ($b) { $last.verdict = "$($b.verdict)"; $last.differences = if ($b.differences) { @($b.differences).Count } else { 0 } }
+            }
+        }
+        $converted = Test-NativeRebased $Target
+        if (-not $converted) {
+            # nothing stands: the Blueprint is as it was; generated code that does not build must not break the project
+            if ($last.verdict -eq 'compile-error') {
+                foreach ($f in @(Get-GeneratedFiles $Target.Map)) { if (Test-GeneratedByUs $f) { Remove-Item -Force $f } }
+                Say 'convert run: the generated C++ did not build; it was removed so the project builds as before.'
+                $null = Invoke-ConvertStep @('compile')
+            }
+        }
+        $map = if (Test-Path $Target.Map) { Get-Content -Raw -Encoding UTF8 $Target.Map | ConvertFrom-Json } else { $null }
+        $kept = @($last.keep)
+        $bpNow = if ($wasConverted) { '블루프린트는 전에 전환하기 전의 백업으로 돌아갔습니다.' } else { '블루프린트는 그대로입니다.' }
+        $summary = if (-not $converted) {
+            switch ($last.verdict) {
+                'compile-error' { "C++로 전환하지 못했습니다: 생성한 C++가 빌드되지 않았습니다. $bpNow" }
+                'rebase-failed' { "C++로 전환하지 못했습니다: 블루프린트를 전환하지 못해 저장하지 않았습니다 ($($last.why)). $bpNow" }
+                'nothing' { "C++로 옮길 수 있는 부분이 없습니다. $bpNow" }
+                default { "C++로 전환하지 못했습니다 ($($last.why)). $bpNow" }
+            }
+        } elseif ($last.verdict -eq 'same') {
+            "C++로 전환했습니다: 동작이 같습니다 (노드 $($last.migrated)/$($last.nodes)개 이동$(if ($kept.Count) { ", 블루프린트에 남김: $($kept -join ', ')" }), $($rounds.Count)회 시도)."
+        } elseif ($noise) {
+            "C++로 전환했습니다: 동작 차이 $($last.differences)개가 남았지만, 다르게 나온 부분을 블루프린트에 남겨도 차이가 줄지 않았습니다. 옮긴 코드가 아니라 실행 시점(프레임, 네트워크 메시지 도착 시각)에 따라 달라지는 값으로 보입니다 (노드 $($last.migrated)/$($last.nodes)개 이동, $($rounds.Count)회 시도). 동작 비교 보고서를 확인하세요."
+        } else {
+            "C++로 전환했습니다: 동작 차이 $($last.differences)개가 남았습니다 (노드 $($last.migrated)/$($last.nodes)개 이동, $($rounds.Count)회 시도). 동작 비교 보고서를 확인하거나 되돌리세요."
+        }
+        $result = [ordered]@{
+            schema = 'dwoconvert.run/1'; blueprint = $Target.Entry; name = $Target.Name; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
+            seconds = [math]::Round($sw.Elapsed.TotalSeconds); converted = $converted; verdict = $last.verdict; differences = $last.differences
+            nodes = $last.nodes; migrated = $last.migrated; kept = $kept; rounds = $rounds; summary = $summary
+            class = $(if ($map) { "$($map.class)" }); header = $(if ($map) { "$($map.header)" }); source = $(if ($map) { "$($map.source)" })
+            assetHash = $(if ($converted) { (Get-FileHash -Algorithm SHA256 $Target.Asset).Hash } else { '' })
+        }
+        Write-Json $runFile $result
+        $md = @("# $($Target.Name): C++ 전환", '', $summary, '', '| 회차 | 블루프린트에 남김 | 결과 | 차이 | 이동한 노드 | 다음 회차 이유 |', '|---|---|---|---|---|---|')
+        foreach ($r in $rounds) { $md += "| $($r.round) | $(if ($r.keep.Count) { $r.keep -join ', ' } else { '-' }) | $($r.verdict) | $($r.differences) | $($r.migrated)/$($r.nodes) | $($r.why) |" }
+        if ($map -and $converted) { $md += @('', "C++: ``$($map.header)``, ``$($map.source)`` (클래스 $($map.class))") }
+        [IO.File]::WriteAllText((Join-Path $NativeDir "$($Target.Name).run.md"), ($md -join "`n") + "`n", $Utf8)
+        Say "convert run: $summary"
+        Say "  report: $(Join-Path $NativeDir "$($Target.Name).run.md")"
+        if (-not $converted) { $script:RunFailed = $true }
+    } finally {
+        if ($reopen -and $reopen.exe) {
+            Say 'convert run: opening the Unreal Editor again.'
+            $null = Start-Detached $reopen.exe "`"$($reopen.project)`""
+        }
+    }
+    if ($script:RunFailed) { exit 1 }
+}
+
 function Invoke-Native {
     if (-not (Read-State)) { Fail 'Not connected. Connect the project first: __dwookit.bat connect' }
     Assert-ConvertInstalled
@@ -3194,35 +3597,19 @@ function Invoke-Native {
             # --no-export: use the current export (after one bp export of everything, for several Blueprints in a row)
             if ($Rest -notcontains '--no-export' -or -not (Test-Path $target.Export)) { Update-NativeExport $target }
             $hasRuntime = @($uproject.Json.Modules | Where-Object { "$($_.Type)" -eq 'Runtime' }).Count -gt 0
-            if ($hasRuntime) { $module = Get-GameModule $uproject $target }
-            else {
-                $module = New-GameModule $uproject
+            if (-not $hasRuntime) {
+                $null = New-GameModule $uproject
                 # Exports load the project's modules (Assert-ModulesBuilt): build the empty one now, so another
                 # Blueprint can be generated before the next compile (the editor menu generates several, then compiles once)
                 $uproject = Get-UProject
                 Invoke-EditorBuild $uproject (Resolve-Engine $uproject.Json.EngineAssociation) 'Development' 'convert generate'
             }
-            $out = Join-Path $Project "Source\$module\DwoNative\$($target.Name)"
-            $pyArgs = @($py, 'generate', $target.Export, '--module', $module, '--out', $out)
-            $cls = Get-NativeArg '--class-name'
-            if ($cls) { $pyArgs += @('--class-name', $cls) }
-            & python @pyArgs
-            if ($LASTEXITCODE -ne 0) { Fail 'convert generate failed (see above).' }
-            Copy-Item (Join-Path $out "$($target.Name).native.json") $target.Map -Force
-            $j = Get-Content -Raw -Encoding UTF8 $target.Map | ConvertFrom-Json
-            $mods = @($j.modules | Where-Object { $_ })
-            if ($mods.Count) {
-                $buildCs = Join-Path $Project "Source\$module\$module.Build.cs"
-                $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-                $bk = Join-Path $NativeDir "backup\$stamp"
-                New-Item -ItemType Directory -Force $bk | Out-Null
-                Copy-Item $buildCs (Join-Path $bk "$module.Build.cs") -Force
-                & python $py modules $buildCs ($mods -join ',')
-            }
-            Say "convert generate: $out"
-            Say "  report: $(Join-Path $out "$($target.Name).native.md")"
+            $keep = @("$(Get-NativeArg '--keep')".Split(',') | Where-Object { $_ })
+            $null = Invoke-NativeGenerate $target $uproject $keep
             Say "  next: __dwookit.bat compile (editor closed), then __dwookit.bat convert rebase $($target.Entry) [--dry-run]"
         }
+        'options' { Invoke-ConvertOptions $target $uproject }
+        'run' { Invoke-NativeRun $target $uproject }
         'rebase' { Invoke-NativeRebase $target $uproject }
         'verify' { Invoke-NativeVerify $target $uproject }
         'restore' {
@@ -3232,9 +3619,10 @@ function Invoke-Native {
             Copy-Item (Join-Path $dir (Split-Path -Leaf $target.Asset)) $target.Asset -Force
             $rb = Join-Path $NativeDir "$($target.Name).rebase.json"
             if (Test-Path $rb) { Move-Item -Force $rb (Join-Path $NativeDir "$($target.Name).restored.json") }
-            Say "convert restore: $($target.Asset) is back as it was before the rebase ($dir). The generated C++ stays; delete Source\...\DwoNative\$($target.Name) yourself if you no longer want it."
+            $files = @(Get-GeneratedFiles $target.Map) -join ', '
+            Say "convert restore: $($target.Asset) is back as it was before the rebase ($dir). The generated C++ stays ($files); delete it yourself if you no longer want it."
         }
-        default { Fail "Unknown convert action '$action'. Use: convert plan | generate | rebase | verify | restore | status" }
+        default { Fail "Unknown convert action '$action'. Use: convert run | options | plan | generate | rebase | verify | restore | status" }
     }
 }
 

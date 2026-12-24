@@ -40,6 +40,7 @@
 #include "Serialization/JsonWriter.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDwoConvert, Log, All);
@@ -275,6 +276,68 @@ namespace DwoConvert::Rebase
 				}
 			}
 		}
+	}
+
+	/**
+	 * Blueprint code that stays and calls a migrated function with a value typed on a struct pin: in C++ that parameter
+	 * is a const reference (an RPC's struct parameters must be), and the Blueprint compiler takes a reference parameter
+	 * only from a wire ("Cannot pass a literal to ...", FTransform aside). The pin is split into its members with the same
+	 * values: the compiler then builds the struct with a Make node and wires it in. Returns how many pins were split.
+	 */
+	static int32 WireLiteralStructPins(UBlueprint* Blueprint, const UClass* NewParent, TArray<FString>& Problems)
+	{
+		const UEdGraphSchema_K2* K2 = GetDefault<UEdGraphSchema_K2>();
+		int32 Split = 0;
+		TArray<UEdGraph*> Graphs;
+		Blueprint->GetAllGraphs(Graphs);
+		for (UEdGraph* Graph : Graphs)
+		{
+			for (UEdGraphNode* Node : Graph->Nodes)
+			{
+				UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node);
+				const UFunction* Function = Call ? Call->GetTargetFunction() : nullptr;
+				if (!Function || Function->GetOwnerClass() != NewParent) { continue; }
+				for (UEdGraphPin* Pin : TArray<UEdGraphPin*>(Call->Pins))
+				{
+					if (!Pin || Pin->Direction != EGPD_Input || Pin->LinkedTo.Num() || Pin->SubPins.Num() || Pin->ParentPin
+						|| Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Struct) { continue; }
+					const FProperty* Param = Function->FindPropertyByName(Pin->PinName);
+					UScriptStruct* Struct = Cast<UScriptStruct>(Pin->PinType.PinSubCategoryObject.Get());
+					if (!Param || !Param->HasAnyPropertyFlags(CPF_ReferenceParm) || !Struct || Struct == TBaseStructure<FTransform>::Get()) { continue; }
+					const FString Where = Call->GetNodeTitle(ENodeTitleType::ListView).ToString() + TEXT(".") + Pin->PinName.ToString();
+					FStructOnScope Value(Struct);
+					const FString Literal = Pin->GetDefaultAsString();
+					if (!Literal.IsEmpty() && !FBlueprintEditorUtils::PropertyValueFromString_Direct(Param, Literal, Value.GetStructMemory()))
+					{
+						Problems.Add(FString::Printf(TEXT("%s: the value %s typed on it could not be read"), *Where, *Literal));
+						continue;
+					}
+					if (!K2->CanSplitStructPin(*Pin))
+					{
+						Problems.Add(Where + TEXT(": a value typed on a reference parameter of C++, and the pin cannot be split"));
+						continue;
+					}
+					const FString Prefix = Pin->PinName.ToString() + TEXT("_");
+					K2->SplitPin(Pin, false);
+					for (UEdGraphPin* Sub : Pin->SubPins)
+					{
+						const FString Member = Sub->PinName.ToString().StartsWith(Prefix) ? Sub->PinName.ToString().RightChop(Prefix.Len()) : FString();
+						const FProperty* MemberProperty = Struct->FindPropertyByName(FName(*Member));
+						FString Text;
+						if (!MemberProperty || !FBlueprintEditorUtils::PropertyValueToString_Direct(MemberProperty,
+							MemberProperty->ContainerPtrToValuePtr<uint8>(Value.GetStructMemory()), Text))
+						{
+							// a member left at its default would change what the call gets: not saved
+							Problems.Add(FString::Printf(TEXT("%s: member %s of the split pin has no value"), *Where, *Sub->PinName.ToString()));
+							continue;
+						}
+						K2->TrySetDefaultValue(*Sub, Text);
+					}
+					++Split;
+				}
+			}
+		}
+		return Split;
 	}
 
 	static bool IsPure(const UEdGraphNode* Node)
@@ -579,6 +642,14 @@ int32 DwoConvert::RebaseBlueprint(const FString& MappingFile, const FString& Rep
 	Blueprint->ParentClass = NewParent;
 	Retarget(Blueprint, Map);
 	FBlueprintEditorUtils::RefreshAllNodes(Blueprint);
+	{
+		TArray<FString> WireProblems;
+		if (const int32 Split = WireLiteralStructPins(Blueprint, NewParent, WireProblems))
+		{
+			Step(FString::Printf(TEXT("values typed on struct reference parameters of C++ split into their members: %d pin(s)"), Split));
+		}
+		for (const FString& Text : WireProblems) { Problem(Text); }
+	}
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
 	{
 		FCompilerResultsLog First;

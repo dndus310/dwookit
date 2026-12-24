@@ -9,7 +9,11 @@
 #include "Engine/Blueprint.h"
 #include "Editor.h"
 #include "Engine/Engine.h"
+#include "DesktopPlatformModule.h"
+#include "Framework/Application/SlateApplication.h"
+#include "IDesktopPlatform.h"
 #include "Interfaces/IMainFrameModule.h"
+#include "Misc/App.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "FileHelpers.h"
 #include "Framework/Notifications/NotificationManager.h"
@@ -25,7 +29,16 @@
 #include "Styling/AppStyle.h"
 #include "ToolMenus.h"
 #include "Toolkits/AssetEditorToolkitMenuContext.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SComboBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SGridPanel.h"
 #include "Widgets/Notifications/SNotificationList.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "DwoConvertMenu"
@@ -47,6 +60,8 @@ namespace
 	int32 OwnerToken = 0;
 	FTSTicker::FDelegateHandle ResultTicker;
 	FDelegateHandle StartupHandle;
+	FDelegateHandle MainFrameHandle;
+	TWeakPtr<SNotificationItem> ResultItem;   // the last task's result: stays until the user closes it
 
 	FString ProjectDir() { return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()); }
 	FString DwookitBat() { return FPaths::Combine(ProjectDir(), TEXT("__dwookit.bat")); }
@@ -83,8 +98,9 @@ namespace
 		FString Module;
 		bool bRebased = false;   // the Blueprint's parent is that class now
 		bool bBackup = false;    // a rebase backup to restore from
+		bool bChangedSince = false; // rebased, and the Blueprint was changed after that (converting again would lose it)
 		FString Verdict;         // behaviour check: same, differs, ...
-		FString NativeReport, BehaviourReport, RebaseReport;
+		FString NativeReport, BehaviourReport, RebaseReport, RunReport;
 	};
 
 	FState ReadState(const UBlueprint* Blueprint)
@@ -129,7 +145,10 @@ namespace
 				S.Nodes = (*Cov)->GetIntegerField(TEXT("nodes"));
 				S.Migrated = (*Cov)->GetIntegerField(TEXT("migrated"));
 			}
-			S.NativeReport = FPaths::Combine(ProjectDir(), TEXT("Source"), S.Module, TEXT("DwoNative"), S.Name, S.Name + TEXT(".native.md"));
+			// where generate put it (native.json says since the class location became a choice); older: DwoNative/<Name>
+			FString Report;
+			S.NativeReport = Map->TryGetStringField(TEXT("report"), Report) ? FPaths::Combine(ProjectDir(), Report)
+				: FPaths::Combine(ProjectDir(), TEXT("Source"), S.Module, TEXT("DwoNative"), S.Name, S.Name + TEXT(".native.md"));
 		}
 		if (const UClass* Parent = Blueprint->ParentClass)
 		{
@@ -142,6 +161,19 @@ namespace
 		}
 		S.BehaviourReport = Base + TEXT(".behaviour.md");
 		S.RebaseReport = Base + TEXT(".rebase.json");
+		S.RunReport = Base + TEXT(".run.md");
+		if (S.bRebased)
+		{
+			// as convert run decides it without the hash of its last run: saved more than a little after the rebase
+			FString AssetFile;
+			if (FPackageName::TryConvertLongPackageNameToFilename(S.Entry, AssetFile, FPackageName::GetAssetPackageExtension()))
+			{
+				const FDateTime Asset = IFileManager::Get().GetTimeStamp(*AssetFile);
+				const FDateTime Rebase = IFileManager::Get().GetTimeStamp(*S.RebaseReport);
+				S.bChangedSince = Rebase != FDateTime::MinValue() && Asset > Rebase + FTimespan::FromSeconds(30);
+			}
+			S.bChangedSince |= Blueprint->GetPackage()->IsDirty();
+		}
 		return S;
 	}
 
@@ -162,9 +194,14 @@ namespace
 		{
 			return LOCTEXT("BlockNotGame", "프로젝트 Content 폴더의 블루프린트만 전환합니다.");
 		}
-		if (S.bRebased)
+		// converted before: converting again starts from the backup made before that conversion
+		if (S.bRebased && !S.bBackup)
 		{
-			return LOCTEXT("BlockRebased", "이미 전환한 블루프린트입니다. 다시 전환하려면 먼저 되돌리세요.");
+			return LOCTEXT("BlockRebasedNoBackup", "전환 전 백업이 없어 다시 전환할 수 없습니다.");
+		}
+		if (S.bRebased && S.bChangedSince)
+		{
+			return LOCTEXT("BlockChangedSince", "전환한 뒤 블루프린트를 고쳤습니다. 다시 전환하면 전환 전 백업에서 시작하므로 그 변경이 사라집니다. 지금 상태를 지키려면 그대로 두고, 백업으로 돌아가려면 전환 되돌리기를 쓰세요.");
 		}
 		if (NothingToMove(S))
 		{
@@ -249,7 +286,7 @@ namespace
 	 */
 	void StartTask(const FText& Title, const FText& Confirm, const TArray<TArray<FString>>& Steps, const FString& Report)
 	{
-		if (FMessageDialog::Open(EAppMsgType::OkCancel, Confirm, Title) != EAppReturnType::Ok)
+		if (!Confirm.IsEmpty() && FMessageDialog::Open(EAppMsgType::OkCancel, Confirm, Title) != EAppReturnType::Ok)
 		{
 			return;
 		}
@@ -312,25 +349,414 @@ namespace
 		}));
 	}
 
-	void Migrate(FState S)
+	// ------------------------------------------------------------------ where the C++ class goes (like an IDE's "new class")
+
+	/** The settings of one Blueprint's C++ class, kept in __dwookit/native/<Name>.options.json (convert run reads them). */
+	struct FLayout
 	{
-		const FString Verify = S.Name + TEXT(".behaviour.md");
-		StartTask(LOCTEXT("MigrateTitle", "C++로 전환"),
-			FText::Format(LOCTEXT("MigrateConfirm",
-				"{0}을(를) C++로 전환합니다.\n\n"
-				"에디터를 닫은 뒤 dwookit 창에서 차례로 진행하고, 끝나면 에디터를 다시 엽니다 (몇 분 걸립니다).\n"
-				"1. 블루프린트 분석과 C++ 생성 (Source/<모듈>/DwoNative, 필요하면 Build.cs에 모듈 추가. C++ 모듈이 없는 프로젝트는 모듈을 새로 만들고 .uproject에 등록)\n"
-				"2. C++ 빌드\n"
-				"3. 블루프린트를 생성한 C++ 클래스로 전환 (먼저 백업, 값이 하나라도 다르면 저장하지 않음)\n"
-				"4. 전환 전후 동작 비교\n\n"
-				"저장하지 않은 변경은 먼저 저장할지 묻습니다."), FText::FromString(S.Name)),
+		TArray<TSharedPtr<FString>> Modules;   // the project's runtime modules with a Build.cs
+		TMap<FString, bool> PublicPrivate;     // module -> keeps its code in Public and Private folders
+		FString Module, Dir, ClassName, FileName, Prefix, Parent;
+		bool bSplit = false;
+	};
+
+	FString OptionsFile(const FState& S) { return FPaths::Combine(NativeDir(), S.Name + TEXT(".options.json")); }
+
+	bool IsCppName(const FString& Name)
+	{
+		if (Name.IsEmpty() || FChar::IsDigit(Name[0]))
+		{
+			return false;
+		}
+		for (const TCHAR C : Name)
+		{
+			if (!(FChar::IsAlnum(C) && C < 128) && C != TEXT('_'))
 			{
-				{ TEXT("convert"), TEXT("generate"), S.Entry },
-				{ TEXT("compile") },
-				{ TEXT("convert"), TEXT("rebase"), S.Entry },
-				{ TEXT("convert"), TEXT("verify"), S.Entry, TEXT("--last") },
-			},
-			S.BehaviourReport);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The class name without its A/U prefix (the default file name), as convert generate does it. */
+	FString WithoutPrefix(const FString& ClassName, const FString& Prefix)
+	{
+		return ClassName.Len() > 1 && ClassName.StartsWith(Prefix, ESearchCase::CaseSensitive) && FChar::IsUpper(ClassName[1])
+			? ClassName.Mid(1) : ClassName;
+	}
+
+	FLayout ReadLayout(const UBlueprint* Blueprint, const FState& S)
+	{
+		FLayout L;
+		const UClass* Native = Blueprint->ParentClass;
+		while (Native && !Native->HasAnyClassFlags(CLASS_Native))
+		{
+			Native = Native->GetSuperClass();
+		}
+		L.Prefix = Native ? Native->GetPrefixCPP() : TEXT("U");
+		L.Parent = Native ? L.Prefix + Native->GetName() : FString();
+		FString NativeModule;
+		if (Native)
+		{
+			NativeModule = FPackageName::GetShortName(Native->GetOutermost()->GetName());   // /Script/Game -> Game
+		}
+		// the .uproject's runtime modules that have a Build.cs
+		if (TSharedPtr<FJsonObject> Project = ReadJson(FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath())))
+		{
+			const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
+			if (Project->TryGetArrayField(TEXT("Modules"), List))
+			{
+				for (const TSharedPtr<FJsonValue>& Value : *List)
+				{
+					const TSharedPtr<FJsonObject> M = Value->AsObject();
+					FString Name, Type;
+					if (!M || !M->TryGetStringField(TEXT("Name"), Name) || !M->TryGetStringField(TEXT("Type"), Type) || !Type.StartsWith(TEXT("Runtime")))
+					{
+						continue;
+					}
+					const FString Dir = FPaths::Combine(ProjectDir(), TEXT("Source"), Name);
+					if (!FPaths::FileExists(FPaths::Combine(Dir, Name + TEXT(".Build.cs"))))
+					{
+						continue;
+					}
+					// keeps its code in Public and Private: both folders, and no code of its own beside the Build.cs
+					TArray<FString> RootCode, RootSource;
+					IFileManager::Get().FindFiles(RootCode, *(Dir / TEXT("*.h")), true, false);
+					IFileManager::Get().FindFiles(RootSource, *(Dir / TEXT("*.cpp")), true, false);
+					L.Modules.Add(MakeShared<FString>(Name));
+					L.PublicPrivate.Add(Name, FPaths::DirectoryExists(Dir / TEXT("Public")) && FPaths::DirectoryExists(Dir / TEXT("Private"))
+						&& RootCode.IsEmpty() && RootSource.IsEmpty());
+				}
+			}
+		}
+		auto HasModule = [&L](const FString& Name) { return L.PublicPrivate.Contains(Name); };
+		bool bSavedSplit = false, bHasSplit = false;
+		if (TSharedPtr<FJsonObject> Saved = ReadJson(OptionsFile(S)))
+		{
+			Saved->TryGetStringField(TEXT("module"), L.Module);
+			Saved->TryGetStringField(TEXT("dir"), L.Dir);
+			Saved->TryGetStringField(TEXT("className"), L.ClassName);
+			Saved->TryGetStringField(TEXT("fileName"), L.FileName);
+			bHasSplit = Saved->TryGetBoolField(TEXT("split"), bSavedSplit);
+		}
+		if (L.ClassName.IsEmpty() && !S.Class.IsEmpty())
+		{
+			L.ClassName = S.Class;   // generated before: the same class again
+		}
+		if (L.ClassName.IsEmpty())
+		{
+			FString Base = S.Name;
+			for (const TCHAR* Kind : { TEXT("BP_"), TEXT("B_"), TEXT("WBP_"), TEXT("WB_"), TEXT("ABP_"), TEXT("AB_"), TEXT("BTT_"), TEXT("BTS_"), TEXT("BTD_"), TEXT("BPI_"), TEXT("UI_"), TEXT("W_") })
+			{
+				if (Base.StartsWith(Kind, ESearchCase::CaseSensitive)) { Base = Base.Mid(FCString::Strlen(Kind)); break; }
+			}
+			// a name that is not ASCII (Korean) is romanized by convert generate: left empty here, it picks the name
+			if (IsCppName(Base))
+			{
+				L.ClassName = L.Prefix + Base + TEXT("Base");
+			}
+		}
+		if (L.Module.IsEmpty() || !HasModule(L.Module))
+		{
+			L.Module = !S.Module.IsEmpty() && HasModule(S.Module) ? S.Module
+				: HasModule(NativeModule) ? NativeModule
+				: HasModule(FApp::GetProjectName()) ? FString(FApp::GetProjectName())
+				: L.Modules.Num() ? *L.Modules[0] : FString(FApp::GetProjectName());
+		}
+		if (L.Dir.IsEmpty())
+		{
+			L.Dir = TEXT("DwoNative/") + S.Name;
+		}
+		L.bSplit = bHasSplit ? bSavedSplit : L.PublicPrivate.FindRef(L.Module);
+		return L;
+	}
+
+	void SaveLayout(const FState& S, const FLayout& L)
+	{
+		TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("schema"), TEXT("dwoconvert.options/1"));
+		O->SetStringField(TEXT("module"), L.Module);
+		O->SetStringField(TEXT("dir"), L.Dir);
+		O->SetBoolField(TEXT("split"), L.bSplit);
+		O->SetStringField(TEXT("className"), L.ClassName);
+		O->SetStringField(TEXT("fileName"), L.FileName);
+		FString Text;
+		FJsonSerializer::Serialize(O, TJsonWriterFactory<>::Create(&Text));
+		IFileManager::Get().MakeDirectory(*NativeDir(), true);
+		FFileHelper::SaveStringToFile(Text, *OptionsFile(S), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	}
+
+	/** Where the header and the .cpp go with these settings (shown under the fields). */
+	void LayoutFiles(const FLayout& L, FString& Header, FString& Source)
+	{
+		const FString File = (L.FileName.IsEmpty() ? WithoutPrefix(L.ClassName.IsEmpty() ? TEXT("(자동)") : L.ClassName, L.Prefix) : L.FileName);
+		const FString Sub = L.Dir == TEXT(".") ? FString() : L.Dir + TEXT("/");
+		const FString Root = TEXT("Source/") + L.Module + TEXT("/");
+		Header = Root + (L.bSplit ? TEXT("Public/") : TEXT("")) + Sub + File + TEXT(".h");
+		Source = Root + (L.bSplit ? TEXT("Private/") : TEXT("")) + Sub + File + TEXT(".cpp");
+	}
+
+	/** What is wrong with the settings; empty when they can be used. */
+	FText LayoutProblem(const FLayout& L)
+	{
+		if (L.Modules.IsEmpty())
+		{
+			return FText::GetEmpty();   // a Blueprint-only project: convert run makes the module
+		}
+		if (!L.ClassName.IsEmpty() && !IsCppName(L.ClassName))
+		{
+			return LOCTEXT("BadClass", "클래스 이름은 영문자, 숫자, _만 씁니다 (숫자로 시작하지 않음).");
+		}
+		if (!L.FileName.IsEmpty() && !IsCppName(L.FileName))
+		{
+			return LOCTEXT("BadFile", "파일 이름은 영문자, 숫자, _만 씁니다 (확장자 없이).");
+		}
+		if (L.Dir.Contains(TEXT("..")) || L.Dir.Contains(TEXT(":")))
+		{
+			return LOCTEXT("BadDir", "폴더는 모듈 안의 폴더로 정합니다 (.. 없이).");
+		}
+		return FText::GetEmpty();
+	}
+
+	/**
+	 * The "C++로 전환" window: class name, file name, module, folder and the Public/Private split, then Start.
+	 * Returns false when it was cancelled.
+	 */
+	bool AskLayout(const FState& S, FLayout& L)
+	{
+		TSharedRef<FLayout> Edit = MakeShared<FLayout>(L);
+		TSharedRef<bool> bFileEdited = MakeShared<bool>(!L.FileName.IsEmpty());
+		TSharedRef<bool> bStart = MakeShared<bool>(false);
+		TSharedPtr<SWindow> Window;
+		TSharedPtr<SEditableTextBox> FileBox, DirBox;
+		TSharedPtr<SComboBox<TSharedPtr<FString>>> ModuleCombo;
+
+		auto Paths = [Edit]()
+		{
+			FString H, C;
+			LayoutFiles(*Edit, H, C);
+			return FText::FromString(H + TEXT("\n") + C);
+		};
+		auto Label = [](const FText& Text)
+		{
+			return SNew(SBox).Padding(FMargin(0, 4, 12, 4)).VAlign(VAlign_Center)[SNew(STextBlock).Text(Text)];
+		};
+		auto PickFolder = [Edit, &Window, &DirBox, &ModuleCombo]()
+		{
+			IDesktopPlatform* Desktop = FDesktopPlatformModule::Get();
+			if (!Desktop)
+			{
+				return FReply::Handled();
+			}
+			const FString Start = FPaths::Combine(ProjectDir(), TEXT("Source"), Edit->Module);
+			FString Picked;
+			const void* Parent = Window.IsValid() && Window->GetNativeWindow().IsValid() ? Window->GetNativeWindow()->GetOSWindowHandle() : nullptr;
+			if (!Desktop->OpenDirectoryDialog(Parent, LOCTEXT("PickFolder", "C++ 파일을 둘 폴더").ToString(), Start, Picked))
+			{
+				return FReply::Handled();
+			}
+			FString Rel = FPaths::ConvertRelativePathToFull(Picked);
+			FString SourceDir = FPaths::Combine(ProjectDir(), TEXT("Source/"));
+			FPaths::NormalizeDirectoryName(Rel);
+			if (!FPaths::MakePathRelativeTo(Rel, *SourceDir) || Rel.StartsWith(TEXT("..")))
+			{
+				FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("FolderOutside", "프로젝트 Source 폴더 안, C++ 모듈 안의 폴더를 고르세요."));
+				return FReply::Handled();
+			}
+			TArray<FString> Parts;
+			Rel.ParseIntoArray(Parts, TEXT("/"));
+			if (Parts.IsEmpty() || !Edit->PublicPrivate.Contains(Parts[0]))
+			{
+				FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("FolderNoModule", "C++ 모듈(Build.cs가 있는 폴더) 안의 폴더를 고르세요."));
+				return FReply::Handled();
+			}
+			Edit->Module = Parts[0];
+			Parts.RemoveAt(0);
+			Edit->bSplit = !Parts.IsEmpty() && (Parts[0] == TEXT("Public") || Parts[0] == TEXT("Private"));
+			if (Edit->bSplit)
+			{
+				Parts.RemoveAt(0);
+			}
+			Edit->Dir = Parts.IsEmpty() ? FString(TEXT(".")) : FString::Join(Parts, TEXT("/"));
+			for (const TSharedPtr<FString>& M : Edit->Modules)
+			{
+				if (*M == Edit->Module && ModuleCombo.IsValid()) { ModuleCombo->SetSelectedItem(M); }
+			}
+			if (DirBox.IsValid()) { DirBox->SetText(FText::FromString(Edit->Dir)); }
+			return FReply::Handled();
+		};
+
+		TSharedPtr<FString> Selected;
+		for (const TSharedPtr<FString>& M : Edit->Modules)
+		{
+			if (*M == Edit->Module) { Selected = M; }
+		}
+		TSharedRef<SGridPanel> Grid = SNew(SGridPanel).FillColumn(1, 1.f);
+		int32 Row = 0;
+		Grid->AddSlot(0, Row)[Label(LOCTEXT("ClassName", "클래스 이름"))];
+		Grid->AddSlot(1, Row++).Padding(2)
+		[
+			SNew(SEditableTextBox)
+			.Text(FText::FromString(Edit->ClassName))
+			.HintText(LOCTEXT("ClassHint", "비워 두면 블루프린트 이름으로 정합니다"))
+			.ToolTipText(FText::Format(LOCTEXT("ClassTip", "생성할 C++ 클래스 이름입니다. 부모: {0}. 접두어({1})는 빠지면 붙입니다."), FText::FromString(Edit->Parent), FText::FromString(Edit->Prefix)))
+			.OnTextChanged_Lambda([Edit, bFileEdited, &FileBox](const FText& T)
+			{
+				Edit->ClassName = T.ToString().TrimStartAndEnd();
+				if (!*bFileEdited && FileBox.IsValid())
+				{
+					FileBox->SetText(FText::FromString(Edit->ClassName.IsEmpty() ? FString() : WithoutPrefix(Edit->ClassName, Edit->Prefix)));
+					Edit->FileName.Empty();
+				}
+			})
+		];
+		Grid->AddSlot(0, Row)[Label(LOCTEXT("FileName", "파일 이름"))];
+		Grid->AddSlot(1, Row++).Padding(2)
+		[
+			SAssignNew(FileBox, SEditableTextBox)
+			.Text(FText::FromString(Edit->FileName.IsEmpty() ? (Edit->ClassName.IsEmpty() ? FString() : WithoutPrefix(Edit->ClassName, Edit->Prefix)) : Edit->FileName))
+			.HintText(LOCTEXT("FileHint", "클래스 이름에서 접두어를 뺀 이름"))
+			.ToolTipText(LOCTEXT("FileTip", "헤더(.h)와 소스(.cpp)의 파일 이름입니다. 확장자는 붙이지 않습니다."))
+			.OnTextChanged_Lambda([Edit, bFileEdited](const FText& T)
+			{
+				const FString File = T.ToString().TrimStartAndEnd();
+				const FString Auto = Edit->ClassName.IsEmpty() ? FString() : WithoutPrefix(Edit->ClassName, Edit->Prefix);
+				*bFileEdited = File != Auto;
+				Edit->FileName = *bFileEdited ? File : FString();
+			})
+		];
+		Grid->AddSlot(0, Row)[Label(LOCTEXT("Module", "모듈"))];
+		Grid->AddSlot(1, Row++).Padding(2)
+		[
+			SAssignNew(ModuleCombo, SComboBox<TSharedPtr<FString>>)
+			.OptionsSource(&Edit->Modules)
+			.InitiallySelectedItem(Selected)
+			.IsEnabled(Edit->Modules.Num() > 0)
+			.OnGenerateWidget_Lambda([](TSharedPtr<FString> M) { return SNew(STextBlock).Text(FText::FromString(*M)); })
+			.OnSelectionChanged_Lambda([Edit](TSharedPtr<FString> M, ESelectInfo::Type)
+			{
+				if (M.IsValid() && *M != Edit->Module)
+				{
+					Edit->Module = *M;
+					Edit->bSplit = Edit->PublicPrivate.FindRef(*M);
+				}
+			})
+			[
+				SNew(STextBlock).Text_Lambda([Edit]()
+				{
+					return Edit->Modules.IsEmpty() ? LOCTEXT("NoModule", "(C++ 모듈 없음: 전환할 때 만듭니다)") : FText::FromString(Edit->Module);
+				})
+			]
+		];
+		Grid->AddSlot(0, Row)[Label(LOCTEXT("Folder", "폴더"))];
+		Grid->AddSlot(1, Row++).Padding(2)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f)
+			[
+				SAssignNew(DirBox, SEditableTextBox)
+				.Text(FText::FromString(Edit->Dir))
+				.ToolTipText(LOCTEXT("DirTip", "모듈 안의 폴더입니다 (Public/Private로 나누면 그 아래). 모듈 바로 아래는 . 으로 적습니다."))
+				.OnTextChanged_Lambda([Edit](const FText& T)
+				{
+					FString Dir = T.ToString().TrimStartAndEnd().Replace(TEXT("\\"), TEXT("/"));
+					while (Dir.StartsWith(TEXT("/"))) { Dir.RightChopInline(1); }
+					while (Dir.EndsWith(TEXT("/"))) { Dir.LeftChopInline(1); }
+					Edit->Dir = Dir.IsEmpty() ? FString(TEXT(".")) : Dir;
+				})
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+			[
+				SNew(SButton).Text(LOCTEXT("Browse", "찾아보기...")).ToolTipText(LOCTEXT("BrowseTip", "모듈 안의 폴더를 고릅니다. Public이나 Private 아래를 고르면 나누어 둡니다."))
+				.OnClicked_Lambda(PickFolder)
+			]
+		];
+		Grid->AddSlot(1, Row++).Padding(2)
+		[
+			SNew(SCheckBox)
+			.IsChecked_Lambda([Edit]() { return Edit->bSplit ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([Edit](ECheckBoxState State) { Edit->bSplit = State == ECheckBoxState::Checked; })
+			.ToolTipText(LOCTEXT("SplitTip", "헤더는 모듈의 Public 폴더에, 소스는 Private 폴더에 둡니다."))
+			[
+				SNew(STextBlock).Text(LOCTEXT("Split", "Public/Private로 나누기"))
+			]
+		];
+		Grid->AddSlot(0, Row)[Label(LOCTEXT("Files", "만들 파일"))];
+		Grid->AddSlot(1, Row++).Padding(2, 6)
+		[
+			SNew(STextBlock).Text_Lambda(Paths).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+		];
+
+		Window = SNew(SWindow)
+			.Title(FText::Format(LOCTEXT("LayoutTitle", "C++로 전환: {0}"), FText::FromString(S.Name)))
+			.SizingRule(ESizingRule::Autosized)
+			.SupportsMinimize(false).SupportsMaximize(false)
+			[
+				SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder"))).Padding(16)
+				[
+					SNew(SBox).MinDesiredWidth(560.f)
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight()[Grid]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+						[
+							SNew(STextBlock).Text_Lambda([Edit]() { return LayoutProblem(*Edit); })
+							.ColorAndOpacity(FLinearColor(1.f, 0.35f, 0.3f))
+							.Visibility_Lambda([Edit]() { return LayoutProblem(*Edit).IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)
+						[
+							SNew(STextBlock).AutoWrapText(true)
+							.Text(LOCTEXT("RunInfo",
+								"C++ 생성, 빌드, 블루프린트 전환, 전환 전후 동작 비교를 한 번에 합니다. 동작이 다르면 다르게 나온 함수와 이벤트를 "
+								"블루프린트에 남기고 다시 시도해, 가장 같게 나온 결과로 끝냅니다.\n"
+								"진행하는 동안 에디터를 닫았다가 끝나면 다시 열고 결과를 알려 드립니다. 저장하지 않은 변경은 먼저 저장할지 묻습니다."))
+						]
+						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0, 14, 0, 0)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+							[
+								SNew(SButton).ButtonStyle(&FAppStyle::Get(), TEXT("PrimaryButton"))
+								.Text(LOCTEXT("Start", "전환"))
+								.IsEnabled_Lambda([Edit]() { return LayoutProblem(*Edit).IsEmpty(); })
+								.OnClicked_Lambda([bStart, &Window]() { *bStart = true; Window->RequestDestroyWindow(); return FReply::Handled(); })
+							]
+							+ SHorizontalBox::Slot().AutoWidth()
+							[
+								SNew(SButton).Text(LOCTEXT("Cancel", "취소"))
+								.OnClicked_Lambda([&Window]() { Window->RequestDestroyWindow(); return FReply::Handled(); })
+							]
+						]
+					]
+				]
+			];
+		TSharedPtr<SWindow> Parent = FModuleManager::LoadModuleChecked<IMainFrameModule>(TEXT("MainFrame")).GetParentWindow();
+		FSlateApplication::Get().AddModalWindow(Window.ToSharedRef(), Parent);
+		if (*bStart)
+		{
+			L = *Edit;
+		}
+		return *bStart;
+	}
+
+	/** "C++로 전환": the settings window, then one task: convert run (generate, build, rebase, compare, again until it behaves the same). */
+	void Migrate(TWeakObjectPtr<const UBlueprint> Weak, FState S)
+	{
+		const UBlueprint* Blueprint = Weak.Get();
+		if (!Blueprint)
+		{
+			return;
+		}
+		FLayout Layout = ReadLayout(Blueprint, S);
+		if (!AskLayout(S, Layout))
+		{
+			return;
+		}
+		SaveLayout(S, Layout);
+		StartTask(LOCTEXT("MigrateTitle", "C++로 전환"), FText::GetEmpty(),
+			{ { TEXT("convert"), TEXT("run"), S.Entry } },
+			S.RunReport);
 	}
 
 	void Verify(FState S)
@@ -384,18 +810,16 @@ namespace
 		}
 		TArray<TArray<FString>> Steps;
 		TArray<FString> Names;
-		for (const FState& S : Ready) { Steps.Add({ TEXT("convert"), TEXT("generate"), S.Entry }); Names.Add(S.Name); }
-		Steps.Add({ TEXT("compile") });
-		for (const FState& S : Ready) { Steps.Add({ TEXT("convert"), TEXT("rebase"), S.Entry }); }
-		for (const FState& S : Ready) { Steps.Add({ TEXT("convert"), TEXT("verify"), S.Entry, TEXT("--last") }); }
+		for (const FState& S : Ready) { Steps.Add({ TEXT("convert"), TEXT("run"), S.Entry }); Names.Add(S.Name); }
 		const FString Skip = Skipped.IsEmpty() ? FString() : TEXT("\n\n건너뜀:\n") + FString::Join(Skipped, TEXT("\n"));
 		StartTask(LOCTEXT("MigrateManyTitle", "C++로 전환 (여러 블루프린트)"),
 			FText::Format(LOCTEXT("MigrateManyConfirm",
 				"블루프린트 {0}개를 C++로 전환합니다: {1}\n\n"
-				"에디터를 닫은 뒤 블루프린트마다 C++를 생성하고, 한 번 빌드하고, 블루프린트마다 전환과 동작 비교를 한 뒤 에디터를 다시 엽니다.\n"
-				"한 단계가 실패하면 거기서 멈춥니다 (마지막 작업 기록에 남음).{2}"),
+				"블루프린트마다 C++ 생성, 빌드, 전환, 전환 전후 동작 비교를 하고, 동작이 다르면 다르게 나온 부분을 블루프린트에 남겨 다시 시도합니다. "
+				"위치와 이름은 블루프린트마다 저장한 설정(없으면 기본값)을 씁니다.\n"
+				"진행하는 동안 에디터를 닫았다가 끝나면 다시 엽니다. 하나가 전환되지 않으면 거기서 멈춥니다 (마지막 작업 기록에 남음).{2}"),
 				Ready.Num(), FText::FromString(FString::Join(Names, TEXT(", "))), FText::FromString(Skip)),
-			Steps, Ready.Num() == 1 ? Ready[0].BehaviourReport : FString());
+			Steps, Ready.Num() == 1 ? Ready[0].RunReport : FString());
 	}
 
 	void FillAssetEntry(FToolMenuSection& Section)
@@ -417,8 +841,8 @@ namespace
 		Section.AddMenuEntry(TEXT("DwoConvertSelected"),
 			Assets.Num() == 1 ? LOCTEXT("MigrateOne", "C++로 전환 (DwoConvert)...")
 				: FText::Format(LOCTEXT("MigrateMany", "C++로 전환 (DwoConvert, {0}개)..."), Assets.Num()),
-			LOCTEXT("MigrateSelectedTip", "에디터를 닫고 고른 블루프린트마다 C++ 생성, 한 번 빌드, 전환, 전환 전후 동작 비교를 한 뒤 에디터를 다시 엽니다. 이미 전환한 것은 건너뜁니다.\n"
-				"__dwookit.bat convert generate · compile · convert rebase · convert verify"),
+			LOCTEXT("MigrateSelectedTip", "고른 블루프린트마다 C++ 생성, 빌드, 전환, 전환 전후 동작 비교를 동작이 같아질 때까지 하고 결과를 알려 줍니다. 진행하는 동안 에디터를 닫았다가 다시 엽니다.\n"
+				"__dwookit.bat convert run"),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Convert")),
 			FUIAction(FExecuteAction::CreateLambda([Assets]() { MigrateSelected(Assets); })));
 	}
@@ -469,12 +893,14 @@ namespace
 		Section.AddEntry(FToolMenuEntry::InitWidget(TEXT("DwoConvertState"),
 			SNew(STextBlock).Text(StateText(S)).ColorAndOpacity(FSlateColor::UseSubduedForeground()), FText::GetEmpty(), false, false));
 
+		const TWeakObjectPtr<const UBlueprint> Weak(Blueprint);
 		Section.AddMenuEntry(TEXT("DwoConvertMigrate"),
-			S.bGenerated && !S.bRebased ? LOCTEXT("MigrateAgain", "C++로 전환 (다시 생성)...") : LOCTEXT("Migrate", "C++로 전환..."),
-			TipWith(LOCTEXT("MigrateTip", "에디터를 닫고 C++ 생성, 빌드, 블루프린트 전환, 전환 전후 동작 비교를 차례로 한 뒤 에디터를 다시 엽니다.\n"
-				"__dwookit.bat convert generate · compile · convert rebase · convert verify"), MigrateWhy),
+			S.bRebased ? LOCTEXT("MigrateAgain", "C++로 다시 전환...") : LOCTEXT("Migrate", "C++로 전환..."),
+			TipWith(LOCTEXT("MigrateTip", "클래스 이름, 파일 이름, 위치를 정하고 C++ 생성, 빌드, 전환, 전환 전후 동작 비교를 한 번에 합니다. "
+				"동작이 다르면 다르게 나온 부분을 블루프린트에 남겨 다시 시도하고, 가장 같게 나온 결과를 알려 줍니다. 진행하는 동안 에디터를 닫았다가 다시 엽니다.\n"
+				"__dwookit.bat convert run"), MigrateWhy),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Convert")),
-			FUIAction(FExecuteAction::CreateLambda([S]() { Migrate(S); }),
+			FUIAction(FExecuteAction::CreateLambda([Weak, S]() { Migrate(Weak, S); }),
 				FCanExecuteAction::CreateLambda([bCanMigrate]() { return bCanMigrate; })));
 
 		Section.AddMenuEntry(TEXT("DwoConvertVerify"),
@@ -505,8 +931,9 @@ namespace
 						FUIAction(FExecuteAction::CreateLambda([File]() { OpenFile(File); }),
 							FCanExecuteAction::CreateLambda([File]() { return FPaths::FileExists(File); })));
 				};
+				Add(TEXT("Run"), LOCTEXT("RunReport", "전환 결과"), S.RunReport);
 				Add(TEXT("Native"), LOCTEXT("NativeReport", "C++ 생성 보고서"), S.NativeReport);
-				Add(TEXT("Rebase"), LOCTEXT("RebaseReport", "전환 결과 (값 비교)"), S.RebaseReport);
+				Add(TEXT("Rebase"), LOCTEXT("RebaseReport", "전환 값 비교"), S.RebaseReport);
 				Add(TEXT("Behaviour"), LOCTEXT("BehaviourReport", "동작 비교 보고서"), S.BehaviourReport);
 				const FString Last = FPaths::FileExists(ResultFile()) ? ResultFile() : ShownResultFile();
 				Add(TEXT("LastTask"), LOCTEXT("LastTask", "마지막 작업 기록"), Last);
@@ -530,19 +957,40 @@ namespace
 		FNotificationInfo Info(bOk
 			? FText::Format(LOCTEXT("TaskDone", "dwookit: {0} 완료"), FText::FromString(Title))
 			: FText::Format(LOCTEXT("TaskFailed", "dwookit: {0} 실패 ({1})"), FText::FromString(Title), FText::FromString(Failed)));
-		Info.bFireAndForget = true;
-		Info.ExpireDuration = 20.f;
+		// convert run says in one line how it ended (converted, behaves the same or how many values differ, or why not)
+		if (Report.EndsWith(TEXT(".run.md")))
+		{
+			if (TSharedPtr<FJsonObject> Run = ReadJson(Report.LeftChop(3) + TEXT(".json")))
+			{
+				Info.SubText = FText::FromString(Run->GetStringField(TEXT("summary")));
+			}
+		}
+		// the editor takes a while to open again and the user may be looking elsewhere: the result stays until closed
+		Info.bFireAndForget = false;
 		Info.bUseSuccessFailIcons = true;
-		const FString Open = bOk && FPaths::FileExists(Report) ? Report : Log;
+		Info.ButtonDetails.Add(FNotificationButtonInfo(LOCTEXT("CloseResult", "닫기"), FText(),
+			FSimpleDelegate::CreateLambda([]() { if (TSharedPtr<SNotificationItem> Shown = ResultItem.Pin()) { Shown->ExpireAndFadeout(); } }),
+			bOk ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail));
+		const FString Open = FPaths::FileExists(Report) && (bOk || Report.EndsWith(TEXT(".run.md"))) ? Report : Log;
 		if (!Open.IsEmpty())
 		{
 			Info.Hyperlink = FSimpleDelegate::CreateLambda([Open]() { OpenFile(Open); });
-			Info.HyperlinkText = bOk && Open == Report ? LOCTEXT("OpenReport", "보고서 열기") : LOCTEXT("OpenLog", "기록 열기");
+			Info.HyperlinkText = Open == Report ? LOCTEXT("OpenReport", "보고서 열기") : LOCTEXT("OpenLog", "기록 열기");
 		}
 		if (TSharedPtr<SNotificationItem> Item = FSlateNotificationManager::Get().AddNotification(Info))
 		{
 			Item->SetCompletionState(bOk ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail);
+			ResultItem = Item;
 		}
+	}
+
+	void ShowLastResultSoon(float Delay)
+	{
+		ResultTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float)
+		{
+			ShowLastResult();
+			return false;
+		}), Delay);
 	}
 
 	void RegisterMenus()
@@ -574,12 +1022,17 @@ namespace
 			Assets->FindOrAddSection(TEXT("GetAssetActions")).AddDynamicEntry(TEXT("DwoConvertSelected"),
 				FNewToolMenuSectionDelegate::CreateStatic(&FillAssetEntry));
 		}
-		// the result of a task that ran while the editor was closed: shown once the editor is up
-		ResultTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float)
+		// the result of a task that ran while the editor was closed: shown once the editor's window is up (menus are
+		// registered while it still loads, and a notification then is gone before anyone sees it)
+		IMainFrameModule& MainFrame = FModuleManager::LoadModuleChecked<IMainFrameModule>(TEXT("MainFrame"));
+		if (MainFrame.IsWindowInitialized())
 		{
-			ShowLastResult();
-			return false;
-		}), 3.f);
+			ShowLastResultSoon(2.f);
+		}
+		else
+		{
+			MainFrameHandle = MainFrame.OnMainFrameCreationFinished().AddLambda([](TSharedPtr<SWindow>, bool) { ShowLastResultSoon(3.f); });
+		}
 	}
 }
 
@@ -591,6 +1044,10 @@ void Register()
 void Unregister()
 {
 	FTSTicker::GetCoreTicker().RemoveTicker(ResultTicker);
+	if (IMainFrameModule* MainFrame = FModuleManager::GetModulePtr<IMainFrameModule>(TEXT("MainFrame")))
+	{
+		MainFrame->OnMainFrameCreationFinished().Remove(MainFrameHandle);
+	}
 	if (UObjectInitialized() && UToolMenus::TryGet())
 	{
 		UToolMenus::UnRegisterStartupCallback(StartupHandle);

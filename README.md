@@ -6,7 +6,7 @@
 |---|---|---|
 | **DwoLens** | 분석·검증·로그 검사: 아키텍처 리포트(`analyze`), 검증(`verify`), 로그(`logs`), 맵 스모크(`smoke`), 성능(`perf`), 콘텐츠 용량(`sizes`), Insights 트레이스(`trace`), **실행 중 관찰**(실행 중인 게임의 상태를 실시간으로 봄). 설치·업데이트·제거가 한 번에 이뤄집니다 | `Plugins/__DwoLensInspector` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴), `Plugins/__DwoStateMonitor` (실행 중 관찰용 런타임 플러그인, 숨김, 기본은 에디터·PIE 전용) |
 | **DwoCanvas** | 디자인 파일(`*.dwocanvas.json`)을 UMG 위젯 블루프린트로 가져오는 플러그인 | `Plugins/__DwoCanvas`, `Plugins/__DwoCanvasRuntime` (숨김) |
-| **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고(`convert plan`·`generate`·`rebase`), 전환 전후 동작을 비교(`convert verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), `Source/<모듈>/DwoNative/`, `<모듈>.Build.cs`. 블루프린트 전용 프로젝트는 C++ 모듈(`Source/`, `.uproject`의 `Modules`)을 새로 만듦 |
+| **DwoConvert** | 블루프린트를 C++ 기반 클래스로 옮기고 전환 전후 동작을 비교합니다. `convert run` 한 번이 생성·빌드·전환·비교를 하고, 동작이 다르면 다르게 나온 부분을 블루프린트에 남겨 다시 시도합니다(단계별 명령은 `convert plan`·`generate`·`rebase`·`verify`, `--net`은 리슨 서버 + 클라이언트). DwoLens의 블루프린트 export가 필요 | `Plugins/__DwoConvert` (숨김, 미리 빌드한 소스 플러그인, 에디터 전용. 블루프린트 편집기 툴바에 dwookit 메뉴). **프로젝트를 바꿈**: 전환한 블루프린트(백업 후), 고른 모듈 폴더의 C++(기본 `Source/<모듈>/DwoNative/`), `<모듈>.Build.cs`. 블루프린트 전용 프로젝트는 C++ 모듈(`Source/`, `.uproject`의 `Modules`)을 새로 만듦 |
 | **DwoAssist** | 블루프린트의 모든 그래프를 정리하거나, 정리 안 된 그래프를 찾음(바꾸지 않음). 블루프린트 편집기의 dwookit 메뉴, 콘텐츠 브라우저 우클릭(여러 개), 에디터 콘솔 `DwoAssist.Format`·`DwoAssist.Check` | `Plugins/__DwoAssist` (숨김, 에디터 전용), 프로젝트·엔진에 Blueprint Assist가 없으면 `Plugins/__BlueprintAssist` (숨김). **프로젝트를 바꿈**: 정리를 실행한 블루프린트(저장) |
 | **DwoBridge** | AI 에이전트(Claude Code, Copilot, Codex, Gemini CLI)가 MCP 도구로 이 프로젝트의 dwookit 결과(`dwookit_status`, DwoLens가 있으면 블루프린트 조회 `bp_*`)와 **열린 언리얼 에디터**(상태, 에셋, 레벨 액터, 속성 값, 출력 로그)를 읽게 하는 서버. 사용자가 편집을 허용하면 속성 값·액터·컴파일·PIE를 바꿈(바꿀 때마다 되돌릴 수 있음, 저장은 `save` 때만) | `Plugins/__DwoBridge` (숨김, 에디터 전용, 127.0.0.1에서만 들음). 에이전트 등록은 그 에이전트의 사용자 설정 |
 | **DwoBuilder** | C++ 컴파일(`compile`)·패키지 빌드(`package`)를 바로 실행하고, push·merge·커밋 때 컴파일 → DwoLens 검사 → 패키지 빌드를 자동 실행 (Jenkins, 폐쇄망 지원) | 설치하면 Jenkins 작업과 `.git/hooks` (Jenkins 자체는 PC에 하나). 컴파일·패키지만 쓸 때는 설치 불필요 |
@@ -539,8 +539,9 @@ __dwookit.bat live off | status | rebuild
 ### 창 (도구 › DwoConvert)
 
 - **목록**: DwoLens가 내보낸 블루프린트마다 옮길 노드 수(`__dwookit/convert/coverage.json`), 상태(분석만 · C++ 생성됨 · 미리 확인 통과 · 전환됨 · 동작 같음/다름 · 전환 실패 · 되돌림, `__dwookit/native/*.native.json`·`*.rebase.json`·`*.behaviour.json`), C++ 클래스, 블루프린트에 남는 것. 전체 · 옮길 수 있음 · 진행 중으로 거르고 이름으로 찾습니다.
-- **단계** (오른쪽, 고른 블루프린트): 옮길 것 보기(`convert plan`), C++ 생성(`convert generate`), 컴파일 후 전환(`compile` → `convert rebase` → `convert verify`), 미리 확인(`convert rebase --dry-run`), 동작 비교(`convert verify --last`), 되돌리기(`convert restore`).
-- **결과 파일**: C++ 생성 보고서(`Source/<모듈>/DwoNative/<이름>/<이름>.native.md`), 전환 결과(`*.rebase.json`), 동작 비교 보고서(`*.behaviour.md`).
+- **C++로 전환** (오른쪽, 고른 블루프린트): IDE의 새 클래스 창처럼 클래스 이름, 파일 이름, 모듈, 폴더(직접 적거나 폴더 아이콘으로 고름), Public/Private로 나누기를 정하고, 만들 헤더와 소스 경로를 미리 봅니다(`convert options --json`으로 읽음). **C++로 전환** 버튼이 `convert run`을 실행합니다. 에디터가 열려 있으면 닫았다가(저장할지 물음) 끝나면 다시 엽니다. 이미 전환한 블루프린트는 **C++로 다시 전환**이 됩니다. 마지막 결과 한 줄(`<이름>.run.json`의 요약)을 보여 줍니다. **되돌리기**(`convert restore`)는 그대로 있습니다.
+- **단계별 실행** (접힘): 옮길 것 보기(`convert plan`), C++ 생성(`convert generate`, 위 설정대로), 컴파일 후 전환(`compile` → `convert rebase` → `convert verify`), 미리 확인(`convert rebase --dry-run`), 동작 비교(`convert verify --last`).
+- **결과 파일**: 전환 결과(`<이름>.run.md`), C++ 생성 보고서(`.cpp` 옆의 `<이름>.native.md`), 전환 값 비교(`*.rebase.json`), 동작 비교 보고서(`*.behaviour.md`).
 - 왼쪽: 블루프린트 다시 분석(`bp export --all`, 옮길 노드 수를 다시 셈), C++ 컴파일.
 
 ### 에디터 메뉴
@@ -550,19 +551,48 @@ __dwookit.bat live off | status | rebuild
 | 항목 | 하는 일 |
 |---|---|
 | (상태 줄) | 결과 파일로 본 이 블루프린트의 상태: 분석 전, 옮길 노드 수, C++ 생성됨, 전환됨·동작 비교 결과 |
-| (콘텐츠 브라우저) C++로 전환 (DwoConvert, N개)... | 블루프린트 여러 개를 골라 우클릭: 전환할 수 있는 것마다 `convert generate`, 한 번의 `compile`, 각각 `convert rebase`·`convert verify --last` (전환할 수 없는 것은 이유와 함께 건너뜀) |
-| C++로 전환... | 에디터를 닫고 `convert generate` → `compile` → `convert rebase` → `convert verify --last`를 차례로 실행한 뒤 에디터를 다시 엽니다 |
+| (콘텐츠 브라우저) C++로 전환 (DwoConvert, N개)... | 블루프린트 여러 개를 골라 우클릭: 전환할 수 있는 것마다 저장한 설정(없으면 기본값)으로 `convert run` (전환할 수 없는 것은 이유와 함께 건너뜀) |
+| C++로 전환... (전환한 뒤에는 C++로 다시 전환...) | 클래스 이름, 파일 이름, 모듈, 폴더(찾아보기), Public/Private로 나누기를 정하는 창을 연 뒤(설정은 `__dwookit/native/<이름>.options.json`에 저장), 에디터를 닫고 `convert run`을 실행하고 다시 엽니다. 알림에 결과 한 줄이 나옵니다. 전환한 뒤 블루프린트를 고쳤으면 다시 전환하지 않습니다(전환 전 백업에서 시작하므로 그 변경이 사라짐) |
 | 동작 비교... | 에디터를 닫고 `convert verify --last`(지난번과 같은 조건) 후 다시 엽니다 |
 | 전환 되돌리기... | 에디터를 닫고 `convert restore` 후 다시 엽니다 (생성한 C++는 남음) |
-| 결과 파일 | C++ 생성 보고서, 전환 결과(값 비교), 동작 비교 보고서, 마지막 작업 기록 |
+| 결과 파일 | 전환 결과, C++ 생성 보고서, 전환 값 비교, 동작 비교 보고서, 마지막 작업 기록 |
 
-C++를 새로 만들면 빌드와 에디터 재시작이 필요하므로, 에디터를 닫아야 하는 단계는 메뉴가 작업 파일(`__dwookit/data/editor-task.json`)을 쓰고 별도 창에서 `__dwookit.bat editor-task`를 실행합니다. 이 명령은 에디터가 닫히기를 기다렸다가 단계를 실행하고(실패하면 그 단계에서 멈춤), 결과를 `editor-task.result.json`에 남긴 뒤 에디터를 다시 엽니다. 다시 열린 에디터는 결과를 알림으로 보여 주고 보고서를 열 수 있게 합니다. 시작하기 전에 저장하지 않은 변경을 저장할지 묻습니다.
+C++를 새로 만들면 빌드와 에디터 재시작이 필요하므로, 에디터를 닫아야 하는 단계는 메뉴가 작업 파일(`__dwookit/data/editor-task.json`)을 쓰고 별도 창에서 `__dwookit.bat editor-task`를 실행합니다. 이 명령은 에디터가 닫히기를 기다렸다가 단계를 실행하고(실패하면 그 단계에서 멈춤), 결과를 `editor-task.result.json`에 남긴 뒤 에디터를 다시 엽니다. 다시 열린 에디터는 창이 뜬 뒤 결과를 알림으로 보여 주고(닫기를 누를 때까지 남음) 보고서를 열 수 있게 합니다. 시작하기 전에 저장하지 않은 변경을 저장할지 묻습니다.
 
 블루프린트(액터·컴포넌트, 위젯, 애니메이션 블루프린트)의 구성 요소, 값, 노드 로직을 C++ 부모 클래스로 옮기고, 원래 블루프린트를 그 클래스를 상속하도록 바꿉니다(rebase). 에셋, 참조, 레벨에 놓인 인스턴스, 옮기지 못한 로직은 블루프린트에 그대로 남아 계속 동작합니다.
 
 **블루프린트 전용 프로젝트**: C++ 모듈이 없으면 `convert generate`가 에디터의 "새 C++ 클래스"와 같은 모듈을 만듭니다. 만드는 것은 `Source/<프로젝트>.Target.cs`, `Source/<프로젝트>Editor.Target.cs`, `Source/<프로젝트>/`(Build.cs, 모듈 파일), `.uproject`의 `Modules` 항목입니다. `.uproject`는 먼저 `__dwookit/native/backup/<시각>-module/`에 백업하고, 이미 있는 파일은 그대로 둡니다. 빈 모듈은 바로 빌드하므로(1분 안팎) 컴파일 전에 다른 블루프린트도 이어서 생성할 수 있습니다. 이때부터 C++ 프로젝트가 되어 에디터를 열기 전에 빌드(`compile`)해야 합니다. 프로젝트 이름이 모듈 이름이 될 수 없으면(`-` 등) `--module <이름>`으로 정합니다. `convert restore`는 이 모듈을 지우지 않습니다.
 
+### 한 번에 전환 (`convert run`)
+
+창의 **C++로 전환**과 에디터 메뉴가 쓰는 명령입니다. 사용자는 이것 하나만 실행하면 됩니다.
+
+1. 이미 전환한 블루프린트면 전환 전 백업에서 다시 시작합니다. 전환한 뒤 블루프린트가 바뀌었으면(마지막 `convert run`이 기록한 해시, 없으면 시각으로 판단) 그 변경이 사라지므로 멈추고 이유를 알립니다.
+2. 블루프린트를 한 번 내보낸 뒤 회차마다 `convert generate` → `compile` → `convert rebase` → `convert verify --last`를 실행합니다. RPC(복제되는 커스텀 이벤트)가 있으면 `--net`도 붙입니다.
+3. 동작이 다르면 블루프린트를 되돌리고, 다르게 나온 값을 설정하거나 쓰는 함수·이벤트를 블루프린트에 남긴 채(`convert_native.py culprits`, `generate --keep`) 다시 시도합니다. 빌드 오류면 오류가 난 함수를 남깁니다. 다른 값이 어느 부분인지 모르면 큰 쪽 절반을 남겨 봅니다. `--rounds N`(기본 4)회까지 합니다. 블루프린트에 남겨도 차이가 줄지 않으면 그 차이는 옮긴 코드 때문이 아니므로 더 시도하지 않습니다.
+4. 동작이 같은 회차에서 끝내고, 끝까지 다르면 차이가 가장 적은 회차(같으면 더 많이 옮긴 회차)로 다시 만들고 다시 비교해 끝냅니다. 전환하지 못하면 블루프린트를 전환 전 상태로 두고, 빌드되지 않는 C++는 지워 프로젝트가 전처럼 빌드되게 합니다.
+5. 결과는 `__dwookit/native/<이름>.run.json`·`.run.md`(한국어 요약, 회차마다 블루프린트에 남긴 것·결과·차이 수·옮긴 노드)입니다.
+
+`--close-editor`를 주면 프로젝트를 연 에디터를 닫고(저장할지 물음) 끝나면 다시 엽니다(창이 이렇게 실행). 없이 에디터가 열려 있으면 이유를 알리고 멈춥니다.
+
+### 생성 위치와 이름 (`convert options`)
+
+IDE의 새 클래스 창처럼 정합니다. `convert run`과 `convert generate`가 받고, 블루프린트마다 `__dwookit/native/<이름>.options.json`에 저장해 다음에도 씁니다.
+
+| 옵션 | 뜻 |
+|---|---|
+| `--module <모듈>` | 클래스를 넣을 런타임 모듈(Build.cs가 있는 것). 기본은 블루프린트의 C++ 부모가 있는 모듈 |
+| `--dir <폴더>` | 모듈 안의 폴더(기본 `DwoNative/<이름>`, 모듈 바로 아래는 `.`). 모듈 안의 전체 경로를 주면 모듈과 Public/Private도 거기서 읽음 |
+| `--split` / `--no-split` | 헤더는 `Public/<폴더>`, 소스는 `Private/<폴더>`에 둠. 기본은 모듈이 그렇게 되어 있을 때(Public·Private가 있고 모듈 바로 아래 코드가 없음) |
+| `--class-name <이름>` | C++ 클래스 이름. 접두어(A, U)가 빠지면 붙임 |
+| `--file-name <이름>` | 헤더와 소스 파일 이름(기본: 클래스 이름에서 접두어를 뺀 것) |
+
+dwookit가 만들지 않은 파일은 덮어쓰지 않고, 프로젝트에 이미 있는 클래스 이름은 쓰지 않습니다. 위치나 이름을 바꾸면 dwookit가 전에 만든 파일만 지우고 빈 폴더를 정리합니다. 생성한 위치는 `native.json`의 `header`·`source`·`report`에 남습니다. `convert options <bp>`는 지금 설정과 만들 파일을 보여 주고(옵션을 주면 저장), `--json`은 창이 읽습니다.
+
 ```bat
+__dwookit.bat convert run      /Game/Props/BP_JumpPad        :: 생성·빌드·전환·동작 비교를 같아질 때까지 (위치는 저장한 설정 또는 기본값)
+__dwookit.bat convert run      /Game/Props/BP_JumpPad --dir Props --split --class-name JumpPadNative   :: Public/Props, Private/Props에 AJumpPadNative
+__dwookit.bat convert options  /Game/Props/BP_JumpPad        :: 지금 설정과 만들 헤더·소스 경로
 __dwookit.bat convert plan     /Game/Props/BP_JumpPad        :: 무엇이 C++로 가고 무엇이 왜 남는지
 __dwookit.bat convert generate /Game/Props/BP_JumpPad        :: Source\<모듈>\DwoNative\BP_JumpPad\ + Build.cs 모듈 추가(백업)
 __dwookit.bat compile                                        :: 에디터 대상 빌드 (에디터 닫고)
@@ -577,7 +607,8 @@ __dwookit.bat convert restore  /Game/Props/BP_JumpPad        :: 마지막 백업
 
 정확도 원칙:
 - **정확하거나, 옮기지 않거나**: 함수·이벤트는 안의 노드가 모두 같은 의미의 C++로 바뀔 때만 옮깁니다. 노드 하나라도 모르면 그 함수 전체가 블루프린트에 남고, 리포트(`<이름>.native.md`)에 이유와 노드를 적습니다.
-- **같은 이름**: 변수와 컴포넌트는 블루프린트 이름 그대로 C++ 멤버가 됩니다(참조, 레벨 인스턴스, 저장된 값이 그대로 연결). 식별자가 될 수 없는 이름(공백 등)은 바꾼 이름과 원래 이름(DisplayName)을 기록합니다.
+- **같은 이름**: 변수, 컴포넌트, 함수, 이벤트는 블루프린트 이름 그대로 C++ 멤버가 됩니다(참조, 레벨 인스턴스, 저장된 값이 그대로 연결). C++ 이름이 될 수 없는 이름은 바꾸고 원래 이름을 DisplayName으로 남깁니다: 공백은 붙이고, 한글은 로마자로 적습니다(UHT는 ASCII 이름만 받음: `체력` → `Cheryeok`, `최대 체력` → `ChoedaeCheryeok`). 바꾼 이름이 겹치면 2, 3을 붙입니다.
+- **노드 값의 이름**: 이벤트 그래프의 임시 값과 노드 상태(For Loop의 인덱스, Gate, DoOnce 등)는 노드와 핀 이름으로 짓습니다(`SetPercent_Target`, `CreateWidget_ReturnValue`, `InputAction_Jump_Pressed`, `LoopIndex`, `bDoOnceDone`). 노드 ID(`Tmp_052993C9_ReturnValue` 같은 것)는 쓰지 않고, 블루프린트 이름과 겹치지 않게 합니다. 어느 노드에서 온 이름인지는 `<이름>.native.md`의 "Names of node values and node state" 표에 있습니다. 코드가 쓰는 에셋은 에셋 이름(`UI_LifeBar`, `IA_Move`)으로 짓습니다.
 - **블루프린트 의미 그대로**: 대상이 None인 호출은 건너뛰고 출력은 기본값(블루프린트와 같음, C++에서 크래시 없음). 이벤트 그래프의 임시 값은 멤버로(블루프린트의 지속 프레임), 순수 노드는 사용할 때마다 다시 계산, 리터럴은 블루프린트 컴파일러와 같은 방식으로 해석(`FDefaultValueHelper` 다음 `ImportText`), 엔진 이벤트는 엔진이 부르는 순서에 맞춘 네이티브 오버라이드(`BeginPlay`, `Tick`, `NativeConstruct`, `NativeUpdateAnimation` …).
 - **정확한 시그니처**: 내보내기(`bp export`)가 호출하는 함수마다 C++ 매개변수 타입·순서·접근 수준, 헤더 경로, 열거형 C++ 표기를 기록하므로 추측하지 않습니다. 블루프린트 전용(CustomThunk, BlueprintInternalUseOnly) 함수는 옮기지 않습니다. 부모의 private 멤버는 알려진 getter로(`CharacterMovement` → `GetCharacterMovement()`), 없으면 블루프린트처럼 리플렉션으로 읽습니다(`AllowPrivateAccess`).
 - **값은 블루프린트에**: 컴포넌트 템플릿 값, 에셋 참조, 변수 기본값은 블루프린트의 기본값으로 남깁니다(rebase가 옮기고 검증). C++ 초기값은 단순한 값만 같은 값으로 적습니다. 코드가 쓰는 에셋은 숨은 UPROPERTY로 만들어 하드 참조(쿠킹 포함)를 유지합니다.
@@ -601,7 +632,7 @@ __dwookit.bat convert restore  /Game/Props/BP_JumpPad        :: 마지막 백업
 - 비교: 숫자는 부동소수 오차(1e-3)까지 같으면 같음으로 봅니다. 스폰마다 바뀌는 GUID와 임시 월드 이름은 제외하고, C++에만 있는 멤버는 따로 나열합니다. 결과는 `__dwookit/native/<이름>.behaviour.md`.
 - 같은 원본을 두 번 돌린 결과가 같음(결정적)을 확인했습니다. 생성된 C++에 일부러 넣은 오류(발사 속도 절반)는 바로 "다름"으로 잡힙니다.
 - `--call 함수@프레임[@인자...]`: 부모 C++가 게임 중에 부르는 이벤트(BlueprintImplementableEvent, 인터페이스 이벤트 등)를 실행합니다. 인자는 매개변수 순서대로 텍스트로(쉼표가 든 값은 따옴표로), 나머지는 기본값. 예: `--call SetLifePercentage@5@0.35`. `자식.이름`은 대상이 가진 위젯·컴포넌트의 함수나 이벤트 디스패처를 그 자식이 부르듯 실행합니다(버튼 누름, 자식 위젯의 디스패처). 예: `--call "Btn_Jump.OnPressed@10" --call "Thumbstick_Move.Stick Input@5@(X=1.0,Y=0.5)"`. `--probe-offset X:Y:Z`: 프로브가 떨어질 위치.
-- `--net`: 네트워크 검사. 에디터가 PIE로 리슨 서버 하나와 클라이언트 하나를 띄우고(창 없음, null RHI, 한 번에 몇 분), 서버에서 액터를 스폰해 복제하고 클라이언트 컨트롤러가 소유하게 합니다(그래야 클라이언트가 Server 함수를 부를 수 있음). `--call client:함수@프레임` / `server:함수@프레임`으로 어느 쪽 사본이 부를지 정하고, 양쪽 사본을 모두 기록해 비교합니다. Server는 서버에서, Client는 소유 클라이언트에서, Multicast는 양쪽에서 실행되는지까지 확인됩니다. 예: `__dwookit.bat convert verify /Game/BP_X --net --call "client:ServerAdd@5@10" --call "server:MulticastPing@25"`.
+- `--net`: 네트워크 검사. 에디터가 PIE로 리슨 서버 하나와 클라이언트 하나를 띄우고(창 없음, null RHI, 한 번에 몇 분), 서버에서 액터를 스폰해 복제하고 클라이언트 컨트롤러가 소유하게 합니다(그래야 클라이언트가 Server 함수를 부를 수 있음). `--call client:함수@프레임` / `server:함수@프레임`으로 어느 쪽 사본이 부를지 정하고, 양쪽 사본을 모두 기록해 비교합니다. 네트워크 실행은 프레임과 메시지가 도착하는 시점에 따라 값이 조금씩 달라지므로 원본을 두 번 실행합니다. 두 원본 실행 사이에서 이미 달랐던 값은 그 차이의 두 배까지 같은 것으로 보고(글자 값은 비교하지 않음) 보고서에 따로 적습니다. `--once`는 원본을 한 번만 실행합니다. Server는 서버에서, Client는 소유 클라이언트에서, Multicast는 양쪽에서 실행되는지까지 확인됩니다. 예: `__dwookit.bat convert verify /Game/BP_X --net --call "client:ServerAdd@5@10" --call "server:MulticastPing@25"`.
   네트워크 검사 동안 PIE는 고정 시간 간격(시나리오의 `dt`)으로 진행하고, 블루프린트 중단점은 메모리에서만 잠시 끕니다(저장하지 않으며 끝나면 다시 켬). 중단점에 멈춘 PIE가 검사를 붙잡지 않게 하기 위해서입니다.
 - 시간 제한: 동작 비교와 네트워크 검사는 에디터 프로세스를 20분까지 기다리고 넘으면 끝냅니다(대화 상자나 중단점에서 멈춘 경우). `__dwookit/config.json`의 `"convert": {"timeoutMinutes": 20}`으로 바꿉니다.
 - `--record-every N`: N프레임마다 기록합니다(기본 10). 짧게 지나가는 상태(처음 몇 프레임의 분기)까지 비교하려면 `--record-every 1`.
@@ -662,7 +693,7 @@ rebase 안전장치: 블루프린트에 남는 실행 흐름이 C++로 옮긴 �
 
 | 도구 | 스킬 | 언제 쓰나 |
 |---|---|---|
-| DwoConvert | `dwookit-convert` | 블루프린트 로직을 C++로 옮길 때: 직접 쓰지 않고 plan → generate → compile → rebase → verify |
+| DwoConvert | `dwookit-convert` | 블루프린트 로직을 C++로 옮길 때: 직접 쓰지 않고 `convert plan`으로 확인한 뒤 `convert run`(생성·빌드·전환·동작 비교) |
 | DwoAssist | `dwookit-assist` | 그래프 정리·정리 검사 (노드 좌표를 직접 계산하지 않음) |
 | DwoCanvas | `dwookit-canvas` | UI 위젯을 디자인 파일로 쓰고 검사·가져오기 |
 | DwoBridge | `dwookit-bridge` | MCP 도구를 싼 순서로 쓰기: `dwookit_status` → `bp_find` → `bp_context` → `bp_refs` → 그때만 결과 파일. 에디터 도구는 "지금 상태"가 필요할 때만 |

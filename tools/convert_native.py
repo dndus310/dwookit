@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SCHEMA = "dwookit.native/1"
+KEPT_REASON = "kept in Blueprint: it behaved differently in C++ (convert run)"
 CPP_KEYWORDS = {"alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "const",
                 "constexpr", "continue", "default", "delete", "do", "double", "else", "enum", "explicit", "export",
                 "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable",
@@ -123,15 +124,59 @@ def default_of(t: str) -> str:
     return "nullptr" if t.endswith("*") else f"{t}{{}}"
 
 
+# Hangul syllables -> Revised Romanization, letter by letter (no sound changes between syllables): UHT accepts only
+# ASCII names, so a Korean Blueprint name becomes its reading ('체력' -> 'Cheryeok') and keeps its Korean name as the
+# DisplayName the editor shows.
+_RR_INITIAL = ["g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h"]
+_RR_MEDIAL = ["a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo", "we", "wi", "yu",
+              "eu", "ui", "i"]
+_RR_FINAL = ["", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l", "p", "l", "m", "p", "p", "t", "t", "ng",
+             "t", "t", "k", "t", "p", "t"]
+
+
+def romanize(text: str) -> str:
+    """Hangul syllables to Latin letters; other characters stay as they are."""
+    out, run = [], False
+    for ch in text:
+        code = ord(ch) - 0xAC00
+        if 0 <= code < 11172:
+            syl = _RR_INITIAL[code // 588] + _RR_MEDIAL[(code % 588) // 28] + _RR_FINAL[code % 28]
+            out.append(syl if run else syl[:1].upper() + syl[1:])   # a Korean word starts with a capital
+            run = True
+        else:
+            out.append(ch)
+            run = False
+    return "".join(out)
+
+
+def ascii_ident(name: str) -> str:
+    """The words of a name as one identifier, '' when nothing is left: 'Set Health' -> 'SetHealth',
+    '최대 체력' -> 'ChoedaeCheryeok' (Hangul read out; other non-ASCII letters dropped)."""
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        return name
+    words = re.split(r"[^0-9A-Za-z_]+", romanize(name))
+    return "".join(w[:1].upper() + w[1:] for w in words if w)
+
+
 def ident(name: str) -> str:
-    """A C++ identifier for a Blueprint name: 'Initial Touch Location' -> 'InitialTouchLocation'."""
+    """A C++ identifier for a Blueprint name: 'Initial Touch Location' -> 'InitialTouchLocation', '체력' -> 'Cheryeok'."""
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name not in CPP_KEYWORDS:
         return name
-    parts = re.split(r"[^0-9A-Za-z_]+", name)
-    out = "".join(p[:1].upper() + p[1:] for p in parts if p)
+    out = ascii_ident(name) if name not in CPP_KEYWORDS else name[:1].upper() + name[1:]
     if not out or out[0].isdigit():
         out = "V" + out
     return out + ("_" if out in CPP_KEYWORDS else "")
+
+
+def unique_ident(name: str, taken: set[str]) -> str:
+    """ident(name), with 2, 3 ... when another name already became it (names compare as FName does: any case)."""
+    base = ident(name)
+    out, i = base, 1
+    while out.lower() in taken:
+        i += 1
+        out = f"{base}{i}"
+    taken.add(out.lower())
+    return out
 
 
 def short(path: str | None) -> str:
@@ -1853,7 +1898,12 @@ class Fn:
 # ------------------------------------------------------------------------------------------------ plan
 
 class Plan:
-    def __init__(self, doc: dict, class_name: str | None = None, module: str = "Game", api: str | None = None):
+    def __init__(self, doc: dict, class_name: str | None = None, module: str = "Game", api: str | None = None,
+                 generated: set[str] | None = None, keep: set[str] | None = None):
+        """generated: the classes dwookit generated in this project (a Blueprint whose parent is one is rebased).
+        keep: functions, events and timelines (Blueprint names) to leave in the Blueprint (convert run, after the
+        behaviour check found them different)."""
+        self.keep = set(keep or ())
         self.ex = Export(doc)
         ex = self.ex
         parent_path = ex.native_parent()
@@ -1862,12 +1912,16 @@ class Plan:
             raise SystemExit(f"{ex.name}: its native parent class is not in the export")
         self.parent_path = parent_path
         self.parent_cpp = self.parent["cpp"]
-        if "DwoNative/" in self.parent.get("include", "").replace("\\", "/"):
+        if "DwoNative/" in self.parent.get("include", "").replace("\\", "/") or self.parent_cpp in (generated or set()):
             # regenerating from a rebased Blueprint would build C++ from what is left in it and overwrite the class
             raise SystemExit(f"{ex.name} is already rebased onto {self.parent_cpp} (generated C++). "
                              "Restore it first (__dwookit.bat convert restore) to migrate it again.")
         prefix = self.parent_cpp[0]
         base = re.sub(r"^(BP|B|WBP|WB|ABP|AB|BTT|BTS|BTD|BPI|UI|W)_", "", ex.name)
+        if class_name:                       # with or without its prefix: LabFlowBase or ALabFlowBase
+            class_name = ident(class_name)
+            if not (class_name[0] == prefix and class_name[1:2].isupper()):
+                class_name = prefix + class_name[:1].upper() + class_name[1:]
         self.cpp = class_name or f"{prefix}{ident(base)}Base"
         self.module = module
         self.api = api or f"{re.sub(r'[^A-Za-z0-9]', '_', module).upper()}_API"
@@ -2055,7 +2109,7 @@ class Plan:
             obj = t.get("object", "")
             cls = self.types._class(obj, True) if obj else "UObject"
             cpp_type = f"TSubclassOf<{cls}>" if cat == "class" else f"TObjectPtr<{cls}>"
-            name = f"NativeLiteral_{len(self.literal_props)}"
+            name = unique_ident(short(path) or "Asset", self.names_taken())   # the asset the Blueprint points to
             self.literal_props[key] = {"cpp": name, "type": cpp_type, "path": path}
         return self.literal_props[key]["cpp"]
 
@@ -2065,6 +2119,24 @@ class Plan:
         return name
 
     # -- planning
+    def renamed(self, bp_name: str) -> str:
+        """The C++ name of a variable or function: its Blueprint name when that is an identifier, else ident() made
+        unique among the Blueprint's own names and the parent's ('체력' and '체 력' both read Cheryeok)."""
+        cpp = ident(bp_name)
+        if cpp == bp_name:
+            return cpp
+        return unique_ident(bp_name, self.names_taken())
+
+    def names_taken(self) -> set[str]:
+        """Names (lower case) a new member must not take: the parent's, and the Blueprint's that keep their name."""
+        if not hasattr(self, "_names_taken"):
+            doc = self.ex.doc
+            own = [g.get("name", "") for g in self.ex.graphs]
+            for key in ("variables", "components", "widgets", "timelines", "dispatchers"):
+                own += [x.get("name", "") for x in doc.get(key, []) if isinstance(x, dict)]
+            self._names_taken = {n.lower() for n in own if n and ident(n) == n} | {m.lower() for m in self.ex.parent_members}
+        return self._names_taken
+
     def build(self):
         self.plan_variables()
         self.plan_components()
@@ -2072,6 +2144,9 @@ class Plan:
         self.plan_dispatchers()
         self.plan_timelines()
         self.plan_functions()
+        for item in list(self.funcs.values()) + list(self.timelines.values()):
+            if item.bp in self.keep and item.migrated:
+                item.migrated, item.reason = False, KEPT_REASON
         # fixed point: a function may only be migrated if everything it uses is
         for _ in range(8):
             self.shared_changed = False
@@ -2082,7 +2157,7 @@ class Plan:
 
     def plan_variables(self):
         for v in self.ex.doc.get("variables", []):
-            item = Item(v["name"], ident(v["name"]))
+            item = Item(v["name"], self.renamed(v["name"]))
             if item.cpp in self.ex.parent_members:
                 item.reason = f"the native parent already has a member named {item.cpp}"
                 self.vars[v["name"]] = item
@@ -2249,7 +2324,7 @@ class Plan:
             entry = next((n for n in g["nodes"] if n["class"] == "K2Node_FunctionEntry"), None)
             if not entry:
                 continue
-            item = Item(g["name"], ident(g["name"]), extra={"graph": g, "entry": entry})
+            item = Item(g["name"], self.renamed(g["name"]), extra={"graph": g, "entry": entry})
             if item.cpp in self.ex.parent_members and g["name"] != "UserConstructionScript":
                 nf = self.parent_function(g["name"])
                 flags = set((nf or {}).get("flags", []))
@@ -2298,10 +2373,10 @@ class Plan:
                 try:
                     params = [(p["name"], ident(p["name"]), False, self.types.of(p["type"])) for p in n["pins"]
                               if p["dir"] == "out" and p["type"].get("category") not in ("exec", "delegate")]
-                    self.funcs[n["member"]] = Item(n["member"], ident(n["member"]), True,
+                    self.funcs[n["member"]] = Item(n["member"], self.renamed(n["member"]), True,
                                                    extra={"params": params, "return": None, "customEvent": True, "node": n["id"]})
                 except Unsupported as e:
-                    self.funcs[n["member"]] = Item(n["member"], ident(n["member"]), False, e.reason, extra={"customEvent": True, "node": n["id"]})
+                    self.funcs[n["member"]] = Item(n["member"], self.renamed(n["member"]), False, e.reason, extra={"customEvent": True, "node": n["id"]})
 
     def plan_override_function(self, g: dict, entry: dict, item: Item, nf: dict):
         """A BlueprintNativeEvent / BlueprintImplementableEvent the Blueprint implements as a function (it has outputs).
@@ -2405,6 +2480,10 @@ class Plan:
         for g, n in self.event_roots():
             item = Item(n.get("member") or n.get("title", ""), "", extra={"node": n["id"], "class": n["class"]})
             wired = any(p.get("links") for p in n["pins"] if p["dir"] == "out")
+            if item.bp in self.keep:
+                item.reason = KEPT_REASON
+                events.append(item)
+                continue
             if not wired and n["class"] in ("K2Node_Event",):
                 item.reason = "empty (nothing is wired to it): nothing to migrate"
                 item.extra["empty"] = True
@@ -2492,7 +2571,7 @@ class Plan:
 
     def literal_raw(self, cpp_type: str, path: str) -> str:
         if path not in self.literal_props:
-            self.literal_props[path] = {"cpp": f"NativeLiteral_{len(self.literal_props)}", "type": cpp_type, "path": path}
+            self.literal_props[path] = {"cpp": unique_ident(short(path) or "Asset", self.names_taken()), "type": cpp_type, "path": path}
         return self.literal_props[path]["cpp"]
 
     def translate_input(self, g: dict, n: dict, item: Item):
@@ -2775,7 +2854,7 @@ class Plan:
 
 # ------------------------------------------------------------------------------------------------ C++ writer
 
-LITERALS_FORWARD = ("// Generated by dwookit native migration: the helpers live in the shared copy one folder up.\n"
+LITERALS_FORWARD = ("// Generated by dwookit native migration: the helpers live in the shared copy (DwoNative/DwoNativeLiterals.h).\n"
                     "#pragma once\n#include \"../DwoNativeLiterals.h\"\n")
 
 
@@ -3072,15 +3151,183 @@ def resolve_include(inc: str, out: Path, modules: list[Path] | None = None) -> s
     return inc
 
 
-def write(plan: Plan, out: Path) -> dict:
+# ------------------------------------------------------------------------------------------------ readable names
+#
+# While translating, every temporary and every piece of node state is named after its node's id (Tmp_1A2B3C4D_X):
+# unique by construction, so the translator never has to know what else the class holds. Once the class is
+# written, those names are replaced by what the Blueprint shows: the node and its pin (SetSimulatePhysics_Target,
+# AsCharacter, BreakColor_R), or the node state (bDoOnceDone). A name another node already took gets 2, 3 ...
+# in the order the code uses them; a name already in the class, its parent or the Blueprint is never reused.
+
+_NODE_NAME = re.compile(r"([A-Za-z]+)_([0-9A-F]{8})(?:_(\w+))?")             # Tmp_1A2B3C4D_ReturnValue
+_INPUT_NAME = re.compile(r"(InpAct|InpKey|InpAxis)_(\w+)_([0-9A-F]{8})")        # InpAct_Jump_Pressed_1A2B3C4D
+_INPUT_KIND = {"InpAct": "InputAction", "InpKey": "InputKey", "InpAxis": "InputAxis"}
+_TOKEN = re.compile(r"\b[A-Za-z_]\w*\b")
+
+
+def _node_name_parts(token: str) -> tuple[str, str, str | None] | None:
+    """(kind, node id prefix, pin or detail) of a name the translator made from a node id, else None."""
+    m = _INPUT_NAME.fullmatch(token)
+    if m:
+        return m.group(1), m.group(3), m.group(2)
+    m = _NODE_NAME.fullmatch(token)
+    return (m.group(1), m.group(2), m.group(3)) if m else None
+_GENERIC_PINS = {"ReturnValue", "Return", "Output", "Result", "Value", "Out", "bSuccess", "Success", "Item", "Index"}
+# node state members: what they keep, without the node id
+_STATE_NAMES = {"Index": "LoopIndex", "bBreak": "bLoopBreak", "GateIndex": "MultiGateIndex", "bGateGo": "bMultiGateGo",
+                "SpawnXf": "SpawnTransform", "Begun": "DeferredActor"}
+_CLASS_LABELS = {"SpawnActorFromClass": "SpawnActor", "GenericCreateObject": "ConstructObject", "CreateWidget": "CreateWidget",
+                 "MultiGate": "MultiGate", "Select": "Select", "SwitchEnum": "Switch", "SwitchInteger": "Switch",
+                 "SwitchString": "Switch", "SwitchName": "Switch", "FormatText": "FormatText", "MakeArray": "MakeArray",
+                 "MakeStruct": "Make", "BreakStruct": "Break", "GetArrayItem": "GetArrayItem"}
+
+
+def node_label(node: dict) -> str:
+    """A node as an identifier, from what does not depend on the editor's language: the function, event, macro or
+    variable it names (SetSimulatePhysics, DoOnce, PrimaryThumbstick), else its kind (SpawnActor)."""
+    cls = node.get("class", "").removeprefix("K2Node_")
+    member = node.get("member") or ""
+    props = node.get("props") or {}
+    if cls in ("InputAction", "InputAxisEvent", "InputKey", "EnhancedInputAction"):
+        if cls == "EnhancedInputAction":
+            return ascii_ident(short(prop_path(props.get("InputAction", "")))) or "InputAction"
+        name = props.get("InputActionName") or props.get("InputAxisName") or \
+            re.sub(r"^\(KeyName=\"?([^\")]+)\"?\)$", r"\1", props.get("InputKey", ""))
+        kind = {"InputAction": "InputAction", "InputAxisEvent": "InputAxis", "InputKey": "InputKey"}[cls]
+        return f"{kind}_{ascii_ident(name)}" if ascii_ident(name) else kind
+    if cls in ("DynamicCast", "ClassDynamicCast"):
+        return "CastTo" + ascii_ident(short(member)) + ("Class" if cls == "ClassDynamicCast" else "")
+    if cls in ("VariableSet", "VariableGet"):
+        return ("Set" if cls == "VariableSet" else "Get") + ascii_ident(member)
+    if member:
+        name = short(member) if member.startswith("/") else member
+        name = re.sub(r"^K2_", "", name)
+        if cls in ("Event", "CustomEvent") and re.match(r"Receive[A-Z]", name):
+            name = name[len("Receive"):]
+        label = ascii_ident(name)
+        if label:
+            return label
+    return _CLASS_LABELS.get(cls) or ascii_ident(cls) or "Node"
+
+
+def _base_names(prefix: str, pin: str | None, node: dict | None) -> list[str]:
+    """The names to try, best first; the last one gets 2, 3 ... when all are taken."""
+    label = node_label(node) if node else "Node"
+    if prefix in ("Tmp", "Out"):
+        pin = pin or "Value"
+        return [f"{label}_{pin}"] if pin in _GENERIC_PINS or len(pin) <= 2 else [pin, f"{label}_{pin}"]
+    return [_base_name(prefix, pin, label)]
+
+
+def _base_name(prefix: str, pin: str | None, label: str) -> str:
+    if prefix == "Ret":
+        return f"{label}_ReturnValue"
+    if prefix == "Target":
+        return f"{label}_Target"
+    if prefix == "A":
+        return f"{label}_TargetArray"
+    if prefix in ("EvArg", "EIA"):            # an event's argument kept for later: PrimaryThumbstick_Axis, IA_Move_ActionValue
+        return f"{label}_{pin}" if pin else label
+    if prefix == "InKey":                     # the Key pin of an input action or key event
+        return f"{label}_Key"
+    if prefix == "Latent":
+        return f"{label}_Completed"
+    if prefix == "L":
+        return f"{label}_Exec"
+    if prefix in _INPUT_KIND:                 # the handler of an input event: InputAction_Jump_Pressed
+        return f"{_INPUT_KIND[prefix]}_{pin}"
+    return _STATE_NAMES.get(prefix, prefix) + (f"_{pin}" if pin else "")
+
+
+def blueprint_names(plan: "Plan") -> set[str]:
+    """Every name the Blueprint (and so its class, which derives from the generated one) may use."""
+    names = set(plan.ex.parent_members)
+    doc = plan.ex.doc
+    for key in ("variables", "components", "widgets", "timelines", "dispatchers"):
+        names |= {x.get("name", "") for x in doc.get(key, []) if isinstance(x, dict)}
+    for g in plan.ex.graphs:
+        names.add(g.get("name", ""))
+        for n in g.get("nodes", []):
+            for local in n.get("locals", []) or []:
+                names.add(local.get("name", ""))
+            if n.get("class") in ("K2Node_CustomEvent", "K2Node_Event") and n.get("member"):
+                names.add(n["member"])
+    for d in (plan.vars, plan.components, plan.widgets, plan.timelines, plan.dispatchers, plan.funcs):
+        for item in d.values():
+            names |= {item.bp, item.cpp}
+    for e in plan.events:
+        names |= {e.bp, e.cpp}
+    return {n for n in names if n}
+
+
+def readable_names(plan: "Plan", code: list[str]) -> dict[str, str]:
+    """Node-id names in the generated code -> readable, unique names (see above). code: the .cpp first (the order
+    the Blueprint runs), then the header."""
+    nodes = {nid[:8]: n for nid, n in plan.ex.nodes.items()}
+    found: list[str] = []
+    for text in code:
+        for token in _TOKEN.findall(text):
+            parts = _node_name_parts(token)
+            if parts and parts[1] in nodes and token not in found:
+                found.append(token)
+    if not found:
+        return {}
+    taken = {t.lower() for text in code for t in _TOKEN.findall(text)}
+    taken -= {f.lower() for f in found}
+    taken |= {n.lower() for n in blueprint_names(plan)} | {k.lower() for k in CPP_KEYWORDS}
+    names: dict[str, str] = {}
+    for token in found:
+        kind, nid, pin = _node_name_parts(token)
+        tries = _base_names(kind, pin, nodes.get(nid))
+        name = next((t for t in tries if t.lower() not in taken), None)
+        base, i = tries[-1], 1
+        while name is None or name.lower() in taken:
+            i += 1
+            name = f"{base}{'_' if base[-1].isdigit() else ''}{i}"
+        taken.add(name.lower())
+        names[token] = name
+    return names
+
+
+def apply_names(text: str, names: dict[str, str]) -> str:
+    if not names:
+        return text
+    return _TOKEN.sub(lambda m: names.get(m.group(0), m.group(0)), text)
+
+
+def _module_of(folder: Path, modules: list[Path]) -> Path | None:
+    folder = folder.resolve()
+    for m in sorted(modules, key=lambda p: len(str(p)), reverse=True):
+        if folder == m.resolve() or m.resolve() in folder.parents:
+            return m
+    return None
+
+
+def header_include(header: Path, source_dir: Path, modules: list[Path]) -> str:
+    """How the .cpp includes its header: by name beside it, by its path under the module's Public folder (on the
+    include path of the module), else by the relative path."""
+    import os
+    if header.parent.resolve() == source_dir.resolve():
+        return header.name
+    m = _module_of(header.parent, modules)
+    if m is not None and (m / "Public").resolve() in header.resolve().parents:
+        return header.resolve().relative_to((m / "Public").resolve()).as_posix()
+    return os.path.relpath(header, source_dir).replace("\\", "/")
+
+
+def write(plan: Plan, out: Path, header_dir: Path | None = None, file_name: str | None = None) -> dict:
+    """out: the folder of the .cpp and the reports; header_dir: the folder of the header (Public/... when the class is
+    split into Public and Private), default out; file_name: of both files, default the class name without its prefix."""
     out.mkdir(parents=True, exist_ok=True)
+    hdir = header_dir or out
+    hdir.mkdir(parents=True, exist_ok=True)
     s = plan.summary()
     cls, parent = plan.cpp, plan.parent_cpp
     t = plan.types
-    header_name = cls[1:]
+    header_name = file_name or cls[1:]
     modules = _project_modules(out)
-    pi = resolve_include(plan.parent.get("include", ""), out, modules)
-    t.header_includes = {resolve_include(i, out, modules) for i in t.header_includes}
+    pi = resolve_include(plan.parent.get("include", ""), hdir, modules)
+    t.header_includes = {resolve_include(i, hdir, modules) for i in t.header_includes}
     t.includes = {resolve_include(i, out, modules) for i in t.includes}
     h_inc = sorted(t.header_includes - {pi})
     vars_ = [v for v in plan.vars.values() if v.migrated]
@@ -3289,7 +3536,8 @@ def write(plan: Plan, out: Path) -> dict:
     H.append("};")
     H = [l for l in H if l is not None]
 
-    C = [f"// Generated by dwookit native migration from {plan.ex.doc.get('asset')}.", f'#include "{header_name}.h"']
+    C = [f"// Generated by dwookit native migration from {plan.ex.doc.get('asset')}.",
+         f'#include "{header_include(hdir / (header_name + ".h"), out, modules)}"']
     inc = sorted(t.includes - {pi} - set(h_inc))
     C += [f'#include "{i}"' for i in inc]
     if plan.literals.uses_helpers:
@@ -3441,17 +3689,40 @@ def write(plan: Plan, out: Path) -> dict:
         C.append("}")
         C.append("")
 
-    files = {f"{header_name}.h": "\n".join(H) + "\n", f"{header_name}.cpp": "\n".join(C) + "\n"}
+    h_text, c_text = "\n".join(H) + "\n", "\n".join(C) + "\n"
+    names = readable_names(plan, [c_text, h_text])
+    h_text, c_text = apply_names(h_text, names), apply_names(c_text, names)
+    s = json.loads(apply_names(json.dumps(s, ensure_ascii=False), names))   # event handlers the rebase binds
+    by_id = {nid[:8]: (nid, n) for nid, n in plan.ex.nodes.items()}
+    s["names"] = []
+    for old, new in names.items():
+        nid, n = by_id[_node_name_parts(old)[1]]
+        g = plan.ex.node_graph.get(nid, {})
+        s["names"].append({"cpp": new, "node": nid, "title": (n.get("title") or "").splitlines()[0] if n.get("title") else "",
+                           "graph": g.get("name", "")})
+    files = {hdir / f"{header_name}.h": h_text, out / f"{header_name}.cpp": c_text}
     if plan.literals.uses_helpers:
-        # one shared copy next to the Blueprint folders; each folder's copy only forwards to it, so a unity build
-        # that puts two generated classes in one file never sees two different versions of the helpers
-        (out.parent / "DwoNativeLiterals.h").write_text(literals_header(), encoding="utf-8", newline="\n")
-        for old in out.parent.glob("*/DwoNativeLiterals.h"):
+        # one shared copy (Source/<Module>/DwoNative, or Private/DwoNative when the class is split; beside the class
+        # folders by default); each class folder's copy only forwards to it, so a unity build that puts two
+        # generated classes in one file never sees two different versions of the helpers
+        import os
+        m = _module_of(out, modules)
+        shared = (m / ("Private" if (m / "Private").resolve() in out.resolve().parents else "") / "DwoNative") if m else out.parent
+        shared.mkdir(parents=True, exist_ok=True)
+        (shared / "DwoNativeLiterals.h").write_text(literals_header(), encoding="utf-8", newline="\n")
+        for old in shared.glob("*/DwoNativeLiterals.h"):
             old.write_text(LITERALS_FORWARD, encoding="utf-8", newline="\n")
-        files["DwoNativeLiterals.h"] = LITERALS_FORWARD
-    for name, text in files.items():
-        (out / name).write_text(text, encoding="utf-8", newline="\n")
-    s["files"] = sorted(files)
+        if out.resolve() != shared.resolve():
+            rel = os.path.relpath(shared / "DwoNativeLiterals.h", out).replace("\\", "/")
+            files[out / "DwoNativeLiterals.h"] = LITERALS_FORWARD.replace("../DwoNativeLiterals.h", rel)
+    for path, text in files.items():
+        path.write_text(text, encoding="utf-8", newline="\n")
+    root = next((d for d in [out, *out.parents] if any(d.glob("*.uproject"))), None)
+    def shown(p: Path) -> str:
+        return p.resolve().relative_to(root.resolve()).as_posix() if root and root.resolve() in p.resolve().parents else p.as_posix()
+    s["files"] = sorted(p.name for p in files)
+    s["header"], s["source"] = shown(hdir / f"{header_name}.h"), shown(out / f"{header_name}.cpp")
+    s["report"] = shown(out / f"{plan.ex.name}.native.md")
     (out / f"{plan.ex.name}.native.json").write_text(json.dumps(s, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     (out / f"{plan.ex.name}.native.md").write_text(report_md(s), encoding="utf-8")
     return s
@@ -3631,6 +3902,12 @@ def report_md(s: dict) -> str:
     if s["literals"]:
         lines += ["## Asset references used by the code", "", "Kept as hidden properties the rebase fills from the Blueprint, so they stay hard references (cooked).", ""]
         lines += [f"- `{l['cpp']}` = `{l['path']}`" for l in s["literals"]]
+        lines.append("")
+    if s.get("names"):
+        lines += ["## Names of node values and node state", "",
+                  "Named after the node and its pin as the Blueprint shows them; the node id finds the node.", "",
+                  "| C++ | Node | Graph | Node id |", "|---|---|---|---|"]
+        lines += [f"| `{n['cpp']}` | {n['title']} | {n['graph']} | {n['node'][:8]} |" for n in s["names"]]
     return "\n".join(lines) + "\n"
 
 
@@ -3696,16 +3973,46 @@ def _bindings(value, handlers: set) -> str:
     return text
 
 
+def _spread(a, b) -> float | None:
+    """How far apart two values are: 0 if equal, the largest gap between their numbers, None if more than numbers differ."""
+    a, b = _norm(a), _norm(b)
+    if a == b:
+        return 0.0
+    if NUM.sub("#", a) != NUM.sub("#", b):
+        return None
+    return max((abs(float(x) - float(y)) for x, y in zip(NUM.findall(a), NUM.findall(b))), default=0.0)
+
+
+def timing_spread(before: dict, again: dict, renames: dict | None = None) -> dict:
+    """Two runs of the same original Blueprint: the values that already differ between them depend on timing (when a
+    frame or a network message lands), not on the code. key -> the largest gap seen, None when not only numbers differ."""
+    out = {}
+    for sa, sb in zip(before.get("steps", []), again.get("steps", [])):
+        fa, fb = _flatten(sa, renames or {}), _flatten(sb, renames or {})
+        for key in set(fa) & set(fb):
+            d = _spread(fa[key], fb[key])
+            if d is None:
+                out[key] = None
+            elif d > 1e-3 and out.get(key, 0.0) is not None:
+                out[key] = max(out.get(key, 0.0), d)
+    return out
+
+
 def compare_traces(before: dict, after: dict, renames: dict | None = None, ignore: set | None = None,
-                   handlers: set | None = None) -> dict:
+                   handlers: set | None = None, again: dict | None = None) -> dict:
     """Differences between a run of the original Blueprint and of the migrated one, step by step. Values only one side
     has (members the generated class adds, like asset references it holds) are listed apart, not counted.
-    handlers: the C++ functions that replaced bound events (their bindings compare equal to the Blueprint's)."""
+    handlers: the C++ functions that replaced bound events (their bindings compare equal to the Blueprint's).
+    again: a second run of the original. A value that already differs between the two original runs depends on timing:
+    it is compared with twice the gap seen there (numbers), or not at all (text), and listed under "timing"."""
     renames = renames or {}
     handlers = handlers or set()
     ignore = (ignore or set()) | PER_SPAWN
     if not before.get("ok") or not after.get("ok"):
         return {"verdict": "error", "error": before.get("error") or after.get("error"), "differences": [], "onlyOneSide": []}
+    skip = lambda key: key in ignore or key.split(".", 1)[-1] in ignore or key.rsplit(".", 1)[-1] in ignore
+    noisy = {k: v for k, v in timing_spread(before, again, renames).items() if not skip(k)} if again and again.get("ok") else {}
+    timing, absorbed = {}, 0
     diffs, one_side, only_before = [], set(), set()
     steps_a, steps_b = before.get("steps", []), after.get("steps", [])
     if [s["name"] for s in steps_a] != [s["name"] for s in steps_b]:
@@ -3714,7 +4021,7 @@ def compare_traces(before: dict, after: dict, renames: dict | None = None, ignor
     for sa, sb in zip(steps_a, steps_b):
         fa, fb = _flatten(sa, renames), _flatten(sb, renames)
         for key in sorted(set(fa) | set(fb)):
-            if key in ignore or key.split(".", 1)[-1] in ignore or key.rsplit(".", 1)[-1] in ignore:
+            if skip(key):
                 continue
             if key not in fa or key not in fb:
                 one_side.add(key)
@@ -3726,13 +4033,23 @@ def compare_traces(before: dict, after: dict, renames: dict | None = None, ignor
             if isinstance(va, str) and isinstance(vb, str) and va != vb:
                 va, vb = _bindings(va, handlers), _bindings(vb, handlers)
             if not same_value(va, vb):
+                if key in noisy:
+                    gap = noisy[key]
+                    timing[key] = {"value": key, "gap": gap, "tolerance": None if gap is None else 2 * gap}
+                    d = _spread(va, vb)
+                    if gap is None or (d is not None and d <= 2 * gap + 1e-3):
+                        absorbed += 1
+                        continue
                 diffs.append({"step": sa["name"], "value": key, "before": str(fa[key])[:300], "after": str(fb[key])[:300]})
     # a value the Blueprint run had and the migrated run lacks is state the migration lost (a variable that was not
     # carried over or renamed), not an addition: it makes the runs different
     for key in sorted(only_before):
         diffs.append({"step": "*", "value": key, "before": "present", "after": "missing after the migration"})
+    for key, gap in noisy.items():
+        timing.setdefault(key, {"value": key, "gap": gap, "tolerance": None if gap is None else 2 * gap})
     return {"verdict": "same" if not diffs else "different", "compared": compared, "differences": diffs,
-            "onlyOneSide": sorted(one_side), "onlyBefore": sorted(only_before)}
+            "onlyOneSide": sorted(one_side), "onlyBefore": sorted(only_before),
+            "timing": sorted(timing.values(), key=lambda t: t["value"]), "withinTiming": absorbed, "twoOriginalRuns": bool(again)}
 
 
 def _temporary(key: str) -> bool:
@@ -3747,6 +4064,15 @@ def behaviour_md(name: str, result: dict) -> str:
         return "\n".join(lines + [f"The check could not run: {result.get('error')}", ""])
     lines.append(f"Verdict: **{result['verdict']}**. {result['compared']} values compared, {len(result['differences'])} differ.")
     lines.append("")
+    if result.get("timing"):
+        within = result.get("withinTiming") or 0
+        lines += [f"The original ran twice: {len(result['timing'])} value(s) already differed between those two runs (they depend on when a "
+                  "frame or a network message lands, not on the code). They are compared with twice that gap"
+                  + (f"; {within} difference(s) were within it." if within else "."), "",
+                  "| Value | Gap between the original's runs | Allowed |", "|---|---|---|"]
+        for t in result["timing"][:40]:
+            lines.append(f"| `{t['value']}` | {'text' if t['gap'] is None else round(t['gap'], 3)} | {'not compared' if t['tolerance'] is None else round(t['tolerance'], 3)} |")
+        lines.append("")
     if result["differences"]:
         lines += ["| Step | Value | Before (Blueprint) | After (C++) |", "|---|---|---|---|"]
         for d in result["differences"][:200]:
@@ -3826,6 +4152,98 @@ def write_coverage(root: Path, out: Path) -> int:
     return len(result)
 
 
+# ------------------------------------------------------------------------------------------------ convert run helpers
+
+def default_names(doc: dict) -> dict:
+    """The class and file names generate picks without --class-name (the settings dialogs show them)."""
+    ex = Export(doc)
+    parent = ex.type_info(ex.native_parent())
+    prefix = (parent.get("cpp") or "U")[0]
+    base = re.sub(r"^(BP|B|WBP|WB|ABP|AB|BTT|BTS|BTD|BPI|UI|W)_", "", ex.name)
+    cls = f"{prefix}{ident(base)}Base"
+    # a replicated custom event (an RPC): the behaviour check runs a listen server and a client (verify --net)
+    net = any("Net" in (n.get("memberFlags") or []) for n in ex.nodes.values())
+    return {"prefix": prefix, "className": cls, "fileName": cls[1:], "parent": parent.get("cpp", ""), "net": net}
+
+
+_COMPILE_ERROR = re.compile(r"^(.*?\.(?:cpp|h))\((\d+)(?:,\d+)?\)\s*:\s*(?:fatal )?error\b(.*)$", re.M | re.I)
+
+
+def _enclosing_function(text: str, line: int) -> str | None:
+    """The member function a .cpp line is in: the last 'Class::Name(' definition at or above it."""
+    name = None
+    for i, l in enumerate(text.splitlines(), 1):
+        if i > line:
+            break
+        m = re.match(r"^\S.*?\b\w+::(\w+)\(", l)
+        if m:
+            name = m.group(1)
+    return name
+
+
+def culprits(doc: dict, native: dict, behaviour: dict | None = None, compile_log: str = "", source: Path | None = None) -> dict:
+    """What to leave in the Blueprint next round, after a round of convert run did not come out the same:
+    the migrated functions and events that set a variable whose value differed (or use a component whose value
+    differed), or the function a compile error is in; when nothing points at one, half of what moved (the larger
+    half by nodes), so the next round tells which half it was. {"keep": [...], "why": "..."}"""
+    ex = Export(doc)
+    items = [x for key in ("events", "functions", "timelines") for x in native.get(key, [])
+             if x.get("migrated") and x.get("bp") and not x.get("thunk")]
+    if not items:
+        return {"keep": [], "why": "nothing is migrated"}
+    cpp_to_bp = {v["cpp"]: v["bp"] for v in native.get("variables", [])}
+    components = {c["bp"] for c in native.get("components", [])}
+
+    def touched(item) -> tuple[set, set]:
+        sets, uses = set(), set()
+        for nid in item.get("nodes", []):
+            n = ex.nodes.get(nid)
+            if not n:
+                continue
+            member = n.get("member") or ""
+            if n["class"] == "K2Node_VariableSet":
+                sets.add(member)
+            if n["class"] == "K2Node_VariableGet" and member in components:
+                uses.add(member)
+        return sets, uses
+
+    # 1. a compile error: the function it is in
+    if compile_log and source is not None and source.is_file():
+        text = source.read_text(encoding="utf-8", errors="replace")
+        hit = []
+        for m in _COMPILE_ERROR.finditer(compile_log):
+            if Path(m.group(1)).name.lower() != source.name.lower():
+                continue
+            fn = _enclosing_function(text, int(m.group(2)))
+            for x in items:
+                if fn and (x.get("cpp") == fn or x.get("cpp") == fn.removesuffix("_Implementation")) and x["bp"] not in hit:
+                    hit.append(x["bp"])
+        if hit:
+            return {"keep": hit, "why": "the C++ did not compile in " + ", ".join(hit)}
+    # 2. the values that differed: who sets them
+    diff_vars, diff_comps = set(), set()
+    for d in (behaviour or {}).get("differences", []):
+        key = re.sub(r"^client\.", "", d.get("value", ""))
+        head, _, rest = key.partition(".")
+        if head == "actor" and rest and not rest.startswith("@"):
+            name = rest.split(".")[0]
+            diff_vars.add(cpp_to_bp.get(name, name))
+        elif head in components:
+            diff_comps.add(head)
+    hit, why = [], []
+    for x in items:
+        sets, uses = touched(x)
+        if sets & diff_vars or uses & diff_comps:
+            hit.append(x["bp"])
+            why += sorted((sets & diff_vars) | (uses & diff_comps))
+    if hit:
+        return {"keep": hit, "why": "differed: " + ", ".join(sorted(set(why))) + " (set or used by " + ", ".join(hit) + ")"}
+    # 3. nothing points at one part: keep the larger half, the next round says whether the difference was in it
+    ranked = sorted(items, key=lambda x: (-len(x.get("nodes", [])), x["bp"]))
+    half = ranked[:max(1, (len(ranked) + 1) // 2)]
+    return {"keep": [x["bp"] for x in half], "why": "the difference does not name a variable a migrated part sets: kept the larger half"}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -3835,8 +4253,20 @@ def main(argv=None) -> int:
         p.add_argument("--module", default="Game")
         p.add_argument("--class-name")
         p.add_argument("--api")
+        p.add_argument("--generated", default="", help="classes generated before, comma-separated (a Blueprint on one is rebased)")
+        p.add_argument("--keep", default="", help="functions, events and timelines (Blueprint names, comma-separated) to leave in the Blueprint")
         if name == "generate":
-            p.add_argument("--out", type=Path, required=True)
+            p.add_argument("--out", type=Path, required=True, help="folder of the .cpp (and of the header unless --header-dir)")
+            p.add_argument("--header-dir", type=Path, help="folder of the header (Public/... for a class split into Public and Private)")
+            p.add_argument("--file-name", help="file name of the header and .cpp, default the class name without its prefix")
+    p = sub.add_parser("names", help="the default class and file names (JSON)")
+    p.add_argument("export", type=Path)
+    p = sub.add_parser("culprits", help="what convert run leaves in the Blueprint next round (JSON)")
+    p.add_argument("export", type=Path)
+    p.add_argument("native", type=Path, help="<Name>.native.json")
+    p.add_argument("--behaviour", type=Path, help="<Name>.behaviour.json")
+    p.add_argument("--compile-log", type=Path)
+    p.add_argument("--source", type=Path, help="the generated .cpp")
     p = sub.add_parser("coverage")
     p.add_argument("--root", type=Path, required=True, help="__dwookit/blueprints (the DwoLens export)")
     p.add_argument("--out", type=Path, required=True)
@@ -3847,6 +4277,7 @@ def main(argv=None) -> int:
     p.add_argument("before", type=Path)
     p.add_argument("after", type=Path)
     p.add_argument("--map", type=Path, help="<Name>.native.json: renamed variables")
+    p.add_argument("--again", type=Path, help="a second run of the original: values that differ between the two depend on timing")
     p.add_argument("--out", type=Path, help="write <out>.json and <out>.md")
     args = ap.parse_args(argv)
     if args.cmd == "compare":
@@ -3856,8 +4287,9 @@ def main(argv=None) -> int:
             name = m["name"]
             renames = {v["bp"]: v["cpp"] for v in m["variables"] if v["migrated"] and v["bp"] != v["cpp"]}
             handlers = {e["cpp"] for e in m.get("events", []) if e.get("migrated") and e.get("cpp") and e.get("kind") in ("bound", "custom")}
+        again = json.loads(args.again.read_text(encoding="utf-8")) if args.again and args.again.is_file() else None
         result = compare_traces(json.loads(args.before.read_text(encoding="utf-8")), json.loads(args.after.read_text(encoding="utf-8")), renames,
-                                handlers=handlers)
+                                handlers=handlers, again=again)
         if args.out:
             Path(str(args.out) + ".json").write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             Path(str(args.out) + ".md").write_text(behaviour_md(name, result), encoding="utf-8")
@@ -3865,6 +4297,14 @@ def main(argv=None) -> int:
         for d in result["differences"][:15]:
             print(f"  {d['step']}: {d['value']}: {d['before'][:80]} -> {d['after'][:80]}")
         return 0 if result["verdict"] == "same" else 1
+    if args.cmd == "names":
+        print(json.dumps(default_names(json.loads(args.export.read_text(encoding="utf-8-sig")))))   # ASCII: read through a console code page
+        return 0
+    if args.cmd == "culprits":
+        read = lambda p: json.loads(p.read_text(encoding="utf-8-sig")) if p and p.is_file() else None
+        log = args.compile_log.read_text(encoding="utf-8", errors="replace") if args.compile_log and args.compile_log.is_file() else ""
+        print(json.dumps(culprits(read(args.export), read(args.native), read(args.behaviour), log, args.source)))
+        return 0
     if args.cmd == "coverage":
         n = write_coverage(args.root, args.out)
         print(f"convert: coverage of {n} Blueprint(s) -> {args.out}")
@@ -3874,12 +4314,13 @@ def main(argv=None) -> int:
         print(f"convert: {args.build_cs.name}: " + (f"added {', '.join(added)}" if added else "already has every module"))
         return 0
     doc = json.loads(args.export.read_text(encoding="utf-8-sig"))
-    plan = Plan(doc, args.class_name, args.module, args.api).build()
+    plan = Plan(doc, args.class_name, args.module, args.api, {c for c in args.generated.split(",") if c},
+                {k for k in args.keep.split(",") if k}).build()
     if args.cmd == "plan":
         s = plan.summary()
         print(report_md(s))
         return 0
-    s = write(plan, args.out)
+    s = write(plan, args.out, args.header_dir, args.file_name)
     cov = s["coverage"]
     print(f"convert: {s['name']} -> {s['class']} ({cov['migrated']}/{cov['nodes']} nodes) -> {args.out}")
     return 0

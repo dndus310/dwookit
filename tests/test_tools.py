@@ -1416,7 +1416,7 @@ class NativeMigrationTests(TempDir):
         self.assertIn('Cylinder1->SetupAttachment(DefaultSceneRoot);', cpp)
         self.assertIn("Super::NotifyActorBeginOverlap(OtherActor);", cpp)
         # a None target is skipped and outputs are defaults, as in Blueprint (no crash in C++)
-        self.assertIn("if (Target_", cpp)
+        self.assertIn("if (SetVariableLinearColor_Target)", cpp)          # a target pin: named after its node
         self.assertIn("->LaunchCharacter(Velocity, false, true);", cpp)
         # a pure node with several used outputs runs once
         self.assertEqual(cpp.count("UKismetMathLibrary::BreakColor("), 1)
@@ -1445,11 +1445,11 @@ class NativeMigrationTests(TempDir):
         self.assertIn("\t\tBP_MoveToTarget();", cpp)                                 # callers go through the event, as in Blueprint
         # MoveComponentTo: latent, entered through its 'Move' exec pin, resumes in its own UFUNCTION
         self.assertIn("EMoveComponentAction::Move, FLatentActionInfo(0, (int32)GetTypeHash(FGuid(0x90BA7C85u", cpp)
-        self.assertIn('TEXT("Latent_90BA7C85"), this)', cpp)
-        self.assertIn("void ASideScrollingMovingPlatformBase::Latent_90BA7C85()\n{\n\tResetInteraction();", cpp)
-        self.assertIn("UFUNCTION()\n\tvoid Latent_90BA7C85();", h)
+        self.assertIn('TEXT("MoveComponentTo_Completed"), this)', cpp)
+        self.assertIn("void ASideScrollingMovingPlatformBase::MoveComponentTo_Completed()\n{\n\tResetInteraction();", cpp)
+        self.assertIn("UFUNCTION()\n\tvoid MoveComponentTo_Completed();", h)
         # FlipFlop: A first (the macro's IsA starts false and flips before branching)
-        self.assertIn("bool bFlipFlop_70BDFE5B = false;", h)
+        self.assertIn("bool bFlipFlop = false;", h)
 
     def test_delay_timeline_and_private_parent_members(self):
         plan, s, files = self.generate("BP_CombatDamageableBox")
@@ -1466,7 +1466,7 @@ class NativeMigrationTests(TempDir):
         self.assertIn('NewTimeline->AddInterpFloat(Curve, FOnTimelineFloat(), FName(TEXT("Timeline_Scale")), FName(TEXT("Scale")));', cpp)
         # Mesh is private in ACombatDamageableBox (AllowPrivateAccess): read through its property
         self.assertIn('FindFProperty<FObjectPropertyBase>(ACombatDamageableBox::StaticClass(), TEXT("Mesh"))', cpp)
-        self.assertNotIn("Target_7C91F256 = Mesh;", cpp)
+        self.assertNotIn("SetSimulatePhysics_Target = Mesh;", cpp)
         self.assertIn('#include "../DwoNativeLiterals.h"', files["DwoNativeLiterals.h"])
         self.assertIn("inline FRichCurveKey Key(", (self.tmp / "DwoNativeLiterals.h").read_text(encoding="utf-8"))
 
@@ -1536,13 +1536,13 @@ class NativeMigrationTests(TempDir):
         self.assertIn("const bool bCreates = PlayerController && !InputComponent;", cpp)
         self.assertIn('FInputActionBinding B(FName(TEXT("Jump")), IE_Pressed);', cpp)
         self.assertIn("if (E.GetActionName() == B.GetActionName() && E.KeyEvent == B.KeyEvent) { IC->RemoveActionBinding(I); }", cpp)
-        self.assertIn("GET_FUNCTION_NAME_CHECKED(ThisClass, InpAct_Jump_Pressed_A1000000)", cpp)
-        self.assertIn("InKey_A1000000 = Key;", cpp)                                   # the Key pin, kept like the Blueprint's temp
+        self.assertIn("GET_FUNCTION_NAME_CHECKED(ThisClass, InputAction_Jump_Pressed)", cpp)
+        self.assertIn("InputAction_Jump_Key = Key;", cpp)                                   # the Key pin, kept like the Blueprint's temp
         self.assertIn('FInputAxisBinding B(FName(TEXT("MoveForward")));', cpp)
-        self.assertIn("EIC->BindAction(NativeLiteral_", cpp)
-        self.assertIn("ETriggerEvent::Triggered, this, GET_FUNCTION_NAME_CHECKED(ThisClass, InpAct_IA_Move_Triggered_A3000000));", cpp)
-        self.assertIn("EIA_A3000000_ActionValue = ActionValue.Get<FVector2D>();", cpp)
-        self.assertIn("void InpAct_IA_Move_Triggered_A3000000(FInputActionValue ActionValue, float ElapsedTime, float TriggeredTime, const UInputAction* SourceAction);", h)
+        self.assertIn("EIC->BindAction(IA_Move, ", cpp)                                 # the input action asset, by its name
+        self.assertIn("ETriggerEvent::Triggered, this, GET_FUNCTION_NAME_CHECKED(ThisClass, InputAction_IA_Move_Triggered));", cpp)
+        self.assertIn("IA_Move_ActionValue = ActionValue.Get<FVector2D>();", cpp)
+        self.assertIn("void InputAction_IA_Move_Triggered(FInputActionValue ActionValue, float ElapsedTime, float TriggeredTime, const UInputAction* SourceAction);", h)
         self.assertIn("EnhancedInput", s["modules"])
 
         def pawn(doc):
@@ -1566,7 +1566,7 @@ class NativeMigrationTests(TempDir):
         plan, s, files = self.generate("UI_SideScrolling")
         self.assertEqual(s["coverage"]["migrated"], s["coverage"]["nodes"])
         cpp = files["SideScrollingBase.cpp"]
-        self.assertIn("if (Target_41BA0B78) { Target_41BA0B78->SetText(", cpp)        # TextBlock.Text: BlueprintSetter
+        self.assertIn("if (SetText_Target) { SetText_Target->SetText(", cpp)        # TextBlock.Text: BlueprintSetter
         plan, s, files = self.generate("UI_LifeBar")
         self.assertIn("void SetLifePercentageNative(float Percent);", files["LifeBarBase.h"])
 
@@ -1579,8 +1579,8 @@ class NativeMigrationTests(TempDir):
         kinds = {e["bp"]: e["kind"] for e in s["events"]}
         self.assertEqual(kinds["Touch Jump Start"], "thunk")
         # Touch Jump Start reads Primary Thumbstick's Axis: the Blueprint frame keeps the last one, so does a member
-        self.assertIn("EvArg_D74BE72B_Axis = Axis;", cpp)
-        self.assertIn("(EvArg_D74BE72B_Axis).X, -0.5", cpp)
+        self.assertIn("PrimaryThumbstick_Axis = Axis;", cpp)
+        self.assertIn("(PrimaryThumbstick_Axis).X, -0.5", cpp)
 
     def test_interface_messages_and_blueprint_widget_dispatchers(self):
         plan, s, files = self.generate("UI_TouchSimple")
@@ -1623,6 +1623,34 @@ class NativeMigrationTests(TempDir):
         self.assertEqual(moved["verdict"], "different")
         self.assertEqual(moved["differences"][0]["value"], "client.actor.Total")
 
+    def test_network_check_allows_what_differs_between_two_runs_of_the_original(self):
+        import convert_native as lens_native
+        def trace(pings, total, note="hi"):
+            return {"ok": True, "steps": [{"name": f"frame {10 * (i + 1)}", "subjectAlive": True,
+                                           "subject": {"props": {"Total": str(t), "Note": note}},
+                                           "client": {"props": {"Pings": str(p)}}} for i, (p, t) in enumerate(zip(pings, total))]}
+        before, again = trace([21, 43], [10, 20]), trace([22, 41], [10, 20])      # Pings lands a frame early or late
+        noisy = lens_native.timing_spread(before, again)
+        self.assertEqual(noisy, {"client.actor.Pings": 2.0})
+        r = lens_native.compare_traces(before, trace([24, 40], [10, 20]), again=again)   # within twice the gap
+        self.assertEqual(r["verdict"], "same")
+        self.assertEqual(r["withinTiming"], 2)
+        self.assertEqual(r["timing"][0]["tolerance"], 4.0)
+        r = lens_native.compare_traces(before, trace([21, 60], [10, 20]), again=again)   # far beyond it: the code
+        self.assertEqual(r["verdict"], "different")
+        r = lens_native.compare_traces(before, trace([21, 43], [10, 21]), again=again)   # Total never varied: compared exactly
+        self.assertEqual([d["value"] for d in r["differences"]], ["actor.Total"])
+        self.assertIn("ran twice", lens_native.behaviour_md("BP_LabNet", lens_native.compare_traces(before, trace([24, 40], [10, 20]), again=again)))
+        # without a second run nothing is allowed
+        self.assertEqual(lens_native.compare_traces(before, trace([24, 40], [10, 20]))["verdict"], "different")
+        # text that changes between the original's runs is not compared
+        r = lens_native.compare_traces(trace([1], [1], "a"), trace([1], [1], "c"), again=trace([1], [1], "b"))
+        self.assertEqual(r["verdict"], "same")
+        self.assertEqual([t["value"] for t in r["timing"]], ["actor.Note"])
+        # values that change with every spawn are left out of the comparison and so of the timing list
+        guid = lambda g: {"ok": True, "steps": [{"name": "frame 10", "subjectAlive": True, "subject": {"props": {"ActorGuid": g}}}]}
+        self.assertEqual(lens_native.compare_traces(guid("A"), guid("C"), again=guid("B"))["timing"], [])
+
     def test_bound_event_bindings_compare_equal(self):
         import convert_native as lens_native
         bp = "(/Engine/Transient.GI.Subject.BndEvt__UI_X_K2Node_ComponentBoundEvent_0_Stick Input__DelegateSignature)"
@@ -1638,24 +1666,24 @@ class NativeMigrationTests(TempDir):
         self.assertEqual(s["coverage"]["migrated"], s["coverage"]["nodes"])
         cpp, h = files["LabFlowBase.cpp"], files["LabFlowBase.h"]
         # ForLoopWithBreak: after a break the index is not incremented and Completed runs
-        self.assertIn("if (bBreak_987F9619) { break; }", cpp)
-        self.assertIn("bBreak_987F9619 = true;", cpp)
-        self.assertIn("!bBreak_6CFC2E80 && Index_6CFC2E80 < (Nums).Num()", cpp)            # ForEachLoopWithBreak
-        self.assertIn("Index_99ECE0F1 = (Nums).Num() - 1; Index_99ECE0F1 >= 0; --Index_99ECE0F1", cpp)   # ReverseForEachLoop
+        self.assertIn("if (bLoopBreak) { break; }", cpp)
+        self.assertIn("bLoopBreak = true;", cpp)
+        self.assertIn("!bLoopBreak2 && LoopIndex2 < (Nums).Num()", cpp)            # ForEachLoopWithBreak
+        self.assertIn("LoopIndex3 = (Nums).Num() - 1; LoopIndex3 >= 0; --LoopIndex3", cpp)   # ReverseForEachLoop
         # Gate: the first entry through any pin sets Open from Start Closed
-        self.assertEqual(cpp.count("if (!bGateInit_AB768438) { bGateInit_AB768438 = true; bGateOpen_AB768438 = !(true); }"), 3)
-        self.assertIn("if (DoNCounter_0EC5526D < 5)", cpp)                                   # Do N
-        self.assertIn("DoNCount = DoNCounter_0EC5526D;", cpp)                                # its Counter output
-        self.assertIn("UKismetNodeHelperLibrary::MarkBit(MultiGateData_E87D539B, GateIndex_E87D539B);", cpp)
-        self.assertIn("bDoOnceDone_5B20B0B5 = false;", cpp)                                  # DoOnce Reset
-        self.assertIn("int32 MultiGateData_E87D539B", h)
+        self.assertEqual(cpp.count("if (!bGateInit) { bGateInit = true; bGateOpen = !(true); }"), 3)
+        self.assertIn("if (DoNCounter < 5)", cpp)                                   # Do N
+        self.assertIn("DoNCount = DoNCounter;", cpp)                                # its Counter output
+        self.assertIn("UKismetNodeHelperLibrary::MarkBit(MultiGateData, MultiGateIndex);", cpp)
+        self.assertIn("bDoOnceDone = false;", cpp)                                  # DoOnce Reset
+        self.assertIn("int32 MultiGateData", h)
 
     def test_data_nodes(self):
         plan, s, files = self.generate("BP_LabData")
         self.assertEqual(s["coverage"]["migrated"], s["coverage"]["nodes"])
         cpp = files["LabDataBase.cpp"]
         self.assertIn("Nums = TArray<int32>{3, 1, 2};", cpp)                                  # MakeArray
-        self.assertIn("if (I >= 0 && I <= A_269C1543.Num()) { A_269C1543.Insert(9, I); }", cpp)
+        self.assertIn("if (I >= 0 && I <= Array_Insert_TargetArray.Num()) { Array_Insert_TargetArray.Insert(9, I); }", cpp)
         self.assertIn("Algo::Reverse(", cpp)
         self.assertIn("Same = (Nums == Nums);", cpp)                                          # Array_Identical
         self.assertIn("(static_cast<uint8>(Mode) != static_cast<uint8>(MOVE_Flying))", cpp)  # EnumInequality
@@ -1676,9 +1704,9 @@ class NativeMigrationTests(TempDir):
         self.assertIn('DwoNative::AddDynamicByName(Spawned, TEXT("OnDestroyed"), this, TEXT("OnSpawnedDestroyed"));', cpp)
         self.assertIn('FTimerDynamicDelegate D; D.BindUFunction(this, FName(TEXT("OnTimer")));', cpp)
         self.assertIn("UGameplayStatics::SpawnObject(UPhysicalMaterial::StaticClass(), this)", cpp)
-        self.assertIn("UWidgetBlueprintLibrary::Create(this, NativeLiteral_0, nullptr)", cpp)
+        self.assertIn("UWidgetBlueprintLibrary::Create(this, UI_LifeBar, nullptr)", cpp)
         # a widget Blueprint's instance is held as its nearest native parent, declared for the header
-        self.assertIn("TObjectPtr<ULifeBarBase> Tmp_67C64FAF_ReturnValue", h)
+        self.assertIn("TObjectPtr<ULifeBarBase> CreateWidget_ReturnValue", h)
         self.assertIn("class ULifeBarBase;", h)
         self.assertIn("PhysicsCore", s["modules"])
 
@@ -1693,7 +1721,7 @@ class NativeMigrationTests(TempDir):
         self.assertTrue(f["thunk"])                                     # rebase keeps entry -> ScoreNative -> return
         self.assertEqual([p["cpp"] for p in f["params"] if p["out"]], ["Total", "Label"])
         self.assertIn('Label = FString(TEXT("small"));', cpp)          # the second return node's defaults
-        self.assertIn('Tmp_4571B038_Label = Call.Get<FString>(TEXT("Label"));', cpp)   # the caller reads the outputs
+        self.assertIn('Score_Label = Call.Get<FString>(TEXT("Label"));', cpp)   # the caller reads the outputs
 
     def test_expose_on_spawn_pins_follow_the_compiler(self):
         # BP_LabSpawn spawns BP_LabSpawnee: Speed linked, Label "hello" (class default "none"), Count 7 (= default)
@@ -1701,14 +1729,14 @@ class NativeMigrationTests(TempDir):
         self.assertEqual(s["coverage"]["migrated"], s["coverage"]["nodes"])
         cpp = files["LabSpawnBase.cpp"]
         begin, finish = cpp.index("BeginDeferredActorSpawnFromClass"), cpp.index("FinishSpawningActor")
-        speed = cpp.index('DwoNative::SetProperty(Begun_15300B8E, TEXT("Speed"), MySpeed);')
+        speed = cpp.index('DwoNative::SetProperty(DeferredActor, TEXT("Speed"), MySpeed);')
         self.assertTrue(begin < speed < finish)                       # before BeginPlay runs, as the Blueprint does
         self.assertIn('TEXT("Label"), FString(TEXT("hello")));', cpp)
         self.assertNotIn('TEXT("Count"), 7', cpp)                     # same as the class default: the compiler skips it
         self.assertNotIn("Instigator", cpp)
         # another Blueprint class's variables: by name
-        self.assertIn('SeenDoubled = DwoNative::GetProperty<double>(Tmp_15300B8E_ReturnValue, TEXT("Doubled"));', cpp)
-        self.assertIn('DwoNative::SetProperty(Tmp_15300B8E_ReturnValue, TEXT("Count"), 42);', cpp)
+        self.assertIn('SeenDoubled = DwoNative::GetProperty<double>(SpawnActor_ReturnValue, TEXT("Doubled"));', cpp)
+        self.assertIn('DwoNative::SetProperty(SpawnActor_ReturnValue, TEXT("Count"), 42);', cpp)
 
     def test_exposed_pins_need_a_current_export(self):
         def old_export(doc):
@@ -1731,7 +1759,7 @@ class NativeMigrationTests(TempDir):
         self.assertIn("void ALabNetBase::ServerAdd_Implementation(int32 Amount)", cpp)
         self.assertIn("\tServerAdd(5);", cpp)                       # callers go through the RPC, as the Blueprint did
         # BeginPlay and Tick both run into MulticastPing: no label that nothing jumps to (C4102 is an error)
-        self.assertNotIn("L_052993C9:", cpp)
+        self.assertNotRegex(cpp, r"(?m)^\w+:$")
 
     def test_behavior_tree_task_and_decorator(self):
         # BTTask_BlueprintBase / BTDecorator_BlueprintBase declare their events as implementable events: the Blueprint
@@ -1827,6 +1855,132 @@ class NativeMigrationTests(TempDir):
         text = cs.read_text(encoding="utf-8")
         self.assertEqual(text.count("// dwookit native migration"), 1)
         self.assertIn('{ "Niagara", "UMG" }', text)
+
+    # ---- names: what the Blueprint says, never a node id
+
+    def test_names_that_are_not_cpp_names_are_romanized(self):
+        import convert_native as cn
+        # UHT takes ASCII names only ('UPROPERTY() int32 체력' stops it): Korean is romanized, the original stays as DisplayName
+        for bp, cpp in [("체력", "Cheryeok"), ("최대 체력", "ChoedaeCheryeok"), ("HP_현재", "HP_Hyeonjae"),
+                        ("Health", "Health"), ("class", "Class"), ("Super", "Super_"), ("3D Pos", "V3DPos")]:
+            self.assertEqual(cn.ident(bp), cpp, bp)
+        taken = {"cheryeok"}
+        self.assertEqual(cn.unique_ident("체력", taken), "Cheryeok2")
+        self.assertEqual(cn.unique_ident("체 력", taken), "CheRyeok3")
+
+    def test_two_korean_variables_that_read_alike_get_two_names(self):
+        def korean(doc):
+            def walk(x):
+                if isinstance(x, dict):
+                    return {k: walk(v) for k, v in x.items()}
+                if isinstance(x, list):
+                    return [walk(v) for v in x]
+                return {"ModeText": "모드 글자", "ModeName": "모드글자"}.get(x, x) if isinstance(x, str) else x
+            doc.update(walk(doc))
+        plan, s, files = self.generate("BP_LabData", korean)
+        names = {v["bp"]: v["cpp"] for v in s["variables"]}
+        self.assertEqual(names["모드 글자"], "ModeuGeulja")
+        self.assertEqual(names["모드글자"], "Modeugeulja2")
+        h = files["LabDataBase.h"]
+        self.assertIn('meta = (DisplayName = "모드 글자"))', h)
+        self.assertIn("FString ModeuGeulja;", h)
+        self.assertIn("FName Modeugeulja2 = NAME_None;", h)
+        self.assertEqual(s["coverage"]["migrated"], s["coverage"]["nodes"])
+
+    def test_no_node_id_is_left_in_any_generated_name(self):
+        """Temporaries and node state were named after the node's id (Tmp_052993C9_ReturnValue, Target_..., bGateGo_...):
+        every one gets a name from the node and its pin, and the native map says which node each came from."""
+        ids = re.compile(r"\b\w+_[0-9A-F]{8}(?:_\w+)?\b")
+        for f in sorted(self.FIX.glob("*.json")):
+            with self.subTest(f.stem):
+                plan, s, files = self.generate(f.stem)
+                for name, text in files.items():
+                    self.assertEqual(ids.findall(text), [], f"{f.stem}/{name}")
+                for n in s.get("names", []):
+                    self.assertRegex(n["cpp"], r"^[A-Za-z_]\w*$")
+                    self.assertEqual(len(n["node"]), 32)
+        plan, s, files = self.generate("BP_LabFlow")
+        self.assertIn("bLoopBreak", [n["cpp"] for n in s["names"]])
+        self.assertIn("## Names of node values and node state", (self.tmp / "BP_LabFlow" / "BP_LabFlow.native.md").read_text(encoding="utf-8"))
+
+    def test_a_node_name_never_takes_a_blueprint_name(self):
+        # the Blueprint class derives from the generated one: a member named like a Blueprint variable would clash
+        def own(doc):
+            doc["variables"].append({"name": "SetPercent_Target", "type": {"category": "bool"}, "default": "false"})
+        plan, s, files = self.generate("UI_LifeBar", own)
+        self.assertNotIn("UProgressBar* SetPercent_Target ", files["LifeBarBase.cpp"])
+        self.assertIn("UProgressBar* SetPercent_Target2 = nullptr;", files["LifeBarBase.cpp"])
+
+    def test_literal_assets_are_named_after_the_asset(self):
+        plan, s, files = self.generate("UI_LifeBar")
+        self.assertNotIn("NativeLiteral_", files["LifeBarBase.h"] + files["LifeBarBase.cpp"])
+
+    # ---- where the class goes: folder, file name, Public/Private
+
+    def test_a_class_split_into_public_and_private(self):
+        import convert_native as cn
+        root = self.tmp / "Proj"
+        write(root / "Proj.uproject", "{}")
+        mod = root / "Source" / "Proj"
+        write(mod / "Proj.Build.cs", "")
+        doc = json.loads((self.FIX / "UI_LifeBar.json").read_text(encoding="utf-8"))
+        plan = cn.Plan(doc, "LifeBarNative", module="Proj").build()
+        self.assertEqual(plan.cpp, "ULifeBarNative")   # the prefix UHT wants is added
+        s = cn.write(plan, mod / "Private" / "UI", mod / "Public" / "UI", "LifeBar")
+        self.assertEqual(s["header"], "Source/Proj/Public/UI/LifeBar.h")
+        self.assertEqual(s["source"], "Source/Proj/Private/UI/LifeBar.cpp")
+        self.assertEqual(s["report"], "Source/Proj/Private/UI/UI_LifeBar.native.md")
+        cpp = (mod / "Private" / "UI" / "LifeBar.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "UI/LifeBar.h"', cpp)            # by its path under Public, on the module's include path
+        self.assertIn('#include "LifeBar.generated.h"', (mod / "Public" / "UI" / "LifeBar.h").read_text(encoding="utf-8"))
+        if s.get("files") and "DwoNativeLiterals.h" in s["files"]:
+            self.assertTrue((mod / "Private" / "DwoNative" / "DwoNativeLiterals.h").is_file())
+
+    def test_a_rebased_blueprint_is_known_by_its_generated_class(self):
+        import convert_native as cn
+        doc = json.loads((self.FIX / "UI_LifeBar.json").read_text(encoding="utf-8"))
+        parent = cn.Export(doc).type_info(cn.Export(doc).native_parent())["cpp"]
+        with self.assertRaises(SystemExit):
+            cn.Plan(doc, module="Game", generated={parent}).build()
+
+    def test_default_names_for_the_settings_windows(self):
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_LabFlow.json").read_text(encoding="utf-8"))
+        self.assertEqual(cn.default_names(doc), {"prefix": "A", "className": "ALabFlowBase", "fileName": "LabFlowBase", "parent": "AActor", "net": False})
+        self.assertTrue(cn.default_names(json.loads((self.FIX / "BP_LabNet.json").read_text(encoding="utf-8")))["net"])   # RPCs: verify --net
+
+    # ---- convert run: what stays in Blueprint next round
+
+    def test_kept_parts_stay_in_blueprint(self):
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_LabNet.json").read_text(encoding="utf-8"))
+        plan = cn.Plan(doc, module="Game", keep={"ServerAdd"}).build()
+        kept = [e for e in plan.events if e.bp == "ServerAdd"]
+        self.assertTrue(kept and not kept[0].migrated)
+        self.assertEqual(kept[0].reason, cn.KEPT_REASON)
+        self.assertTrue(any(e.migrated for e in plan.events if e.bp == "MulticastPing"))
+
+    def test_culprits_are_the_parts_that_set_what_differed(self):
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_LabNet.json").read_text(encoding="utf-8"))
+        plan, s, files = self.generate("BP_LabNet")
+        diff = lambda *v: {"verdict": "different", "differences": [{"step": "frame 10", "value": x} for x in v]}
+        self.assertEqual(cn.culprits(doc, s, diff("actor.Pings"))["keep"], ["MulticastPing"])
+        self.assertEqual(sorted(cn.culprits(doc, s, diff("actor.Total", "client.actor.Pings"))["keep"]), ["MulticastPing", "ServerAdd"])
+        half = cn.culprits(doc, s, diff("actor.@transform"))
+        self.assertIn("larger half", half["why"])
+        self.assertTrue(half["keep"])
+
+    def test_culprits_of_a_compile_error_are_the_function_it_is_in(self):
+        import convert_native as cn
+        doc = json.loads((self.FIX / "BP_LabNet.json").read_text(encoding="utf-8"))
+        plan, s, files = self.generate("BP_LabNet")
+        src = self.tmp / "BP_LabNet" / "LabNetBase.cpp"
+        line = next(i for i, l in enumerate(src.read_text(encoding="utf-8").splitlines(), 1) if "::MulticastPing_Implementation(" in l) + 2
+        log = f"{src}({line}): error C2065: 'Nope': undeclared identifier\n"
+        c = cn.culprits(doc, s, None, log, src)
+        self.assertEqual(c["keep"], ["MulticastPing"])
+        self.assertIn("did not compile", c["why"])
 
 
 class BlueprintContextTests(TempDir):

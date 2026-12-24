@@ -539,6 +539,26 @@
       "output": "skill dwookit-canvas: .claude/skills/, .github/skills/, .agents/skills/; named in AGENT.md"
     },
     {
+      "id": "convert-run",
+      "tool": "convert",
+      "station": "ST-5",
+      "kind": "build",
+      "status": "ready",
+      "command": "convert run",
+      "invocation": "one step for the user (window: C++로 전환; editor: dwookit > C++로 전환...): generate, compile, rebase and verify --last; when the behaviour differs it puts the Blueprint back, leaves the migrated parts that set or use what differed in Blueprint (convert_native.py culprits; a compile error: the function it is in; else the larger half) and goes again, up to --rounds 4, and ends on the round that behaved the same or else the one with the fewest differences. A Blueprint converted before starts again from its backup unless it was changed since. --close-editor closes the editor that has the project open (it asks to save) and opens it again at the end",
+      "output": "__dwookit/native/<Name>.run.json (dwoconvert.run/1) and .run.md: summary in Korean, every round (kept in Blueprint, verdict, differences, nodes moved)"
+    },
+    {
+      "id": "convert-options",
+      "tool": "convert",
+      "station": "ST-5",
+      "kind": "build",
+      "status": "ready",
+      "command": "convert options",
+      "invocation": "where the class goes and its names, like an IDE's new-class dialog: --module, --dir (a folder in the module, or a full path in one), --split (header in Public/<dir>, .cpp in Private/<dir>; default: as the module keeps its code), --class-name (prefix added), --file-name. Shown and set in the window's convert view and in the editor's C++로 전환 window; --json for them. generate refuses to overwrite a file dwookit did not write or to reuse a class name the project has, and removes its own earlier files when the location changes",
+      "output": "__dwookit/native/<Name>.options.json (dwoconvert.options/1), used by every later generate and run; native.json records header, source and report"
+    },
+    {
       "id": "convert-plan",
       "tool": "convert",
       "station": "ST-2",
@@ -565,8 +585,8 @@
       "kind": "build",
       "status": "ready",
       "command": "convert generate",
-      "invocation": "convert_native.py generate",
-      "output": "Source/<Module>/DwoNative/<Name>/<Class>.h/.cpp, DwoNativeLiterals.h, <Name>.native.json, modules added to <Module>.Build.cs (backup kept); a Blueprint-only project first gets its C++ module (Source/<Project>*.Target.cs, Source/<Project>/, .uproject Modules, backup kept)"
+      "invocation": "convert_native.py generate --out <.cpp folder> --header-dir <header folder> --file-name <name> [--keep a,b]: the location and names of convert options. Names follow the Blueprint: variables, functions and events keep theirs (a name C++ cannot take, such as Korean, is romanized and keeps the original as DisplayName); node temporaries and node state are named after the node and its pin (SetPercent_Target, bLoopBreak), never after the node id",
+      "output": "the header and .cpp where convert options put them (default Source/<Module>/DwoNative/<Name>/<Class without prefix>.h/.cpp), DwoNativeLiterals.h (shared in <Module>/DwoNative, or Private/DwoNative when split), <Name>.native.json (names: which node each generated name came from) and .native.md beside the .cpp, modules added to <Module>.Build.cs (backup kept); a Blueprint-only project first gets its C++ module (Source/<Project>*.Target.cs, Source/<Project>/, .uproject Modules, backup kept)"
     },
     {
       "id": "convert-rebase",
@@ -625,7 +645,7 @@
       "kind": "build",
       "status": "ready",
       "command": "(editor) dwookit > C++ 전환",
-      "invocation": "DwoConvert's section of the 'dwookit' toolbar menu in the Blueprint, Widget Blueprint and Animation Blueprint editors (on by default; tool install convert --no-editor-menu turns it off). Shows the Blueprint's state from the result files; C++로 전환, 동작 비교 and 되돌리기 close the editor, run editor-task and reopen it. Content Browser: right-click one or more Blueprints > C++로 전환 (DwoConvert) runs generate, one compile, rebase and verify for every eligible one",
+      "invocation": "DwoConvert's section of the 'dwookit' toolbar menu in the Blueprint, Widget Blueprint and Animation Blueprint editors (on by default; tool install convert --no-editor-menu turns it off). Shows the Blueprint's state from the result files. C++로 전환... (C++로 다시 전환... once converted) opens a window for the class name, file name, module, folder and Public/Private, saves them (options.json), then closes the editor, runs editor-task with convert run and reopens it; the notification shows the run's summary. 동작 비교 and 되돌리기 also close and reopen it. A converted Blueprint can be converted again unless it was changed after that conversion. Content Browser: right-click one or more Blueprints > C++로 전환 (DwoConvert) runs convert run for each with its saved settings",
       "output": "__dwookit/data/editor-task.json, editor-task.result.json (shown in the editor on its next start), logs/editor-task-*.log"
     },
     {
@@ -1069,8 +1089,8 @@
     {
       "tool": "convert",
       "command": "convert",
-      "usage": "convert plan|generate|rebase|verify|restore|status <bp> [options]",
-      "summary": "Move a Blueprint to a C++ base class and compare its behaviour (changes the project; also 'native')."
+      "usage": "convert run|options|plan|generate|rebase|verify|restore|status <bp> [options]",
+      "summary": "Move a Blueprint to a C++ base class and compare its behaviour; run does it all until it behaves the same (changes the project; also 'native')."
     },
     {
       "tool": "convert",

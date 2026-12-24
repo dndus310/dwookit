@@ -73,21 +73,24 @@ Dwo analyze
 
 ## DwoConvert (블루프린트 → C++, 프로젝트를 바꿈)
 
-설치: `tool install convert`. `generate`, `rebase`, `restore`는 프로젝트의 C++ 소스·`Build.cs`·블루프린트를 바꿉니다(백업을 남김).
+설치: `tool install convert`. `run`, `generate`, `rebase`, `restore`는 프로젝트의 C++ 소스·`Build.cs`·블루프린트를 바꿉니다(백업을 남김).
 
 | 명령 | 하는 일 | 에디터 | 결과 |
 |---|---|---|---|
+| `convert run <bp> [--module M] [--dir D] [--split\|--no-split] [--class-name C] [--file-name F] [--rounds N] [--close-editor]` | 한 번에 전환: 생성 → 빌드 → 전환 → 동작 비교를 하고, 다르면 다르게 나온 부분을 블루프린트에 남겨 다시 시도(기본 4회). 이미 전환한 것은 백업에서 다시 시작 | 닫고 (`--close-editor`는 닫았다가 다시 엶) | `__dwookit\native\<이름>.run.md`, `.run.json` |
+| `convert options <bp> [위치·이름 옵션] [--json]` | 클래스 이름, 파일 이름, 모듈, 폴더, Public/Private 설정을 보여 주고 옵션을 주면 저장 | 상관없음 | `__dwookit\native\<이름>.options.json` |
 | `convert status [bp]` | 전환 상태 | 상관없음 | 화면 |
 | `convert plan <bp>` | 변수·컴포넌트·이벤트·함수마다 C++로 옮길 것과 남길 것, 그 이유 | 상관없음 | 화면 |
-| `convert generate <bp>` | C++ 베이스 클래스 생성 (그다음 `compile`) | 닫고 | `Source\<모듈>\DwoNative\<이름>\*.h/.cpp`, `<이름>.native.json` |
+| `convert generate <bp> [위치·이름 옵션]` | C++ 베이스 클래스 생성 (그다음 `compile`) | 닫고 | 설정한 위치(기본 `Source\<모듈>\DwoNative\<이름>\`)의 `.h/.cpp`, `<이름>.native.json` |
 | `convert rebase <bp> [--dry-run]` | 블루프린트의 부모를 새 C++ 클래스로 바꿈 (값 차이가 0일 때만 저장) | 닫고 | 블루프린트, `__dwookit\native\<이름>` 백업 |
-| `convert verify <bp> [--net]` | 전후 동작 비교 (`--net`은 서버·클라이언트). 20분이 지나면 멈춤 (`config.json`의 `convert.timeoutMinutes`) | 닫고 권장 | `__dwookit\native\<이름>.behaviour.md`, `.json` |
+| `convert verify <bp> [--net]` | 전후 동작 비교 (`--net`은 서버·클라이언트, 원본을 두 번 실행해 실행 시점에 따른 차이를 거름). 20분이 지나면 멈춤 (`config.json`의 `convert.timeoutMinutes`) | 닫고 권장 | `__dwookit\native\<이름>.behaviour.md`, `.json` |
 | `convert restore <bp>` | 백업으로 되돌림 | 닫고 | |
 | `native` | `convert`의 예전 이름 | | |
 
-에디터 안에서는 블루프린트 편집기 툴바의 **dwookit › DwoConvert › C++로 전환**이 에디터를 닫고 이 단계들을 실행한 뒤 다시 엽니다(`editor-task`).
+에디터 안에서는 블루프린트 편집기 툴바의 **dwookit › DwoConvert › C++로 전환...**이 클래스 이름과 위치를 묻고, 에디터를 닫고 `convert run`을 실행한 뒤 다시 엽니다(`editor-task`).
 
 ```bat
+Dwo convert run /Game/Characters/BP_Player --dir Characters --split
 Dwo convert plan /Game/Characters/BP_Player
 Dwo convert generate /Game/Characters/BP_Player
 Dwo compile

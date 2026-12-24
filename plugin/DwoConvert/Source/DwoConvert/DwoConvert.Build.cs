@@ -24,7 +24,10 @@ public class DwoConvert : ModuleRules
 			"GameplayTasks",
 			"ToolMenus",
 			"ContentBrowser",
-			"MainFrame"
+			"MainFrame",
+			"DesktopPlatform",
+			"Projects",
+			"InputCore"
 		});
 	}
 }
